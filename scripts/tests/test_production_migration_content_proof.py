@@ -1251,22 +1251,33 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 rehearsal_host._require_post_form_baseline({**baseline, **wrong}, root)
 
     def test_post_form_release_requires_exact_source_and_projector(self):
-        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        # The paired rehearsal captured these Git trees before the feature was merged.
+        candidate = "512145738d258a4a7494b52f5407bd9305f00e89"
         old = "b8f0760676b01e453a79e70c40483c2e8853ef7b"
+        contracts = {
+            (old, old): "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            (candidate, candidate): "82544b71a785c8b8088e968d4c415c45f21b2b8d195d17cd5a3d4c7b63337c1c",
+        }
+        candidate_schema = "ba8d40b4712b7fc2508b5645af112ed4613132974f913064f31063407e9535a0"
         backup = {"oldCmsSourceSha": old, "oldProjectorSourceSha": old,
                   "oldCmsSchemaSha256": "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"}
+
         def accepted(source):
             return operator.reviewed_post_og_student_form_transition(candidate, source, occurrence=True, inherited_form=True)
-        original = operator.production_projector_contract
-        def contract(projector, schema):
-            return ("de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e" if projector == old
-                    else original(projector, schema))
-        with patch.object(operator, "production_projector_contract", side_effect=contract):
-            self.assertIsNotNone(accepted(backup))
+
+        with patch.object(operator, "production_projector_contract", side_effect=lambda p, s: contracts[p, s]), \
+                patch.object(operator, "production_paired_schema_from_commit", return_value=candidate_schema):
+            self.assertEqual(accepted(backup), {
+                "oldContract": contracts[old, old], "candidateContract": contracts[candidate, candidate],
+                "candidateSchema": candidate_schema,
+            })
             for field in backup:
                 self.assertIsNone(accepted({**backup, field: "0" * len(backup[field])}))
-        with patch.object(operator, "production_projector_contract", return_value="0" * 64):
-            self.assertIsNone(accepted(backup))
+            for pair in contracts:
+                with patch.dict(contracts, {pair: "0" * 64}):
+                    self.assertIsNone(accepted(backup))
+            with patch.object(operator, "production_paired_schema_from_commit", return_value="0" * 64):
+                self.assertIsNone(accepted(backup))
 
     def test_occurrence_ledger_requires_exact_payload_and_count(self):
         accepted = {"stepId": "occurrence-start-time-v1",
