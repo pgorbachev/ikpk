@@ -1077,17 +1077,46 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                     target["fingerprint"], backup_file, sidecar, operation, SOURCE, ADMISSION)
 
     def test_production_pre_og_source_has_only_the_exact_combined_candidate_pair(self):
-        candidate = "6fd9797060a7e6a4b544e730fe6c10c809b063df"
+        # CI may use a shallow checkout: bind the candidate to the tested tree
+        # instead of requiring the pre-rebase commit object to remain reachable.
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        self.assertRegex(candidate, r"^[a-f0-9]{40}$")
+        candidate_contract = operator.production_projector_contract(candidate, candidate)
+        self.assertEqual(candidate_contract,
+                         "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e")
+        with tempfile.TemporaryDirectory(prefix="ikpk-current-candidate-schema-") as directory:
+            candidate_schema = operator.production_paired_schema_from_commit(
+                candidate, Path(directory) / "schema")
+        self.assertEqual(candidate_schema,
+                         "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e")
         old = {"oldCmsSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
                "oldProjectorSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
                "oldCmsSchemaSha256": "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"}
-        transition = operator.reviewed_og_transition(candidate, old)
+        production_contract = operator.production_projector_contract
+
+        def contract_for_available_candidate(projector_sha, source_sha):
+            if projector_sha == old["oldProjectorSourceSha"]:
+                # The old source is a reviewed fixture tuple; its Git object is
+                # intentionally not required in shallow PR checkouts.
+                return "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc"
+            return production_contract(projector_sha, source_sha)
+
+        with patch.object(operator, "production_projector_contract", side_effect=contract_for_available_candidate):
+            transition = operator.reviewed_og_transition(candidate, old)
         self.assertEqual(transition, {
             "oldContract": "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
-            "candidateContract": "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
-            "candidateSchema": "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"})
+            "candidateContract": candidate_contract,
+            "candidateSchema": candidate_schema})
         altered = {**old, "oldCmsSchemaSha256": "0" * 64}
         self.assertIsNone(operator.reviewed_og_transition(candidate, altered))
+
+    def test_production_pre_og_transition_rejects_an_unreviewed_candidate_contract(self):
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        old = {"oldCmsSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
+               "oldProjectorSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
+               "oldCmsSchemaSha256": "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"}
+        with patch.object(operator, "production_projector_contract", return_value="0" * 64):
+            self.assertIsNone(operator.reviewed_og_transition(candidate, old))
 
     def test_only_a_book_ledger_owned_by_current_operation_triggers_seed_proof(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-book-current-ledger-") as temporary:
