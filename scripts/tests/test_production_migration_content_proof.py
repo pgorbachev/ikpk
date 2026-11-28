@@ -1340,6 +1340,11 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
         source, target = snapshot(existing)
         operator.validate_migrated_public_projection(source, target, reviewed, student_document_form=form,
             projector_sha=projector_sha, captured_at=captured_at)
+        mismatched_prior = copy.deepcopy(source)
+        mismatched_prior["content"]["types"]["static_pages"][0]["student_document_form_url"] = "https://different.example/"
+        with self.assertRaisesRegex(operator.Refusal, "prior published value"):
+            operator.validate_migrated_public_projection(mismatched_prior, target, reviewed,
+                student_document_form=form, projector_sha=projector_sha, captured_at=captured_at)
         source, target = snapshot()
         for label, mutate in (
             ("wrong address", lambda doc: doc["content"]["types"]["static_pages"][0].update(
@@ -1360,6 +1365,15 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
                 student_document_form=invalid, projector_sha=projector_sha, captured_at=captured_at)
 
         og_source, og_target = snapshot(og=True)
+        # The live capture normalizer removes null/empty OG values from records.
+        for field in ("og_title", "og_description", "og_image", "og_image_alt"):
+            og_target["content"]["types"]["articles"][0].pop(field, None)
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-og-normalized-identity-") as directory:
+            Path(directory, "identity.mts").write_bytes((operator.ROOT / "web/scripts/lib/content-snapshot.ts").read_bytes())
+            result = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e",
+                "import {contentFingerprint,snapshotId} from './identity.mts'; import {readFileSync} from 'node:fs'; const s=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(s.content); process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint})}));"],
+                cwd=directory, input=json.dumps(og_target).encode(), capture_output=True, check=True)
+        og_target.update(json.loads(result.stdout))
         operator.validate_production_snapshot_composition(
             og_source, og_target, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
             candidate_projector_sha=SOURCE,
@@ -1378,8 +1392,6 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
         og_target["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
             "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
         og_target["content"]["types"]["static_pages"][1]["student_document_form_url"] = None
-        og_target["content"]["types"]["articles"][0].update(
-            og_title=None, og_description=None, og_image=None, og_image_alt=None)
         form_default = copy.deepcopy(form)
         form_default["pages"] = [{"id": 41, "documentId": "oplata-document", "published": True, "url": None},
                                  {"id": 42, "documentId": "oplata-document", "published": False, "url": None}]

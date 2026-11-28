@@ -1440,12 +1440,6 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
     text_fields = {"og_title", "og_description"}
     media_fields = {"og_image", "og_image_alt"}
     allowed_types = {"articles", "course_groups", "seminars"}
-    if student_document_form is not None and expected_candidate is None:
-        for kind in allowed_types:
-            for row in expected.get("content", {}).get("types", {}).get(kind, []):
-                for field in text_fields | media_fields:
-                    row[field] = None
-
     def normalized(kind: str, records: object, *, strip_og: bool, strip_form: bool = False) -> list[dict]:
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
             raise Refusal(f"OG composition has an invalid {kind} record inventory")
@@ -1874,6 +1868,7 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
         if (len(source_matches) != 1 or source_matches[0].get("documentId") != student_document_form.get("documentId")
                 or any(row.get("id") != source_matches[0].get("id") for row in source_matches)):
             raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
+        old_public_url = source_matches[0].get("student_document_form_url")
         for row in pages:
             row["student_document_form_url"] = None
         published = [row for row in source_rows if row.get("published") is True]
@@ -1885,7 +1880,6 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
                      or urlsplit(row["url"]).password is not None or any(ch.isspace() for ch in row["url"]))
                 for row in source_rows)):
             raise Refusal("student document form proof has invalid source rows or prior URL")
-        old_public_url = source_matches[0].get("student_document_form_url")
         published_url = published[0].get("url")
         if old_public_url is not None and old_public_url != published_url:
             raise Refusal("student document form prior published value differs from the verified backup projection")
@@ -2321,21 +2315,9 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 og_transition = reviewed_og_transition(source_sha, backup)
                 if og_transition is None:
                     raise Refusal("student document form transition is not paired with a reviewed candidate schema/projector")
-                candidate_schema_root = Path(tempfile.mkdtemp(prefix="ikpk-form-candidate-schema-"))
-                try:
+                with tempfile.TemporaryDirectory(prefix="ikpk-form-candidate-schema-") as directory:
+                    candidate_schema_root = Path(directory) / "schema"
                     actual_candidate_schema = production_paired_schema_from_commit(source_sha, candidate_schema_root)
-                finally:
-                    shutil.rmtree(candidate_schema_root)
-                captured_at = capture.get("capturedAt")
-                if not isinstance(captured_at, str):
-                    raise Refusal("combined OG and student form capture time is missing")
-                with tempfile.TemporaryDirectory(prefix="ikpk-form-og-expected-") as directory:
-                    expected_path = Path(directory) / "snapshot.json"
-                    production_paired_backup_fingerprint(
-                        backup_bytes, source_sha, operation_id, backup["runId"], backup["attempt"],
-                        schema_sha, backup["oldCmsSchemaSha256"], projector_sha=source_sha,
-                        projection_output=expected_path)
-                    expected_candidate = json.loads(expected_path.read_bytes())
                 validate_production_snapshot_composition(
                     original_projection, projected,
                     old_projector_sha=projector_sha, candidate_projector_sha=source_sha,
@@ -2343,7 +2325,7 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                     candidate_projector_contract_sha256=og_transition["candidateContract"],
                     old_schema_sha256=backup["oldCmsSchemaSha256"],
                     candidate_schema_sha256=actual_candidate_schema,
-                    source_media=source_media, expected_candidate=expected_candidate,
+                    source_media=source_media,
                     student_document_form=form_proof)
                 allow_verified_og = True
             validate_migrated_public_projection(original_projection, projected,
