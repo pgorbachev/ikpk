@@ -1,6 +1,6 @@
 ## Context
 
-База исследования: `origin/main@9d29b9f411b1825d6a4965d7f5ded9b15459b763`. `cms/src/api/schedule-entry/content-types/schedule-entry/schema.json` хранит начало как datetime; `cms/src/admin/components/WallClockDateTime.tsx` использует зону браузера. `web/src/lib/schedule-window.ts` берёт публичный день из startAt, а час границы — из `additionalText`. `ScheduleEventCard.astro` и `SeminarSchedulePanel.astro` показывают примечание. Данные production на дату предложения не проверены.
+База исследования: `cms/src/api/schedule-entry/content-types/schedule-entry/schema.json@9d29b9f411b1825d6a4965d7f5ded9b15459b763:23`, `"type": "datetime"`. `cms/src/api/schedule-entry/content-types/schedule-entry/schema.json` хранит начало как datetime; `cms/src/admin/components/WallClockDateTime.tsx` использует зону браузера. `web/src/lib/schedule-window.ts` берёт публичный день из startAt, а час границы — из `additionalText`. `ScheduleEventCard.astro` и `SeminarSchedulePanel.astro` показывают примечание. Данные production на дату предложения не проверены.
 
 Прежний локальный черновик `optional-seminar-start-time` находится в отдельном worktree. Решения настоящего change: онлайн-время московское, очное — местное время города. Срез от 13.11.2026 показал как полуночные UTC значения, так и отличающиеся от них часы и текстовые примечания. Это историческое наблюдение, не текущая инвентаризация и не доказательство намерения редактора.
 
