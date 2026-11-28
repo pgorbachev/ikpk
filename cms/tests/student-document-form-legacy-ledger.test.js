@@ -10,7 +10,7 @@ const current = {
   path: 'data-steps/book-seller.mjs', sha256: sha('updated helper accepts the new nullable page column'),
 };
 
-function database({ step = current, row = {}, lineageId = 'lineage-a', operationId = 'new-operation',
+function database({ row = {}, lineageId = 'lineage-a',
   lineage = { lineage_id: lineageId, source_snapshot_sha256: sha('source'), source_schema_sha256: sha('schema') },
   operation = { lineage_id: lineageId, source_snapshot_sha256: sha('prior-source'), source_schema_sha256: sha('prior-schema') } } = {}) {
   const oldRow = { operation_id: 'prior-operation', payload_sha256: OLD,

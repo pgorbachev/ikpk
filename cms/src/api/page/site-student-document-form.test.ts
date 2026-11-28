@@ -14,7 +14,7 @@ function fixture({ roles = ['content-admin'], body = 'Опубликованны
   const trx = (table) => {
     let selected = pages;
     const builder = {
-      select() { return builder; }, where(key, value) {
+      select() { return builder; }, where(key) {
         if (key && typeof key === 'object' && 'id' in key) selected = pages.filter(page => page.id === key.id);
         return builder;
       }, orWhere() { return builder; },

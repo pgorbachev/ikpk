@@ -25,6 +25,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Optional
+from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1246,11 +1247,23 @@ REVIEWED_OG_PROJECTOR_PAIRS = {
         "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
         "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57",
     ),
+    # Paired first publication from the currently verified pre-OG production
+    # source directly to the OG + student form candidate. Both transitions are
+    # independently checked; these hashes bind the exact combined projector.
+    (
+        "7f52340a55d71525c95c8bef0b4c0516885683d4",
+        "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+        "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+    ),
 }
 REVIEWED_OG_SCHEMA_PAIRS = {
     (
         "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
         "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a",
+    ),
+    (
+        "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
+        "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
     ),
 }
 
@@ -1266,7 +1279,8 @@ def reviewed_og_transition(source_sha: str, backup: dict) -> Optional[dict[str, 
             or not re.fullmatch(r"[a-f0-9]{64}", str(old_schema))):
         return None
     candidate_contract = production_projector_contract(source_sha, source_sha)
-    if candidate_contract != "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57":
+    if candidate_contract not in {"8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57",
+                                  "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"}:
         return None
     with tempfile.TemporaryDirectory(prefix="ikpk-og-schema-admission-") as directory:
         candidate_schema = production_paired_schema_from_commit(source_sha, Path(directory) / "schema")
@@ -1344,7 +1358,8 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
                                              candidate_projector_contract_sha256: str,
                                              old_schema_sha256: str, candidate_schema_sha256: str,
                                              source_media: list[dict],
-                                             expected_candidate: Optional[dict] = None) -> None:
+                                             expected_candidate: Optional[dict] = None,
+                                             student_document_form: Optional[dict] = None) -> None:
     """Admit only the reviewed OG schema's empty-field projection.
 
     The verified backup is the source of truth.  The new CMS fields are
@@ -1376,6 +1391,30 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
     expected = expected_candidate if expected_candidate is not None else original
     if not isinstance(expected, dict):
         raise Refusal("OG composition expected projection is not an object")
+    form_page_id = None
+    if student_document_form is not None:
+        pages = student_document_form.get("pages")
+        published = [row for row in pages or [] if isinstance(row, dict) and row.get("published") is True]
+        if (student_document_form.get("version") != 1
+                or student_document_form.get("stepId") != "student-document-form-v1"
+                or student_document_form.get("stepSha256") != "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
+                or len(published) != 1 or len(pages or []) != 2):
+            raise Refusal("combined OG and student form transition has malformed form evidence")
+        form_page_id = str(published[0].get("id"))
+        source_page = [row for row in original.get("content", {}).get("types", {}).get("static_pages", [])
+                       if row.get("slug") == "oplata" or row.get("legacy_id") == "oplata"]
+        expected_page = [row for row in expected.get("content", {}).get("types", {}).get("static_pages", [])
+                         if str(row.get("id")) == form_page_id]
+        if (len(source_page) != 1 or len(expected_page) != 1
+                or source_page[0].get("id") != expected_page[0].get("id")
+                or expected_page[0].get("documentId") != student_document_form.get("documentId")):
+            raise Refusal("combined transition does not bind the verified /oplata Page identity")
+        prior = published[0].get("url")
+        if source_page[0].get("student_document_form_url") not in (None, prior):
+            raise Refusal("combined transition changes a previously published form URL")
+        if prior is None:
+            prior = "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4"
+        expected_page[0]["student_document_form_url"] = prior
     original_content, expected_content, candidate_content = (original.get("content"),
                                                              expected.get("content"), candidate.get("content"))
     if (not isinstance(original_content, dict) or not isinstance(candidate_content, dict)
@@ -1397,7 +1436,7 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
     media_fields = {"og_image", "og_image_alt"}
     allowed_types = {"articles", "course_groups", "seminars"}
 
-    def normalized(kind: str, records: object, *, strip_og: bool) -> list[dict]:
+    def normalized(kind: str, records: object, *, strip_og: bool, strip_form: bool = False) -> list[dict]:
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
             raise Refusal(f"OG composition has an invalid {kind} record inventory")
         result = []
@@ -1415,12 +1454,16 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
                 if strip_og:
                     for field in media_fields:
                         value.pop(field, None)
+            if kind == "static_pages" and strip_form:
+                value.pop("student_document_form_url", None)
             result.append(value)
         return result
 
     for kind in original_types:
-        if _canonical_json(normalized(kind, original_types[kind], strip_og=True)) != _canonical_json(
-                normalized(kind, expected_types[kind], strip_og=True)):
+        if _canonical_json(normalized(kind, original_types[kind], strip_og=True,
+                                     strip_form=(kind == "static_pages" and student_document_form is not None))) != _canonical_json(
+                normalized(kind, expected_types[kind], strip_og=True,
+                           strip_form=(kind == "static_pages" and student_document_form is not None))):
             raise Refusal(f"OG composition expected projection changes unrelated public projection in {kind}")
         if _canonical_json(normalized(kind, expected_types[kind], strip_og=False)) != _canonical_json(
                 normalized(kind, candidate_types[kind], strip_og=False)):
@@ -1778,9 +1821,11 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
                                        source_media: Optional[list[dict]] = None,
                                        registry: Optional[list[dict]] = None,
                                        book_seller_seed: Optional[dict] = None,
+                                       student_document_form: Optional[dict] = None,
                                        source_database_bytes: Optional[bytes] = None,
                                        projector_sha: Optional[str] = None,
-                                       captured_at: Optional[str] = None) -> None:
+                                       captured_at: Optional[str] = None,
+                                       allow_verified_og: bool = False) -> None:
     """Reconstruct the v2 public result from the v1 backup and reviewed per-record changes."""
     original_version = original.get("contractVersion", 1)
     if (original_version not in (1, 2) or target.get("contractVersion") != 2
@@ -1796,6 +1841,60 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
     if expected["types"].keys() != pairs.keys() or actual["types"].keys() != pairs.keys():
         raise Refusal("production migration changes the published collection set")
     seed_id = None
+    if student_document_form is not None:
+        if book_seller_seed is not None:
+            raise Refusal("student document form proof cannot be combined with a book seed proof")
+        if original_version != target.get("contractVersion") or original_version != 2:
+            raise Refusal("student document form proof cannot authorize snapshot version or identity changes")
+        source_rows = student_document_form.get("pages")
+        step_result = student_document_form.get("ledgerResult")
+        if (student_document_form.get("version") != 1
+                or student_document_form.get("stepId") != "student-document-form-v1"
+                or student_document_form.get("stepSha256") != "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
+                or not isinstance(step_result, dict) or type(step_result.get("updatedRows")) is not int
+                or not 0 <= step_result["updatedRows"] <= 2 or not isinstance(source_rows, list)
+                or len(source_rows) != 2 or not re.fullmatch(r"[a-f0-9]{64}", str(student_document_form.get("planSha256", "")))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(student_document_form.get("receiptSha256", "")))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(student_document_form.get("lineageId", "")))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(student_document_form.get("sourceDatabaseSha256", "")))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(student_document_form.get("candidateDatabaseSha256", "")))):
+            raise Refusal("student document form migration proof is malformed")
+        pages = expected["types"].get("static_pages", [])
+        source_matches = [row for row in pages if row.get("slug") == "oplata" or row.get("legacy_id") == "oplata"]
+        if (len(source_matches) != 1 or source_matches[0].get("documentId") != student_document_form.get("documentId")
+                or any(row.get("id") != source_matches[0].get("id") for row in source_matches)):
+            raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
+        published = [row for row in source_rows if row.get("published") is True]
+        if (len(published) != 1 or len({row.get("id") for row in source_rows}) != 2
+                or any(type(row.get("published")) is not bool or type(row.get("id")) is not int or row.get("url") is not None
+                and (not isinstance(row.get("url"), str) or row["url"].strip() != row["url"]
+                     or len(row["url"]) > 2048 or urlsplit(row["url"]).scheme != "https"
+                     or not urlsplit(row["url"]).hostname or urlsplit(row["url"]).username is not None
+                     or urlsplit(row["url"]).password is not None or any(ch.isspace() for ch in row["url"]))
+                for row in source_rows)):
+            raise Refusal("student document form proof has invalid source rows or prior URL")
+        old_public_url = source_matches[0].get("student_document_form_url")
+        published_url = published[0].get("url")
+        if old_public_url is not None and old_public_url != published_url:
+            raise Refusal("student document form prior published value differs from the verified backup projection")
+        expected_url = published_url if published_url is not None else (
+            "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
+        if (source_matches[0].get("id") != published[0].get("id")
+                or published[0].get("documentId") != student_document_form.get("documentId")
+                or any(row.get("documentId") != student_document_form.get("documentId") for row in source_rows)
+                or step_result["updatedRows"] != sum(row.get("url") is None for row in source_rows)):
+            raise Refusal("student document form public row identity is inconsistent")
+        source_matches[0]["student_document_form_url"] = expected_url
+        if allow_verified_og:
+            for kind in ("articles", "course_groups", "seminars"):
+                expected_by_id = {str(row.get("id")): row for row in expected["types"].get(kind, [])}
+                actual_by_id = {str(row.get("id")): row for row in actual["types"].get(kind, [])}
+                if expected_by_id.keys() != actual_by_id.keys():
+                    raise Refusal("verified OG transition changes public record identities")
+                for key, row in expected_by_id.items():
+                    for field in ("og_title", "og_description", "og_image", "og_image_alt"):
+                        if field in actual_by_id[key]:
+                            row[field] = copy.deepcopy(actual_by_id[key][field])
     if book_seller_seed is not None:
         schedule_map, seminar_map = reviewed.get("schedule"), reviewed.get("seminars")
         if (original_version != target.get("contractVersion")
@@ -1899,24 +1998,24 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
             raise Refusal("production migration changes public media references outside the reviewed content")
     elif canonical(expected["media"]) != canonical(actual["media"]):
         raise Refusal("production migration changes public media references")
-    if book_seller_seed is not None:
+    if book_seller_seed is not None or student_document_form is not None:
         if (canonical(original.get("content", {}).get("media")) != canonical(target.get("content", {}).get("media"))
                 or canonical(original.get("content", {}).get("historicalExceptions"))
                 != canonical(target.get("content", {}).get("historicalExceptions"))):
-            raise Refusal("book seller seed changes media or historical exceptions")
+            raise Refusal("migration proof changes media or historical exceptions")
         if source_history is not None:
             expected["historicalExceptions"] = source_history
         stable = set(original) - {"content", "fingerprint", "snapshotId", "referenceDate", "origin", "captureProof"}
         if (not stable.issubset(target) or any(original[key] != target[key] for key in stable)
                 or (set(target) - set(original)) - {"captureProof"}):
-            raise Refusal("book seller seed changes unrelated snapshot envelope fields")
+            raise Refusal("migration proof changes unrelated snapshot envelope fields")
         source_origin, target_origin = original.get("origin"), target.get("origin")
         if (not isinstance(source_origin, dict) or not isinstance(target_origin, dict)
                 or {key: value for key, value in source_origin.items() if key != "capturedAt"}
                 != {key: value for key, value in target_origin.items() if key != "capturedAt"}):
-            raise Refusal("book seller seed changes snapshot origin")
+            raise Refusal("migration proof changes snapshot origin")
         if not isinstance(projector_sha, str) or not isinstance(captured_at, str):
-            raise Refusal("book seller seed lacks the sealed historical projector and capture time")
+            raise Refusal("migration proof lacks the sealed historical projector and capture time")
         try:
             datetime.strptime(captured_at, "%Y-%m-%dT%H:%M:%S.%fZ")
         except ValueError as error:
@@ -1949,7 +2048,7 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
                 snapshot.get("captureProof", {}).pop(key, None)
         if canonical(identity_expected) != canonical(actual_envelope):
             raise Refusal("book seller snapshot identity or sealed envelope differs from the exact seed postimage")
-    if book_seller_seed is None:
+    if book_seller_seed is None and student_document_form is None:
         history = _expected_public_history(expected["types"]["schedule_entries"], registry or [])
         if (history and canonical(actual.get("historicalExceptions")) != canonical(history)
                 or not history and "historicalExceptions" in actual):
@@ -2131,9 +2230,10 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
         composition = proof.get("composition")
         if not isinstance(composition, dict) or composition.get("backupArchiveSha256") != backup.get("sha256"):
             raise Refusal("production migration proof belongs to another verified backup")
-        if composition.get("mode") not in (None, "book-seller-seed-v1"):
+        if composition.get("mode") not in (None, "book-seller-seed-v1", "student-document-form-v1"):
             raise Refusal("production migration proof uses an unsupported composition mode")
         book_seed = composition.get("bookSellerSeed")
+        form_proof = composition.get("studentDocumentForm")
         if composition.get("mode") == "book-seller-seed-v1":
             binding = composition.get("bookSellerSeed")
             if (not isinstance(binding, dict) or binding.get("receiptSha256") != proof["receiptSha256"]
@@ -2142,6 +2242,14 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 raise Refusal("inherited book seller proof differs from the bound plan, receipt, or backup")
         elif book_seed is not None:
             raise Refusal("book seller seed evidence is present without its dedicated proof mode")
+        if composition.get("mode") == "student-document-form-v1":
+            if (not isinstance(form_proof, dict) or form_proof.get("receiptSha256") != proof["receiptSha256"]
+                    or form_proof.get("planSha256") != proof["migrationPlanDigest"]
+                    or form_proof.get("sourceDatabaseSha256") != proof.get("sourceDatabaseSha256")
+                    or form_proof.get("candidateDatabaseSha256") != capture.get("databaseSha256")):
+                raise Refusal("inherited student document form proof differs from the bound plan, receipt, or backup")
+        elif form_proof is not None:
+            raise Refusal("student document form evidence is present without its dedicated proof mode")
         target = composition.get("targetProjection")
         if (not isinstance(target, dict) or target.get("fingerprint") != snapshot_fingerprint
                 or target.get("captureSha256") != proof["captureSha256"]
@@ -2165,17 +2273,19 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 or source.get("databaseSha256") != composition.get("backupDatabaseSha256")
                 or source.get("mediaManifestSha256") != composition.get("backupMediaManifestSha256")):
             raise Refusal("production migration proof does not bind the verified source database and media")
-        if book_seed is not None and composition.get("mode") == "book-seller-seed-v1":
-            seed_source_sha = book_seed.get("sourceDatabaseSha256")
+        if ((book_seed is not None and composition.get("mode") == "book-seller-seed-v1")
+                or (form_proof is not None and composition.get("mode") == "student-document-form-v1")):
+            seed = book_seed if book_seed is not None else form_proof
+            seed_source_sha = seed.get("sourceDatabaseSha256")
             source_live_sha = composition.get("sourceLiveSha256")
             post_checkpoint_live_sha = source.get("postCheckpointLiveSha256")
             if not isinstance(seed_source_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", seed_source_sha):
-                raise Refusal("book seller staged source database digest is malformed")
+                raise Refusal("staged migration source database digest is malformed")
             if (not isinstance(source_live_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", source_live_sha)
                     or not isinstance(post_checkpoint_live_sha, str)
                     or not re.fullmatch(r"[a-f0-9]{64}", post_checkpoint_live_sha)
                     or source_live_sha != post_checkpoint_live_sha):
-                raise Refusal("book seller source live digest differs from the verified backup manifest")
+                raise Refusal("migration source live digest differs from the verified backup manifest")
         if (not isinstance(composition.get("publicProjection"), dict)
                 or backup.get("oldProjectorNodeVersion") != production_projector_node_version()):
             raise Refusal("production migration has no complete independent public comparison")
@@ -2193,12 +2303,45 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
             registry = json.loads(approved_registry)
             if not isinstance(registry, list) or not isinstance(source_media, list):
                 raise Refusal("production source media or target registry has an invalid shape")
-            validate_migrated_public_projection(json.loads(original.read_bytes()), projected,
+            original_projection = json.loads(original.read_bytes())
+            allow_verified_og = False
+            if form_proof is not None:
+                og_transition = reviewed_og_transition(source_sha, backup)
+                if og_transition is None:
+                    raise Refusal("student document form transition is not paired with a reviewed candidate schema/projector")
+                candidate_schema_root = Path(tempfile.mkdtemp(prefix="ikpk-form-candidate-schema-"))
+                try:
+                    actual_candidate_schema = production_paired_schema_from_commit(source_sha, candidate_schema_root)
+                finally:
+                    shutil.rmtree(candidate_schema_root)
+                captured_at = capture.get("capturedAt")
+                if not isinstance(captured_at, str):
+                    raise Refusal("combined OG and student form capture time is missing")
+                with tempfile.TemporaryDirectory(prefix="ikpk-form-og-expected-") as directory:
+                    expected_path = Path(directory) / "snapshot.json"
+                    production_paired_backup_fingerprint(
+                        backup_bytes, source_sha, operation_id, backup["runId"], backup["attempt"],
+                        schema_sha, backup["oldCmsSchemaSha256"], projector_sha=source_sha,
+                        projection_output=expected_path)
+                    expected_candidate = json.loads(expected_path.read_bytes())
+                validate_production_snapshot_composition(
+                    original_projection, projected,
+                    old_projector_sha=projector_sha, candidate_projector_sha=source_sha,
+                    old_projector_contract_sha256=old_contract,
+                    candidate_projector_contract_sha256=og_transition["candidateContract"],
+                    old_schema_sha256=backup["oldCmsSchemaSha256"],
+                    candidate_schema_sha256=actual_candidate_schema,
+                    source_media=source_media, expected_candidate=expected_candidate,
+                    student_document_form=form_proof)
+                allow_verified_og = True
+            validate_migrated_public_projection(original_projection, projected,
                                                 composition["publicProjection"], source_media, registry,
                                                 book_seller_seed=book_seed,
+                                                student_document_form=form_proof,
                                                 source_database_bytes=source_database_bytes if book_seed else None,
-                                                projector_sha=projector_sha if book_seed else None,
-                                                captured_at=capture.get("capturedAt") if book_seed else None)
+                                                projector_sha=projector_sha if (book_seed or form_proof) else None,
+                                                captured_at=capture.get("capturedAt") if (book_seed or form_proof) else None,
+                                                allow_verified_og=allow_verified_og)
     except (OSError, ValueError, tarfile.TarError, AttributeError, KeyError) as error:
         raise Refusal("production content acceptance evidence is unreadable") from error
 

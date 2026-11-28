@@ -4,6 +4,7 @@ import { useFetchClient } from '@strapi/strapi/admin';
 
 type View = { draft: string; published: string; revision: string };
 const label = 'Ссылка на форму заполнения документов';
+type ApiError = { status?: number; response?: { data?: { error?: { message?: string } } } };
 
 export default function SiteStudentDocumentForm() {
   const client = useFetchClient();
@@ -26,8 +27,9 @@ export default function SiteStudentDocumentForm() {
         ? await client.post<View>('/admin/site-student-document-form/publish', { student_document_form_url: value }, { headers: { 'If-Match': `"${view.revision}"` } })
         : await client.put<View>('/admin/site-student-document-form/draft', { student_document_form_url: value }, { headers: { 'If-Match': `"${view.revision}"` } });
       setView(response.data); setValue(response.data.draft);
-    } catch (cause: any) {
-      setError(cause?.status === 409 ? 'Адрес изменился в другой вкладке. Загрузите актуальные значения.' : cause?.response?.data?.error?.message ?? 'Не удалось сохранить адрес формы.');
+    } catch (cause: unknown) {
+      const apiError = cause as ApiError;
+      setError(apiError.status === 409 ? 'Адрес изменился в другой вкладке. Загрузите актуальные значения.' : apiError.response?.data?.error?.message ?? 'Не удалось сохранить адрес формы.');
     } finally { setBusy(false); }
   };
   return <Box padding={8} background="neutral0"><Flex direction="column" alignItems="stretch" gap={4} maxWidth="760px">

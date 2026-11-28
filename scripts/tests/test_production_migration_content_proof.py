@@ -763,6 +763,19 @@ class ProductionStaticProjectorTests(unittest.TestCase):
 
 
 class CrossVersionPublicProjectionTests(unittest.TestCase):
+    def test_production_pre_og_source_has_only_the_exact_combined_candidate_pair(self):
+        candidate = "6fd9797060a7e6a4b544e730fe6c10c809b063df"
+        old = {"oldCmsSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
+               "oldProjectorSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
+               "oldCmsSchemaSha256": "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"}
+        transition = operator.reviewed_og_transition(candidate, old)
+        self.assertEqual(transition, {
+            "oldContract": "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+            "candidateContract": "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            "candidateSchema": "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"})
+        altered = {**old, "oldCmsSchemaSha256": "0" * 64}
+        self.assertIsNone(operator.reviewed_og_transition(candidate, altered))
+
     def test_only_a_book_ledger_owned_by_current_operation_triggers_seed_proof(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-book-current-ledger-") as temporary:
             database = Path(temporary) / "candidate.sqlite"
@@ -774,6 +787,98 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
             with sqlite3.connect(database) as db:
                 db.execute("UPDATE ikpk_data_migration_history SET operation_id='next-operation'")
             self.assertTrue(rehearsal_host._book_seller_step_current(database, "next-operation"))
+    def test_student_document_form_requires_a_durable_current_operation_ledger_row(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-current-ledger-") as temporary:
+            database = Path(temporary) / "candidate.sqlite"
+            with sqlite3.connect(database) as db:
+                db.execute("CREATE TABLE ikpk_data_migration_history (step_id TEXT, operation_id TEXT)")
+                db.execute("INSERT INTO ikpk_data_migration_history VALUES (?,?)",
+                           ("student-document-form-v1", "previous-operation"))
+            self.assertFalse(rehearsal_host._student_document_form_step_current(database, "next-operation"))
+            with sqlite3.connect(database) as db:
+                db.execute("UPDATE ikpk_data_migration_history SET operation_id='next-operation'")
+            self.assertTrue(rehearsal_host._student_document_form_step_current(database, "next-operation"))
+
+    def test_student_form_host_attestation_is_bound_to_inherited_production_receipt(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-static-proof-") as temporary:
+            root = Path(temporary).resolve()
+            source_root = root / "candidate"; source_root.mkdir()
+            operation = "student-form-proof-operation"
+            source_sha = SOURCE
+            binding = {"operationId": operation, "sourceCommit": source_sha,
+                "candidateDatabaseSha256": "a" * 64, "sourceDatabaseSha256": "b" * 64,
+                "registrySha256": "c" * 64, "migrationPlanDigest": "d" * 64}
+            receipt_path = rehearsal_host._cms_artifact_path(source_root, operation).parent / "receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            receipt_document = {"operationId": operation, "sourceCommitSha": source_sha,
+                "registryBinding": binding, "inheritedCohort": {"priorReceiptSha256": "f" * 64},
+                "compositionAudit": {"mode": "inherited-cohort"}}
+            receipt_bytes = json.dumps(receipt_document, sort_keys=True, separators=(",", ":")).encode()
+            receipt_path.write_bytes(receipt_bytes)
+            receipt_sha = sha(receipt_bytes)
+            media_bytes = json.dumps({"media": []}, sort_keys=True, separators=(",", ":")).encode()
+            capture = {"operationId": operation, "sourceSha": source_sha, "profile": "production-static",
+                "databaseSha256": binding["candidateDatabaseSha256"], "schemaDigest": "1" * 64,
+                "mediaManifestSha256": sha(media_bytes), "capturedAt": "2026-11-28T08:00:00.000Z",
+                "runId": 7, "attempt": 2}
+            capture_bytes = json.dumps(capture, sort_keys=True, separators=(",", ":")).encode()
+            capture_path = source_root / ".staging193-rehearsal" / operation / "capture" / "manifest.json"
+            capture_path.parent.mkdir(parents=True); capture_path.write_bytes(capture_bytes)
+            capture_path.with_name("media-manifest.json").write_bytes(media_bytes)
+            snapshot = {"fingerprint": "sha256:" + "2" * 64,
+                "content": {"types": {"static_pages": []}, "media": []},
+                "captureProof": {"databaseDigest": capture["databaseSha256"],
+                    "schemaDigest": capture["schemaDigest"], "mediaManifestDigest": capture["mediaManifestSha256"],
+                    "bundleDigest": sha(capture_bytes)}}
+            snapshot_path = source_root / "web/.snapshot/snapshot.json"
+            snapshot_path.parent.mkdir(parents=True); snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+            form = {"version": 1, "stepId": "student-document-form-v1",
+                "stepSha256": "3" * 64, "planSha256": binding["migrationPlanDigest"],
+                "receiptSha256": receipt_sha, "lineageId": "4" * 64,
+                "sourceDatabaseSha256": binding["sourceDatabaseSha256"],
+                "candidateDatabaseSha256": binding["candidateDatabaseSha256"],
+                "ledgerResult": {"updatedRows": 2}, "documentId": "oplata-doc", "pages": []}
+            fresh = {"mode": "student-document-form-v1", "studentDocumentForm": form,
+                "backupArchiveSha256": "5" * 64, "backupDatabaseSha256": "6" * 64,
+                "backupMediaManifestSha256": "7" * 64,
+                "sourceLiveSha256": "8" * 64,
+                "publicProjection": {"version": 1},
+                "targetProjection": rehearsal_host._production_target_projection(snapshot, capture_bytes, media_bytes)}
+            rows = [
+                {"record": "historical-cohort-intent", "sourceSha": source_sha, "receiptSha256": receipt_sha,
+                 "binding": binding, "sourceLiveSha256": "8" * 64, "freshComposition": fresh},
+                {"record": "historical-cohort-selected", "sourceSha": source_sha,
+                 "manifest": {**binding, "receiptSha256": receipt_sha}},
+            ]
+            class State:
+                def _operation_rows(self, _operation): return rows
+            config = {"profile": "production-paired"}
+            backup = {"archiveSha256": "5" * 64, "databaseSha256": "6" * 64,
+                "postCheckpointLiveSha256": "8" * 64, "mediaManifestSha256": "7" * 64}
+            with patch.object(rehearsal_host, "_candidate_root", return_value=source_root), \
+                 patch.object(rehearsal_host, "_backup_manifest", return_value=backup):
+                proof = rehearsal_host._production_migration_static_proof(
+                    config, State(), operation, source_sha, snapshot_path, capture_path, "9" * 64)
+            self.assertEqual(proof["composition"]["mode"], "student-document-form-v1")
+            self.assertEqual(proof["composition"]["studentDocumentForm"], form)
+            self.assertEqual(proof["composition"]["sourceLiveSha256"], "8" * 64)
+            mutations = (
+                ("plan digest", lambda value: value.update(planSha256="0" * 64)),
+                ("receipt digest", lambda value: value.update(receiptSha256="0" * 64)),
+                ("candidate digest", lambda value: value.update(candidateDatabaseSha256="0" * 64)),
+                ("source digest", lambda value: value.update(sourceDatabaseSha256="0" * 64)),
+                ("lineage", lambda value: value.update(lineageId="invalid")),
+                ("ledger result", lambda value: value.update(ledgerResult={"updatedRows": 3})),
+            )
+            for name, mutate in mutations:
+                with self.subTest(mutation=name):
+                    rows[0]["freshComposition"] = copy.deepcopy(fresh)
+                    mutate(rows[0]["freshComposition"]["studentDocumentForm"])
+                    with patch.object(rehearsal_host, "_candidate_root", return_value=source_root), \
+                         patch.object(rehearsal_host, "_backup_manifest", return_value=backup), \
+                         self.assertRaises(rehearsal_host.HostFailure):
+                        rehearsal_host._production_migration_static_proof(
+                            config, State(), operation, source_sha, snapshot_path, capture_path, "9" * 64)
 
     def test_inherited_book_seed_allows_only_exact_backup_derived_page(self):
         kinds = ("institutes", "course_groups", "seminars", "teachers", "articles",
@@ -1085,6 +1190,134 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
             operator.validate_migrated_public_projection(
                 original, target, reviewed, book_seller_seed=wrong_high_water, source_database_bytes=source_bytes,
                 projector_sha=source_sha, captured_at=captured_at)
+
+    def test_form_projection_preserves_existing_value_and_allows_only_oplata_url(self):
+        existing = "https://forms.example.test/existing"
+        page = {"id": 41, "documentId": "oplata-document", "title": "Оплата", "slug": "oplata",
+                "legacy_id": "oplata", "body_html": "Body", "body_text": "Body"}
+        original = {"contractVersion": 2, "content": {"types": {
+            "static_pages": [copy.deepcopy(page)], "articles": [{"id": 8, "documentId": "article-document", "body_html": "Article"}],
+            "schedule_entries": [], "seminars": []}, "media": []},
+            "origin": {"capturedAt": "2026-11-28T08:00:00.000Z", "sourceSha": SOURCE},
+            "referenceDate": "2026-11-28", "fingerprint": "sha256:" + "0" * 64, "snapshotId": "old",
+            "captureProof": {"databaseDigest": "old", "schemaDigest": "old",
+            "bundleDigest": "old"}}
+        reviewed = {"version": 1, "documentIds": {"static_pages": {"41": "oplata-document"},
+            "articles": {"8": "article-document"}, "schedule_entries": {}, "seminars": {}},
+            "schedule": {}, "seminars": {}}
+        form = {"version": 1, "stepId": "student-document-form-v1",
+            "stepSha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182",
+            "planSha256": "1" * 64, "receiptSha256": "2" * 64, "lineageId": "3" * 64,
+            "sourceDatabaseSha256": "4" * 64, "candidateDatabaseSha256": "5" * 64,
+            "documentId": "oplata-document", "ledgerResult": {"updatedRows": 2},
+            "pages": [{"id": 41, "documentId": "oplata-document", "published": True, "url": None},
+                      {"id": 42, "documentId": "oplata-document", "published": False, "url": None}]}
+        captured_at = "2026-11-28T08:01:00.000Z"
+
+        def snapshot(prior=None, og=False):
+            source = copy.deepcopy(original)
+            if prior is not None:
+                source["content"]["types"]["static_pages"][0]["student_document_form_url"] = prior
+                form["pages"][0]["url"] = prior
+                form["pages"][1]["url"] = prior
+                form["ledgerResult"]["updatedRows"] = 0
+            else:
+                form["pages"][0]["url"] = None; form["pages"][1]["url"] = None
+                form["ledgerResult"]["updatedRows"] = 2
+            value = copy.deepcopy(source)
+            value["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
+                prior or "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
+            if og:
+                value["content"]["types"]["articles"][0].update(
+                    og_title=None, og_description=None, og_image=None, og_image_alt=None)
+            value["captureProof"] = {"databaseDigest": "db", "schemaDigest": "schema", "bundleDigest": "bundle"}
+            value["origin"]["capturedAt"] = captured_at
+            module = operator.ROOT / "web/scripts/lib/content-snapshot.ts"
+            with tempfile.TemporaryDirectory(prefix="ikpk-form-proof-identity-") as directory:
+                Path(directory, "identity.mts").write_bytes(module.read_bytes())
+                script = """
+import {contentFingerprint,snapshotId} from './identity.mts';
+import {readFileSync} from 'node:fs';
+const value=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(value.content);
+process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value,fingerprint})}));
+"""
+                result = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                    cwd=directory, input=json.dumps(value).encode(), capture_output=True, check=True)
+            value.update(json.loads(result.stdout))
+            return source, value
+
+        projector_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        source, target = snapshot()
+        operator.validate_migrated_public_projection(source, target, reviewed, student_document_form=form,
+            projector_sha=projector_sha, captured_at=captured_at)
+        source, target = snapshot(existing)
+        operator.validate_migrated_public_projection(source, target, reviewed, student_document_form=form,
+            projector_sha=projector_sha, captured_at=captured_at)
+        source, target = snapshot()
+        for label, mutate in (
+            ("wrong address", lambda doc: doc["content"]["types"]["static_pages"][0].update(
+                student_document_form_url="https://attacker.example/")),
+            ("unrelated edit", lambda doc: doc["content"]["types"]["static_pages"][0].update(title="tampered")),
+            ("wrong page identity", lambda doc: doc["content"]["types"]["static_pages"][0].update(id=42)),
+        ):
+            with self.subTest(label=label):
+                changed = copy.deepcopy(target); mutate(changed)
+                with self.assertRaises(operator.Refusal):
+                    operator.validate_migrated_public_projection(source, changed, reviewed,
+                        student_document_form=form, projector_sha=projector_sha, captured_at=captured_at)
+        invalid = copy.deepcopy(form); invalid["pages"][0]["url"] = " https://old.example/"
+        with self.assertRaises(operator.Refusal):
+            operator.validate_migrated_public_projection(source, target, reviewed,
+                student_document_form=invalid, projector_sha=projector_sha, captured_at=captured_at)
+
+        og_source, og_target = snapshot(og=True)
+        og_expected = copy.deepcopy(og_source)
+        og_expected["content"]["types"]["static_pages"][0]["student_document_form_url"] = og_target["content"]["types"]["static_pages"][0]["student_document_form_url"]
+        og_expected["content"]["types"]["articles"][0].update(
+            og_title=None, og_description=None, og_image=None, og_image_alt=None)
+        operator.validate_production_snapshot_composition(
+            og_source, og_target, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
+            candidate_projector_sha=SOURCE,
+            old_projector_contract_sha256="6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+            candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
+            candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+            source_media=[], expected_candidate=og_expected, student_document_form=form)
+        operator.validate_migrated_public_projection(og_source, og_target, reviewed,
+            student_document_form=form, projector_sha=projector_sha, captured_at=captured_at,
+            allow_verified_og=True)
+
+        og_original = {"content": {"types": {"static_pages": [copy.deepcopy(page)],
+            "articles": [{"id": 8, "documentId": "article-document", "body_html": "Article"}]}, "media": []}}
+        og_expected = copy.deepcopy(og_original)
+        og_expected["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
+            "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
+        og_expected["content"]["types"]["articles"][0].update(
+            og_title=None, og_description=None, og_image=None, og_image_alt=None)
+        og_target = copy.deepcopy(og_expected)
+        form_default = copy.deepcopy(form)
+        form_default["pages"] = [{"id": 41, "documentId": "oplata-document", "published": True, "url": None},
+                                 {"id": 42, "documentId": "oplata-document", "published": False, "url": None}]
+        form_default["ledgerResult"] = {"updatedRows": 2}
+        operator.validate_production_snapshot_composition(
+            og_original, og_target, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
+            candidate_projector_sha=SOURCE,
+            old_projector_contract_sha256="6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+            candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
+            candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+            source_media=[], expected_candidate=og_expected, student_document_form=form_default)
+        og_tampered = copy.deepcopy(og_target)
+        og_tampered["content"]["types"]["articles"][0]["og_title"] = "unreviewed"
+        with self.assertRaises(operator.Refusal):
+            operator.validate_production_snapshot_composition(
+                og_original, og_tampered, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
+                candidate_projector_sha=SOURCE,
+                old_projector_contract_sha256="6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+                candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+                old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
+                candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+                source_media=[], expected_candidate=og_expected, student_document_form=form_default)
 
     def test_expected_v2_result_preserves_untouched_public_content_and_relation_identity(self):
         teacher_a = {"id": 1, "legacy_id": "99", "name": "Teacher A", "order": 1}

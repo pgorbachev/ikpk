@@ -10,19 +10,26 @@ function revision(draft: PageRow, published: PageRow) {
   return createHash('sha256').update(JSON.stringify([draft.id, time(draft.updated_at), draft.student_document_form_url, published.id, time(published.updated_at), published.student_document_form_url])).digest('hex');
 }
 
-async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow) {
+type PlainObject = Record<string, unknown>;
+type QueryService = { findMany(options: PlainObject): Promise<PlainObject[]> };
+type StrapiQueryApi = { db: { query(uid: string): QueryService } };
+
+async function hasOtherDraftChanges(strapi: StrapiQueryApi, draft: PageRow, published: PageRow) {
   const rows = await strapi.db.query('api::page.page').findMany({
     where: { id: { $in: [draft.id, published.id] } },
     select: ['title', 'slug', 'legacy_id', 'body', 'center_phone', 'manager_phone'],
     populate: { seo: { populate: { og_image: { select: ['id'] } } } },
   });
-  const valuesFor = (row: Record<string, any> | undefined) => row && ({
-    title: row.title, slug: row.slug, legacy_id: row.legacy_id, body: row.body,
-    center_phone: row.center_phone, manager_phone: row.manager_phone,
-    seo: row.seo ? { seo_title: row.seo.seo_title, seo_description: row.seo.seo_description,
-      noindex: row.seo.noindex, og_image: row.seo.og_image?.id ?? null,
-      og_title: row.seo.og_title, og_description: row.seo.og_description } : null,
-  });
+  const valuesFor = (row: PlainObject | undefined) => {
+    if (!row) return undefined;
+    const seo = row.seo && typeof row.seo === 'object' ? row.seo as PlainObject : undefined;
+    const image = seo?.og_image && typeof seo.og_image === 'object' ? seo.og_image as PlainObject : undefined;
+    return { title: row.title, slug: row.slug, legacy_id: row.legacy_id, body: row.body,
+      center_phone: row.center_phone, manager_phone: row.manager_phone,
+      seo: seo ? { seo_title: seo.seo_title, seo_description: seo.seo_description,
+        noindex: seo.noindex, og_image: image?.id ?? null,
+        og_title: seo.og_title, og_description: seo.og_description } : null };
+  };
   const draftValue = valuesFor(rows.find(row => row.id === draft.id));
   const publishedValue = valuesFor(rows.find(row => row.id === published.id));
   return !draftValue || !publishedValue || !isDeepStrictEqual(draftValue, publishedValue);
