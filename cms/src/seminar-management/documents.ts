@@ -358,7 +358,11 @@ async function applyEntryWrite(strapi, context) {
     }
   }
   const isOnline = Object.prototype.hasOwnProperty.call(data, 'isOnline') ? data.isOnline : existing?.isOnline;
-  if (existing && (data.city !== undefined && data.city !== existing.city || data.isOnline !== undefined && data.isOnline !== existing.isOnline) && !Object.prototype.hasOwnProperty.call(data, 'timeZone')) data.timeZone = null;
+  const timingContextChanged = existing && (data.city !== undefined && data.city !== existing.city || data.isOnline !== undefined && data.isOnline !== existing.isOnline);
+  if (existing && (existing.timeZone == null || timingContextChanged) && text(existing.startTime) && text(data.timeZone) && !Object.prototype.hasOwnProperty.call(data, 'startTime')) {
+    throw new ValidationError('Подтвердите время начала вместе с новым часовым поясом.');
+  }
+  if (timingContextChanged && !Object.prototype.hasOwnProperty.call(data, 'timeZone')) data.timeZone = null;
   if (isOnline) data.city = null;
   const name = decideEntryName({
     trustedImport: isTrustedImport(strapi),

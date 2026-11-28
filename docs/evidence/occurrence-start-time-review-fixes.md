@@ -21,3 +21,9 @@ Additional review corrections and checks:
 - Boundary/schema/snapshot unit suite: 29/29. CMS and web typechecking pass. CMS lint passes.
 
 No published migration payload was changed by these corrections. Runtime helper changes require updating the candidate projector pin in the composed release.
+
+## Confirm the clock together with the zone
+
+A follow-up real Strapi regression changed the online-switch scenario to reject a timezone-only update, then accept an update explicitly containing both `timeZone` and `startTime`. Before the correction the same integration command produced 12 passing tests and one failure (`Missing expected rejection`); afterwards all 13 tests pass.
+
+The zone input now keeps manual IANA edits as local pending input until the editor presses the confirmation button. The button names the displayed clock and target zone (for example, «Подтвердить 19:00 МСК»), including for manually entered zones. The document service requires an incoming `startTime` when a pending or changed zone is confirmed while an existing nonempty clock is retained. No new persisted field or migration payload is introduced.

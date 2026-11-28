@@ -472,7 +472,8 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     assert.equal(onlineDraft.timeZone, null, 'switching format cannot silently confirm Moscow');
     assert.equal(onlineDraft.startTime, '19:00');
     await assert.rejects(() => entries.publish({ documentId: draft.documentId }), /Подтвердите часовой пояс/);
-    await entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow' } });
+    await assert.rejects(() => entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow' } }), /Подтвердите время/);
+    await entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow', startTime: '19:00' } });
     await entries.publish({ documentId: draft.documentId });
     const onlinePublished = await entries.findOne({ documentId: draft.documentId, status: 'published' });
     assert.equal(onlinePublished.timeZone, 'Europe/Moscow');
