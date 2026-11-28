@@ -119,6 +119,11 @@ test('a valid inherited book ledger preserves editorial text and SEO independent
   source.prepare('INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,1)')
     .run(binding.lineage, binding.operation, step.id, step.sha256,
       JSON.stringify({ createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 }));
+  // Later releases inherit both Open Graph columns and the unchanged Strapi schema snapshot.
+  source.exec('ALTER TABLE components_shared_seos ADD COLUMN og_title varchar(255); ALTER TABLE components_shared_seos ADD COLUMN og_description TEXT');
+  source.exec('CREATE TABLE strapi_database_schema (id INTEGER PRIMARY KEY, schema TEXT, hash TEXT, time INTEGER)');
+  const schema = JSON.stringify({ tables: [] });
+  source.prepare('INSERT INTO strapi_database_schema VALUES (1,?,?,100)').run(schema, sha(schema));
   source.close();
   copyFileSync(sourceDbPath, candidateDbPath);
   const currentOperation = `${binding.operation}-current`;

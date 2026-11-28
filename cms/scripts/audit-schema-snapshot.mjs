@@ -21,6 +21,10 @@ const ALLOWED = new Map([
     table: 'promotions', name: 'type', sqlType: /^varchar\s*\(\s*255\s*\)$/i,
     expected: { name: 'type', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
   }],
+  ...['start_time', 'time_zone', 'start_time_offset'].map(name => [`schedule_entries.${name}`, {
+    table: 'schedule_entries', name, sqlType: /^varchar\s*\(\s*255\s*\)$/i, occurrence: true,
+    expected: { name, type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
+  }]),
   ['schedule_entries.is_event_collection', {
     table: 'schedule_entries', name: 'is_event_collection', sqlType: /^boolean$/i,
     expected: { name: 'is_event_collection', type: 'boolean', args: [], defaultTo: null, notNullable: false, unsigned: false },
@@ -143,7 +147,7 @@ export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumn
   const pending = [];
   for (const [key, meta] of ALLOWED) {
     const table = sourceTables.get(meta.table);
-    if (!table) continue;
+    if (!table || (meta.occurrence && !Object.hasOwn(expectedColumns ?? {}, key))) continue;
     if (!columnsByName(table, `source ${meta.table}`).has(meta.name)) pending.push(key);
   }
   if (json(additions.sort()) !== json(pending.sort())) fail('does not contain exactly the approved column additions missing from the source');

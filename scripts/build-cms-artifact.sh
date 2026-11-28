@@ -88,6 +88,7 @@ cp scripts/run-data-migrations.mjs \
   scripts/audit-schedule-migration-v2.mjs \
   scripts/audit-documents-migration.mjs \
   scripts/audit-data-migration.mjs \
+  scripts/audit-occurrence-start-time.mjs \
   scripts/audit-schema-snapshot.mjs \
   scripts/institute-method-author-classification.mjs \
   scripts/normalize-null-documents-state.mjs "$OUT/scripts/"

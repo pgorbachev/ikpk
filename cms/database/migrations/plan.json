@@ -500,6 +500,45 @@
       "readback": {
         "kind": "independent-page-value-and-ledger-readback"
       }
+    },
+    {
+      "id": "occurrence-start-time-v1",
+      "phase": "after-sync",
+      "kind": "data",
+      "handler": "occurrence-start-time",
+      "path": "data-steps/occurrence-start-time.mjs",
+      "sha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8",
+      "source": {
+        "strapiVersion": "5.51.2",
+        "schema": {
+          "engine": "sqlite",
+          "requiredColumns": {
+            "schedule_entries": [
+              "id",
+              "document_id",
+              "legacy_id",
+              "name",
+              "start_at",
+              "end_at",
+              "city",
+              "is_online",
+              "entry_status",
+              "additional_text",
+              "published_at",
+              "updated_at"
+            ]
+          }
+        }
+      },
+      "preconditions": {
+        "inventory": "Exact 192 reviewed physical versions; all new fields are null."
+      },
+      "postconditions": {
+        "data": "Set only time_zone from the reviewed city or online format. Preserve every source column."
+      },
+      "readback": {
+        "kind": "independent-physical-versions-zones-and-ledger"
+      }
     }
   ],
   "integrity": {
@@ -522,7 +561,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "ae55e612efe86bfe797b09d64d67006a799b0b28cdd1d3603412094e2a09c8cd"
+        "sha256": "524a3de4cff5b647d7eefc96691fed620a5f7fec6e4b03ae8674e7613d5df8de"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -550,7 +589,7 @@
       },
       {
         "path": "scripts/audit-schema-snapshot.mjs",
-        "sha256": "4a1624a74a6044af1a56b7f20359aa9be6cd4317a788aa929110e9c9fe748dc8"
+        "sha256": "9ba350dc8f8105060a678eafb88eabea1e2ceff410f291064ecd421553c9ac1e"
       },
       {
         "path": "scripts/audit-seminar-migration-composition.mjs",
@@ -590,7 +629,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "fbc4c7291304c0613a78c77049a1f3d1f6e59a66163823971bfd033f64d4b01d"
+        "sha256": "02431afbcf9a2bfe7cb08a1352443806fabb26ad05127f3f4ed2ba67d4c9c948"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",
@@ -611,6 +650,14 @@
       {
         "path": "database/migrations/data-steps/student-document-form.mjs",
         "sha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
+      },
+      {
+        "path": "database/migrations/data-steps/occurrence-start-time.mjs",
+        "sha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8"
+      },
+      {
+        "path": "scripts/audit-occurrence-start-time.mjs",
+        "sha256": "fe4c1d67e3d3159c48b79d24da1cfb6a6b870c0e476d29ce0090c7c9d706d16e"
       }
     ]
   }

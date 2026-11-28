@@ -45,7 +45,7 @@ function runReleaseGate(t, { plannedBytes = Buffer.alloc(0), actualBytes = Buffe
   const scripts = join(release, 'scripts');
   mkdirSync(migrations, { recursive: true });
   mkdirSync(scripts, { recursive: true });
-  for (const name of ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs']) {
+  for (const name of ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs']) {
     copyFileSync(join(repoRoot, 'cms/scripts', name), join(scripts, name));
   }
   const planSteps = steps ?? [{
@@ -59,7 +59,7 @@ function runReleaseGate(t, { plannedBytes = Buffer.alloc(0), actualBytes = Buffe
     readback: { fixture: true },
   }];
   if (planSteps.length) writeFileSync(join(migrations, 'step.js'), actualBytes);
-  const integrity = ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs'].map((name) => ({
+  const integrity = ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs'].map((name) => ({
     path: `scripts/${name}`,
     sha256: sha256(readFileSync(join(scripts, name))),
   }));
@@ -129,7 +129,7 @@ test('CMS release artifact contains the manifest and every packaged data-step he
   assert.ok(existsSync(join(artifact, 'scripts/institute-method-author-classification.mjs')), 'classification helper is not deployable');
   assert.ok(existsSync(join(artifact, 'scripts/normalize-null-documents-state.mjs')), 'normalization helper is not deployable');
   assert.ok(existsSync(join(artifact, 'scripts/audit-schema-snapshot.mjs')), 'serialized schema auditor is not deployable');
-  for (const helper of ['migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs']) {
+  for (const helper of ['audit-occurrence-start-time.mjs', 'migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs']) {
     const relativePath = `scripts/${helper}`;
     assert.ok(existsSync(join(artifact, relativePath)), `${relativePath} is not deployable`);
     assert.equal(manifestHash(join(artifact, 'database/migrations/plan.json'), relativePath), sha256(readFileSync(join(artifact, relativePath))), `${relativePath} is not hash-bound by the migration plan`);
