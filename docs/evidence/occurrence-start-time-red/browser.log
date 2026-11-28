@@ -1,0 +1,564 @@
+
+Running 18 tests using 1 worker
+
+(node:21385) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   1 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload (2.2s)
+(node:21577) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   2 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank (2.1s)
+(node:21829) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   3 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank (2.1s)
+(node:21902) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   4 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank (2.2s)
+(node:22254) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   5 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank (2.1s)
+(node:22321) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   6 [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus (2.1s)
+(node:22820) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   7 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload (2.2s)
+(node:23424) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   8 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank (2.1s)
+(node:23480) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   9 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank (2.1s)
+(node:23524) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  10 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank (2.1s)
+(node:23578) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  11 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank (2.1s)
+(node:23596) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  12 [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus (2.1s)
+(node:23662) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  13 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload (2.2s)
+(node:23700) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  14 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank (2.2s)
+(node:23976) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  15 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank (2.2s)
+(node:24126) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  16 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank (2.3s)
+(node:24393) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  17 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank (2.3s)
+(node:24680) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  18 [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus (2.5s)
+
+
+  1) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+    Expected substring: "Начало в 00:30"
+    Received string:    "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+    Timeout: 2000ms
+
+    Call log:
+      - Expect "toContainText" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+        21 × locator resolved to <div data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="киритимати" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="true" data-start-note="Сеанс 71005" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи киритимати сеанс 7…>…</div>
+           - unexpected value "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+
+
+      19 |   await month.selectOption('2026-11');
+      20 |   await expect(card(page, 71005)).toBeVisible();
+    > 21 |   await expect(card(page, 71005)).toContainText('Начало в 00:30');
+         |                                   ^
+      22 |   await page.clock.runFor(1_000);
+      23 |   await expect(card(page, 71005)).toBeHidden();
+      24 |   await expect(card(page, 71001)).toBeVisible();
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:21:35
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-0651f--14-boundary-without-reload-Asia-Nicosia/error-context.md
+
+  2) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+        20 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71001" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екате…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-f2478-dary-blank-time-stays-blank-Asia-Nicosia/error-context.md
+
+  3) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+        20 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71002" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="последний сеанс курса преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-7bf5b-dary-blank-time-stays-blank-Asia-Nicosia/error-context.md
+
+  4) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+        20 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71003" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="следующий анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екатери…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-294e0-dary-blank-time-stays-blank-Asia-Nicosia/error-context.md
+
+  5) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+        20 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71004" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="четвёртый анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн сеанс …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-09556-dary-blank-time-stays-blank-Asia-Nicosia/error-context.md
+
+  6) [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+        20 × locator resolved to <li hidden="" data-start-offer="" data-start-at="2026-11-01" data-astro-cid-kmnhlycp="" data-start-available="false" data-start-note="Сеанс 71001" data-seminar-schedule-card="" class="seminar-schedule-entry">…</li>
+           - unexpected value "hidden"
+
+
+      44 |   await open(page, fixture.detailPaths[0], '2026-11-01T13:59:59Z');
+      45 |   const offer = page.locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' });
+    > 46 |   await expect(offer).toBeVisible();
+         |                       ^
+      47 |   await expect(offer).toContainText('Начало в 19:00');
+      48 |   await page.clock.setSystemTime(new Date('2026-11-01T14:00:00Z'));
+      49 |   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:46:23
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-2b5f7-ock-and-reconciles-on-focus-Asia-Nicosia/error-context.md
+
+  7) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+    Expected substring: "Начало в 00:30"
+    Received string:    "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+    Timeout: 2000ms
+
+    Call log:
+      - Expect "toContainText" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+        21 × locator resolved to <div data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="киритимати" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="true" data-start-note="Сеанс 71005" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи киритимати сеанс 7…>…</div>
+           - unexpected value "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+
+
+      19 |   await month.selectOption('2026-11');
+      20 |   await expect(card(page, 71005)).toBeVisible();
+    > 21 |   await expect(card(page, 71005)).toContainText('Начало в 00:30');
+         |                                   ^
+      22 |   await page.clock.runFor(1_000);
+      23 |   await expect(card(page, 71005)).toBeHidden();
+      24 |   await expect(card(page, 71001)).toBeVisible();
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:21:35
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-0651f--14-boundary-without-reload-America-Los-Angeles/error-context.md
+
+  8) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+        21 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71001" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екате…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-f2478-dary-blank-time-stays-blank-America-Los-Angeles/error-context.md
+
+  9) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+        20 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71002" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="последний сеанс курса преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-7bf5b-dary-blank-time-stays-blank-America-Los-Angeles/error-context.md
+
+  10) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+        20 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71003" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="следующий анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екатери…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-294e0-dary-blank-time-stays-blank-America-Los-Angeles/error-context.md
+
+  11) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+        21 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71004" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="четвёртый анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн сеанс …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-09556-dary-blank-time-stays-blank-America-Los-Angeles/error-context.md
+
+  12) [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+        19 × locator resolved to <li hidden="" data-start-offer="" data-start-at="2026-11-01" data-astro-cid-kmnhlycp="" data-start-available="false" data-start-note="Сеанс 71001" data-seminar-schedule-card="" class="seminar-schedule-entry">…</li>
+           - unexpected value "hidden"
+
+
+      44 |   await open(page, fixture.detailPaths[0], '2026-11-01T13:59:59Z');
+      45 |   const offer = page.locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' });
+    > 46 |   await expect(offer).toBeVisible();
+         |                       ^
+      47 |   await expect(offer).toContainText('Начало в 19:00');
+      48 |   await page.clock.setSystemTime(new Date('2026-11-01T14:00:00Z'));
+      49 |   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:46:23
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-2b5f7-ock-and-reconciles-on-focus-America-Los-Angeles/error-context.md
+
+  13) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+    Expected substring: "Начало в 00:30"
+    Received string:    "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+    Timeout: 2000ms
+
+    Call log:
+      - Expect "toContainText" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71005' })
+        21 × locator resolved to <div data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="киритимати" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="true" data-start-note="Сеанс 71005" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи киритимати сеанс 7…>…</div>
+           - unexpected value "Расписание ИКПКГраничный семинарСеанс 71005Граничный семинарПреподаватель:Преподаватель уточняетсяИнститут:Институт клинической прикладной кинезиологииПрограмма обучения:Вебинары и межсеминарские встречиДата проведения:01.11.2026 - 1 день (8 часов)Место проведения:КиритиматиБесплатноПодробнееЗаписаться на семинар"
+
+
+      19 |   await month.selectOption('2026-11');
+      20 |   await expect(card(page, 71005)).toBeVisible();
+    > 21 |   await expect(card(page, 71005)).toContainText('Начало в 00:30');
+         |                                   ^
+      22 |   await page.clock.runFor(1_000);
+      23 |   await expect(card(page, 71005)).toBeHidden();
+      24 |   await expect(card(page, 71001)).toBeVisible();
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:21:35
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-0651f--14-boundary-without-reload-Asia-Tokyo/error-context.md
+
+  14) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71001' })
+        21 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71001" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="граничный семинар преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екате…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-f2478-dary-blank-time-stays-blank-Asia-Tokyo/error-context.md
+
+  15) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71002' })
+        21 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71002" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="последний сеанс курса преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-7bf5b-dary-blank-time-stays-blank-Asia-Tokyo/error-context.md
+
+  16) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71003' })
+        21 × locator resolved to <div hidden="" data-start-offer="" data-schedule-item="" data-months="2026-11" data-city="екатеринбург" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71003" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="следующий анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи екатери…>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-294e0-dary-blank-time-stays-blank-Asia-Tokyo/error-context.md
+
+  17) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' }) with timeout 2000ms
+      - waiting for locator('[data-schedule-item]').filter({ hasText: 'Сеанс 71004' })
+        20 × locator resolved to <div hidden="" data-city="онлайн" data-start-offer="" data-schedule-item="" data-months="2026-11" class="schedule-card-item" data-start-at="2026-11-01" data-astro-cid-pzjedtfw="" data-start-available="false" data-start-note="Сеанс 71004" data-program="vebinary-i-mezhseminarskie-vstrechi-ikpk" data-institute="institut-klinicheskoy-prikladnoy-kineziologii" data-search="четвёртый анонс преподаватель уточняется институт клинической прикладной кинезиологии вебинары и межсеминарские встречи онлайн сеанс …>…</div>
+           - unexpected value "hidden"
+
+
+      33 |   test(`schedule occurrence ${id} expires at its own boundary, blank time stays blank`, async ({ page }) => {
+      34 |     await open(page, '/raspisanie-i-tseny', before);
+    > 35 |     await expect(card(page, id)).toBeVisible();
+         |                                  ^
+      36 |     if (label) await expect(card(page, id)).toContainText(label);
+      37 |     else await expect(card(page, id)).not.toContainText('Начало в');
+      38 |     await page.clock.runFor(1_000);
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:35:34
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-09556-dary-blank-time-stays-blank-Asia-Tokyo/error-context.md
+
+  18) [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator:  locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+    Expected: visible
+    Received: hidden
+    Timeout:  2000ms
+
+    Call log:
+      - Expect "toBeVisible" locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' }) with timeout 2000ms
+      - waiting for locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' })
+        21 × locator resolved to <li hidden="" data-start-offer="" data-start-at="2026-11-01" data-astro-cid-kmnhlycp="" data-start-available="false" data-start-note="Сеанс 71001" data-seminar-schedule-card="" class="seminar-schedule-entry">…</li>
+           - unexpected value "hidden"
+
+
+      44 |   await open(page, fixture.detailPaths[0], '2026-11-01T13:59:59Z');
+      45 |   const offer = page.locator('[data-seminar-schedule-card]').filter({ hasText: 'Сеанс 71001' });
+    > 46 |   await expect(offer).toBeVisible();
+         |                       ^
+      47 |   await expect(offer).toContainText('Начало в 19:00');
+      48 |   await page.clock.setSystemTime(new Date('2026-11-01T14:00:00Z'));
+      49 |   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        at /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web/tests/occurrence-start-time.browser.ts:46:23
+
+    Error Context: web/test-results/occurrence-start-time/occurrence-start-time.brow-2b5f7-ock-and-reconciles-on-focus-Asia-Tokyo/error-context.md
+
+  18 failed
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+    [Asia-Nicosia] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+    [America-Los_Angeles] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:16:1 › local first day stays in November and expires at its +14 boundary without reload 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71001 expires at its own boundary, blank time stays blank 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71002 expires at its own boundary, blank time stays blank 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71003 expires at its own boundary, blank time stays blank 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:33:3 › schedule occurrence 71004 expires at its own boundary, blank time stays blank 
+    [Asia-Tokyo] › web/tests/occurrence-start-time.browser.ts:43:1 › seminar panel uses its own clock and reconciles on focus 
