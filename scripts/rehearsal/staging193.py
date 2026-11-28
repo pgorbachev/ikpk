@@ -1388,7 +1388,7 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
         raise Refusal("OG composition lacks the verified media inventory")
     if not isinstance(original, dict) or not isinstance(candidate, dict):
         raise Refusal("OG production projection is not an object")
-    expected = expected_candidate if expected_candidate is not None else original
+    expected = copy.deepcopy(expected_candidate if expected_candidate is not None else original)
     if not isinstance(expected, dict):
         raise Refusal("OG composition expected projection is not an object")
     form_page_id = None
@@ -1409,6 +1409,11 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
                 or source_page[0].get("id") != expected_page[0].get("id")
                 or expected_page[0].get("documentId") != student_document_form.get("documentId")):
             raise Refusal("combined transition does not bind the verified /oplata Page identity")
+        expected_pages = expected.get("content", {}).get("types", {}).get("static_pages", [])
+        if not isinstance(expected_pages, list):
+            raise Refusal("combined transition has no static page inventory")
+        for row in expected_pages:
+            row["student_document_form_url"] = None
         prior = published[0].get("url")
         if source_page[0].get("student_document_form_url") not in (None, prior):
             raise Refusal("combined transition changes a previously published form URL")
@@ -1435,6 +1440,11 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
     text_fields = {"og_title", "og_description"}
     media_fields = {"og_image", "og_image_alt"}
     allowed_types = {"articles", "course_groups", "seminars"}
+    if student_document_form is not None and expected_candidate is None:
+        for kind in allowed_types:
+            for row in expected.get("content", {}).get("types", {}).get(kind, []):
+                for field in text_fields | media_fields:
+                    row[field] = None
 
     def normalized(kind: str, records: object, *, strip_og: bool, strip_form: bool = False) -> list[dict]:
         if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
@@ -1864,6 +1874,8 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
         if (len(source_matches) != 1 or source_matches[0].get("documentId") != student_document_form.get("documentId")
                 or any(row.get("id") != source_matches[0].get("id") for row in source_matches)):
             raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
+        for row in pages:
+            row["student_document_form_url"] = None
         published = [row for row in source_rows if row.get("published") is True]
         if (len(published) != 1 or len({row.get("id") for row in source_rows}) != 2
                 or any(type(row.get("published")) is not bool or type(row.get("id")) is not int or row.get("url") is not None

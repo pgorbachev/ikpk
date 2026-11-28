@@ -880,6 +880,89 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
                         rehearsal_host._production_migration_static_proof(
                             config, State(), operation, source_sha, snapshot_path, capture_path, "9" * 64)
 
+    def test_real_migration_producer_output_flows_to_snapshot_consumer(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-producer-consumer-") as temporary:
+            root = Path(temporary)
+            source_db, candidate_db = root / "source.sqlite", root / "candidate.sqlite"
+            with sqlite3.connect(source_db) as db:
+                db.executescript("""CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT,
+                    slug TEXT, legacy_id TEXT, body TEXT, published_at TEXT);
+                    INSERT INTO pages VALUES (11,'oplata-doc','Оплата','oplata','oplata','Body',NULL),
+                    (12,'oplata-doc','Оплата','oplata','oplata','Body','2026-01-01'),
+                    (20,'about-doc','About','about','about','About','2026-01-01');""")
+            import shutil
+            shutil.copyfile(source_db, candidate_db)
+            with sqlite3.connect(candidate_db) as db:
+                db.execute("ALTER TABLE pages ADD COLUMN student_document_form_url varchar(255)")
+            cms_root = operator.ROOT / "cms"
+            module_path = cms_root / "database/migrations/data-steps/student-document-form.mjs"
+            result = subprocess.run(["node", "--input-type=module", "-e", """
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+const [cms, migration, database] = process.argv.slice(1);
+const Database=createRequire(`${cms}/package.json`)('better-sqlite3');
+const {apply}=await import(pathToFileURL(migration));
+const db=new Database(database);
+try { process.stdout.write(JSON.stringify(apply(db))); } finally { db.close(); }
+""", str(cms_root), str(module_path), str(candidate_db)], capture_output=True, check=True)
+            ledger_result = json.loads(result.stdout)
+            plan_bytes = (cms_root / "database/migrations/plan.json").read_bytes()
+            plan = json.loads(plan_bytes)
+            step = next(row for row in plan["steps"] if row["id"] == "student-document-form-v1")
+            source_sha, candidate_sha = sha(source_db.read_bytes()), sha(candidate_db.read_bytes())
+            with sqlite3.connect(source_db) as db:
+                source_rows = [{"id": row[0], "documentId": row[1], "published": row[2] is not None, "url": None}
+                    for row in db.execute("SELECT id,document_id,published_at FROM pages WHERE slug='oplata' ORDER BY id")]
+            with sqlite3.connect(candidate_db) as db:
+                public_pages = [{"id": row[0], "documentId": row[1]}
+                    for row in db.execute("SELECT id,document_id FROM pages WHERE published_at IS NOT NULL ORDER BY id")]
+                form_url = db.execute("SELECT student_document_form_url FROM pages WHERE id=12").fetchone()[0]
+                other_url = db.execute("SELECT student_document_form_url FROM pages WHERE id=20").fetchone()[0]
+            self.assertEqual(ledger_result, {"updatedRows": 2})
+            self.assertIsNone(other_url)
+            readback = {name: [] for name in ("institutes", "course-groups", "seminars", "teachers", "articles",
+                "schedule-entries", "news-items", "promotions", "video-playlists")}
+            readback["pages"] = public_pages
+            audit = {"pages": source_rows, "documentId": "oplata-doc", "stepSha256": step["sha256"],
+                "planSha256": sha(plan_bytes), "lineageId": sha(b"lineage"),
+                "sourceDatabaseSha256": source_sha, "candidateDatabaseSha256": candidate_sha,
+                "ledgerResult": ledger_result}
+            produced = rehearsal_host._student_document_form_attestation(audit, sha(b"receipt"), readback)
+            proof = produced["studentDocumentForm"]
+            self.assertEqual([row["documentId"] for row in proof["pages"]], ["oplata-doc", "oplata-doc"])
+            self.assertEqual(form_url, "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
+            types = {"static_pages": [
+                {"id": 12, "documentId": "oplata-doc", "slug": "oplata", "legacy_id": "oplata", "title": "Оплата", "body_html": "Body"},
+                {"id": 20, "documentId": "about-doc", "slug": "about", "legacy_id": "about", "title": "About", "body_html": "About"}],
+                "articles": [], "course_groups": [], "seminars": [], "teachers": [], "institutes": [],
+                "schedule_entries": [], "news": [], "promotions": [], "video_playlists": []}
+            original = {"contractVersion": 2, "snapshotId": "old", "fingerprint": "sha256:" + "0" * 64,
+                "referenceDate": "2026-11-28", "origin": {"sourceSha": SOURCE, "capturedAt": "2026-11-28T08:00:00.000Z"},
+                "captureProof": {"databaseDigest": "old", "schemaDigest": "old", "bundleDigest": "old"},
+                "content": {"types": types, "media": []}}
+            target = copy.deepcopy(original)
+            target["content"]["types"]["static_pages"][0]["student_document_form_url"] = form_url
+            target["content"]["types"]["static_pages"][1]["student_document_form_url"] = None
+            target["captureProof"] = {"databaseDigest": "new", "schemaDigest": "schema", "bundleDigest": "bundle"}
+            target["origin"]["capturedAt"] = "2026-11-28T08:01:00.000Z"
+            module = operator.ROOT / "web/scripts/lib/content-snapshot.ts"
+            with tempfile.TemporaryDirectory(prefix="ikpk-form-endpoint-identity-") as directory:
+                Path(directory, "identity.mts").write_bytes(module.read_bytes())
+                script = """
+import {contentFingerprint,snapshotId} from './identity.mts'; import {readFileSync} from 'node:fs';
+const value=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(value.content);
+process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value,fingerprint})}));
+"""
+                identity = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                    cwd=directory, input=json.dumps(target).encode(), capture_output=True, check=True)
+            target.update(json.loads(identity.stdout))
+            reviewed = {"version": 1, "documentIds": produced["publicProjection"]["documentIds"],
+                "schedule": produced["publicProjection"]["schedule"], "seminars": produced["publicProjection"]["seminars"]}
+            source_snapshot = copy.deepcopy(original)
+            projector_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            operator.validate_migrated_public_projection(source_snapshot, target, reviewed,
+                student_document_form=proof, projector_sha=projector_sha, captured_at="2026-11-28T08:01:00.000Z")
+
     def test_inherited_book_seed_allows_only_exact_backup_derived_page(self):
         kinds = ("institutes", "course_groups", "seminars", "teachers", "articles",
                  "schedule_entries", "news", "promotions", "static_pages", "video_playlists")
@@ -1195,14 +1278,16 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
         existing = "https://forms.example.test/existing"
         page = {"id": 41, "documentId": "oplata-document", "title": "Оплата", "slug": "oplata",
                 "legacy_id": "oplata", "body_html": "Body", "body_text": "Body"}
+        other_page = {"id": 43, "documentId": "other-document", "title": "About", "slug": "about",
+                      "legacy_id": "about", "body_html": "About", "body_text": "About"}
         original = {"contractVersion": 2, "content": {"types": {
-            "static_pages": [copy.deepcopy(page)], "articles": [{"id": 8, "documentId": "article-document", "body_html": "Article"}],
+            "static_pages": [copy.deepcopy(page), copy.deepcopy(other_page)], "articles": [{"id": 8, "documentId": "article-document", "body_html": "Article"}],
             "schedule_entries": [], "seminars": []}, "media": []},
             "origin": {"capturedAt": "2026-11-28T08:00:00.000Z", "sourceSha": SOURCE},
             "referenceDate": "2026-11-28", "fingerprint": "sha256:" + "0" * 64, "snapshotId": "old",
             "captureProof": {"databaseDigest": "old", "schemaDigest": "old",
             "bundleDigest": "old"}}
-        reviewed = {"version": 1, "documentIds": {"static_pages": {"41": "oplata-document"},
+        reviewed = {"version": 1, "documentIds": {"static_pages": {"41": "oplata-document", "43": "other-document"},
             "articles": {"8": "article-document"}, "schedule_entries": {}, "seminars": {}},
             "schedule": {}, "seminars": {}}
         form = {"version": 1, "stepId": "student-document-form-v1",
@@ -1225,6 +1310,8 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
                 form["pages"][0]["url"] = None; form["pages"][1]["url"] = None
                 form["ledgerResult"]["updatedRows"] = 2
             value = copy.deepcopy(source)
+            for static_page in value["content"]["types"]["static_pages"]:
+                static_page["student_document_form_url"] = None
             value["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
                 prior or "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
             if og:
@@ -1259,6 +1346,8 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
                 student_document_form_url="https://attacker.example/")),
             ("unrelated edit", lambda doc: doc["content"]["types"]["static_pages"][0].update(title="tampered")),
             ("wrong page identity", lambda doc: doc["content"]["types"]["static_pages"][0].update(id=42)),
+            ("address on another page", lambda doc: doc["content"]["types"]["static_pages"][1].update(
+                student_document_form_url="https://attacker.example/")),
         ):
             with self.subTest(label=label):
                 changed = copy.deepcopy(target); mutate(changed)
@@ -1271,10 +1360,6 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
                 student_document_form=invalid, projector_sha=projector_sha, captured_at=captured_at)
 
         og_source, og_target = snapshot(og=True)
-        og_expected = copy.deepcopy(og_source)
-        og_expected["content"]["types"]["static_pages"][0]["student_document_form_url"] = og_target["content"]["types"]["static_pages"][0]["student_document_form_url"]
-        og_expected["content"]["types"]["articles"][0].update(
-            og_title=None, og_description=None, og_image=None, og_image_alt=None)
         operator.validate_production_snapshot_composition(
             og_source, og_target, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
             candidate_projector_sha=SOURCE,
@@ -1282,19 +1367,19 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
             candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
             old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
             candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
-            source_media=[], expected_candidate=og_expected, student_document_form=form)
+            source_media=[], student_document_form=form)
         operator.validate_migrated_public_projection(og_source, og_target, reviewed,
             student_document_form=form, projector_sha=projector_sha, captured_at=captured_at,
             allow_verified_og=True)
 
-        og_original = {"content": {"types": {"static_pages": [copy.deepcopy(page)],
+        og_original = {"content": {"types": {"static_pages": [copy.deepcopy(page), copy.deepcopy(other_page)],
             "articles": [{"id": 8, "documentId": "article-document", "body_html": "Article"}]}, "media": []}}
-        og_expected = copy.deepcopy(og_original)
-        og_expected["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
+        og_target = copy.deepcopy(og_original)
+        og_target["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
             "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
-        og_expected["content"]["types"]["articles"][0].update(
+        og_target["content"]["types"]["static_pages"][1]["student_document_form_url"] = None
+        og_target["content"]["types"]["articles"][0].update(
             og_title=None, og_description=None, og_image=None, og_image_alt=None)
-        og_target = copy.deepcopy(og_expected)
         form_default = copy.deepcopy(form)
         form_default["pages"] = [{"id": 41, "documentId": "oplata-document", "published": True, "url": None},
                                  {"id": 42, "documentId": "oplata-document", "published": False, "url": None}]
@@ -1306,7 +1391,7 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
             candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
             old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
             candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
-            source_media=[], expected_candidate=og_expected, student_document_form=form_default)
+            source_media=[], student_document_form=form_default)
         og_tampered = copy.deepcopy(og_target)
         og_tampered["content"]["types"]["articles"][0]["og_title"] = "unreviewed"
         with self.assertRaises(operator.Refusal):
@@ -1317,7 +1402,18 @@ process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...value
                 candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
                 old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
                 candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
-                source_media=[], expected_candidate=og_expected, student_document_form=form_default)
+                source_media=[], student_document_form=form_default)
+        other_page_changed = copy.deepcopy(og_target)
+        other_page_changed["content"]["types"]["static_pages"][1]["student_document_form_url"] = "https://attacker.example/"
+        with self.assertRaises(operator.Refusal):
+            operator.validate_production_snapshot_composition(
+                og_original, other_page_changed, old_projector_sha="7f52340a55d71525c95c8bef0b4c0516885683d4",
+                candidate_projector_sha=SOURCE,
+                old_projector_contract_sha256="6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+                candidate_projector_contract_sha256="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+                old_schema_sha256="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
+                candidate_schema_sha256="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+                source_media=[], student_document_form=form_default)
 
     def test_expected_v2_result_preserves_untouched_public_content_and_relation_identity(self):
         teacher_a = {"id": 1, "legacy_id": "99", "name": "Teacher A", "order": 1}

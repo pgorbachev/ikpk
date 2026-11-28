@@ -5740,6 +5740,41 @@ def _student_document_form_step_current(candidate_db: Path, operation_id: str) -
         database.close()
 
 
+def _student_document_form_attestation(audit: dict[str, Any], receipt_sha: str,
+                                      readback: dict[str, list]) -> dict[str, Any]:
+    """Serialize verified migration rows into the consumer's narrow proof contract."""
+    pages = audit.get("pages")
+    document_id = audit.get("documentId")
+    if (not isinstance(pages, list) or len(pages) != 2 or not isinstance(document_id, str) or not document_id
+            or any(not isinstance(row, dict) or type(row.get("id")) is not int
+                   or row.get("documentId") != document_id or type(row.get("published")) is not bool
+                   for row in pages)
+            or len({row["id"] for row in pages}) != 2 or sum(row["published"] for row in pages) != 1):
+        raise HostFailure("student form migration audit has an ambiguous published/draft identity")
+    published_id = next(row["id"] for row in pages if row["published"])
+    public_pages = [row for row in readback.get("pages", []) if row.get("documentId") == document_id]
+    if len(public_pages) != 1 or public_pages[0].get("id") != published_id:
+        raise HostFailure("candidate public identity map does not identify exactly the published /oplata Page")
+    collections = {"institutes":"institutes", "course_groups":"course-groups", "seminars":"seminars",
+        "teachers":"teachers", "articles":"articles", "schedule_entries":"schedule-entries", "news":"news-items",
+        "promotions":"promotions", "static_pages":"pages", "video_playlists":"video-playlists"}
+    document_ids = {}
+    for target, source in collections.items():
+        identities = {str(row["id"]): row["documentId"] for row in readback[source]}
+        if len(identities) != len(readback[source]) or len(set(identities.values())) != len(identities):
+            raise HostFailure("audited public identity map is ambiguous during student form proof creation")
+        document_ids[target] = identities
+    form = {"version":1,"stepId":"student-document-form-v1","stepSha256":audit["stepSha256"],
+        "planSha256":audit["planSha256"],"receiptSha256":receipt_sha,"lineageId":audit["lineageId"],
+        "sourceDatabaseSha256":audit["sourceDatabaseSha256"],
+        "candidateDatabaseSha256":audit["candidateDatabaseSha256"],"ledgerResult":audit["ledgerResult"],
+        "documentId":document_id,"pages":pages}
+    return {"mode":"student-document-form-v1","studentDocumentForm":form,
+        "publicProjection":{"version":1,"documentIds":document_ids,
+            "schedule":{key:{} for key in document_ids["schedule_entries"]},
+            "seminars":{key:{} for key in document_ids["seminars"]}}}
+
+
 def _audit_student_document_form(config: dict[str, Any], source_root: Path, operation_id: str,
                                  source_sha: str, candidate_db: Path, admission: dict[str, Any]) -> dict[str, Any]:
     """Independently bind the URL-only /oplata transform to its backup and ledger."""
@@ -5829,9 +5864,10 @@ try {
   const candidatePageIds=new Set(after.map(row=>row.id));
   if(sourcePageIds.size!==candidatePageIds.size||[...sourcePageIds].some(id=>!candidatePageIds.has(id)))
     throw new Error('form migration created or removed a Page');
-  process.stdout.write(JSON.stringify({lineageId:lineage.lineage_id,stepSha256:step.sha256,planSha256:plan.planSha256,
+    process.stdout.write(JSON.stringify({lineageId:lineage.lineage_id,stepSha256:step.sha256,planSha256:plan.planSha256,
     sourceDatabaseSha256:receipt.source.snapshotSha256,candidateDatabaseSha256:receipt.registryBinding?.candidateDatabaseSha256,
-    ledgerResult:result,documentId:oldPages[0].document_id,pages:oldPages.map(row=>({id:row.id,published:row.published_at!==null,url:row.url}))}));
+    ledgerResult:result,documentId:oldPages[0].document_id,
+    pages:oldPages.map(row=>({id:row.id,documentId:row.document_id,published:row.published_at!==null,url:row.url}))}));
 } finally {source.close();candidate.close();}
 """
     try:
@@ -5848,24 +5884,7 @@ try {
             or audit.get("candidateDatabaseSha256") != binding.get("candidateDatabaseSha256")):
         raise HostFailure("student document form evidence changed or differs from the admitted migration binding")
     readback = _audited_public_sqlite(candidate_db)
-    pages = [row for row in readback["pages"] if row["id"] in {page["id"] for page in audit["pages"]}
-             and row["documentId"] == audit["documentId"]]
-    published = [row for row in pages if row["id"] == next(page["id"] for page in audit["pages"] if page["published"])]
-    if len(pages) != 1 or len(published) != 1:
-        raise HostFailure("candidate public identity map does not identify exactly the published /oplata Page")
-    collections = {"institutes":"institutes", "course_groups":"course-groups", "seminars":"seminars",
-        "teachers":"teachers", "articles":"articles", "schedule_entries":"schedule-entries", "news":"news-items",
-        "promotions":"promotions", "static_pages":"pages", "video_playlists":"video-playlists"}
-    document_ids = {target: {str(row["id"]): row["documentId"] for row in readback[source]}
-                    for target, source in collections.items()}
-    proof = {"version":1,"stepId":"student-document-form-v1","stepSha256":audit["stepSha256"],
-        "planSha256":audit["planSha256"],"receiptSha256":admission["receiptSha256"],"lineageId":audit["lineageId"],
-        "sourceDatabaseSha256":audit["sourceDatabaseSha256"],"candidateDatabaseSha256":audit["candidateDatabaseSha256"],
-        "ledgerResult":audit["ledgerResult"],"documentId":audit["documentId"],"pages":audit["pages"]}
-    return {"mode":"student-document-form-v1","studentDocumentForm":proof,
-        "publicProjection":{"version":1,"documentIds":document_ids,
-            "schedule":{key:{} for key in document_ids["schedule_entries"]},
-            "seminars":{key:{} for key in document_ids["seminars"]}}}
+    return _student_document_form_attestation(audit, admission["receiptSha256"], readback)
 
 
 def _audit_book_seller_seed(config: dict[str, Any], source_root: Path, operation_id: str,
