@@ -671,6 +671,7 @@ def admit_seminar_proof(path: str, digest: str, sha: str, provenance: dict) -> b
         raise Refusal("proof artifact differs from the independently supplied SHA-256")
     capture_types = ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")
     capture_paths = ["web", "cms/src/components", "cms/src/lib/demo193-source-empty-fields.json",
+        "cms/src/seminar-management/occurrence-time.js",
         "fixtures/content-snapshot/collapsible_panels.json", "fixtures/content-snapshot/url_map.csv",
         *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
         *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in capture_types)]

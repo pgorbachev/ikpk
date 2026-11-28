@@ -17,6 +17,7 @@ REQUIRED = [
     'web/tests/seminar-real-migration.migration.test.ts', 'web/tests/seminar-separate-fields.migration.test.ts',
     'fixtures/content-snapshot/collapsible_panels.json', 'fixtures/content-snapshot/url_map.csv', 'web/src/page.ts',
     'web/scripts/capture-content-snapshot.ts', 'cms/src/lib/demo193-source-empty-fields.json',
+    'cms/src/seminar-management/occurrence-time.js',
     *['web/scripts/lib/' + x + '.ts' for x in ['capture-snapshot-contract', 'content-field-map', 'content-snapshot', 'content-media-store', 'historical-exceptions', 'content-contract']],
     *['scripts/lib/' + x + '.mjs' for x in ['staging193-capture-bundle', 'server-capture-sqlite', 'seal-staging193-capture']],
     *['cms/src/api/' + x + '/content-types/' + x + '/schema.json' for x in ['institute', 'course-group', 'seminar', 'teacher', 'article', 'schedule-entry', 'news-item', 'promotion', 'page', 'video-playlist']],
@@ -59,7 +60,7 @@ class ProofArtifactTest(unittest.TestCase):
         self.assertNotEqual(self.build().returncode, 0, 'must not overwrite an existing artifact')
 
     def test_uncommitted_untracked_and_ignored_renderer_inputs_refuse(self):
-        for rel in ('web/src/page.ts', 'web/src/new.ts', 'web/src/ignored-file', 'scripts/lib/server-capture-sqlite.mjs', 'cms/src/components/shared/seo.json'):
+        for rel in ('web/src/page.ts', 'web/src/new.ts', 'web/src/ignored-file', 'scripts/lib/server-capture-sqlite.mjs', 'cms/src/components/shared/seo.json', 'cms/src/seminar-management/occurrence-time.js'):
             with self.subTest(path=rel):
                 path = self.root / rel
                 original = path.read_text() if path.exists() else None

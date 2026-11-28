@@ -4401,6 +4401,7 @@ def _config_sha256(config: dict[str, Any]) -> str:
 
 
 SEMINAR_PROOF_REQUIRED = {"web/package.json", "web/package-lock.json", "web/astro.config.mjs",
+    "cms/src/seminar-management/occurrence-time.js",
     "web/scripts/seminar-migration/render-audit.ts", "web/scripts/seminar-migration/rehearse.py",
     "web/tests/seminar-real-migration.migration.test.ts", "web/tests/seminar-separate-fields.migration.test.ts",
     "fixtures/content-snapshot/collapsible_panels.json", "fixtures/content-snapshot/url_map.csv",

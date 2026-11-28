@@ -53,7 +53,7 @@
     "test:e2e:widgets": "node tests/helpers/preview-reset.mjs && playwright test tests/chat-entry-visibility.spec.ts tests/external-widgets.spec.ts tests/external-widgets-baseline-repeat.spec.ts --project=desktop --project=mobile --workers=1",
     "test:e2e:section-titles": "node tests/helpers/preview-reset.mjs && playwright test tests/section-titles.spec.ts --project=desktop --project=mobile",
     "test:publication": "tsx scripts/publication-check-command.ts",
-    "test:e2e:seminar-start": "playwright test --config tests/seminar-start-visibility.config.ts"
+    "test:e2e:seminar-start": "playwright test --config tests/seminar-start-visibility.config.ts && playwright test --config tests/occurrence-start-time.config.ts"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.6",
