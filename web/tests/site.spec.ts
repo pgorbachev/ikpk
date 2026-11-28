@@ -186,11 +186,13 @@ test.describe('Content quality', () => {
       const fixture = `<script>
         const list = document.querySelector('[data-testid="schedule-list"]');
         if (!list) throw new Error('Missing schedule list');
+        const futureStart = Date.now() + 365 * 24 * 60 * 60 * 1000;
         list.replaceChildren(...Array.from({ length: 26 }, (_, index) => {
           const item = document.createElement('div');
           item.setAttribute('data-schedule-item', '');
           item.setAttribute('data-start-offer', '');
-          item.setAttribute('data-start-at', new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString());
+          item.setAttribute('data-start-at', new Date(futureStart).toISOString());
+          item.setAttribute('data-start-boundary', String(futureStart));
           item.className = 'schedule-card';
           item.textContent = 'Тестовое проведение ' + (index + 1);
           return item;
