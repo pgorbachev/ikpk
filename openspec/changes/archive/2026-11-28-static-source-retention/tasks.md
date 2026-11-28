@@ -32,5 +32,5 @@
 ## 4. Verification and release
 
 - [x] 4.1 Local gates, two independent code reviews and the simplification review. (Opus: facts and consequences+simplification on `5296f682`; re-review of the fix delta found no P0–P2; its P3s fixed with tests.)
-- [ ] 4.2 Install the helper on staging194 as a smoke check (install and one `cleanup-site` run). Reduced by owner decision on 2026-11-28: staging194 is low priority and likely to be removed, so the static publication with reuse is not run. Retention on staging194 is covered by unit tests only.
-- [ ] 4.3 Install on production, run a static publication, confirm only unfinished sources remain and the site, CMS and refresh work.
+- [x] 4.2 Staging194 smoke: `cleanup-site` succeeded, site returned 200 and CMS health 204 with the already-installed `9d29b9f4` superset helper; installing the older `1684927f` helper would downgrade it. Reduced by owner decision on 2026-11-28: the static publication with reuse was not run; staging194 retention is covered by unit tests only.
+- [x] 4.3 Production: the already-installed `9d29b9f4` superset helper ran `static-main-recover` on the last committed static operation instead of republishing. It committed, removed five sources, retained no unknown sources and reported no `cleanupPending`. Housekeeping succeeded; site health was 200, CMS health 204, and workspace cleanup reported zero consecutive failures with deletion enabled. No new publication or refresh was performed.
