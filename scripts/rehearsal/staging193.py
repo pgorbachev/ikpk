@@ -1413,10 +1413,7 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
         if not isinstance(expected_pages, list):
             raise Refusal("combined transition has no static page inventory")
         for row in expected_pages:
-            if row.get("slug") == "kontakty":
-                row.pop("student_document_form_url", None)
-            else:
-                row["student_document_form_url"] = None
+            row["student_document_form_url"] = None
         prior = published[0].get("url")
         if source_page[0].get("student_document_form_url") not in (None, prior):
             raise Refusal("combined transition changes a previously published form URL")
@@ -1486,6 +1483,35 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
         raise Refusal("OG composition has an invalid media inventory")
     if _canonical_json(candidate_content["media"]) != _canonical_json(expected_content["media"]):
         raise Refusal("OG composition changes the verified public media inventory")
+
+
+def require_no_unprojected_source_og_images(source_database_bytes: bytes) -> None:
+    """Fail closed if the old projector could not have exposed an existing SEO OG image."""
+    if not isinstance(source_database_bytes, bytes) or not source_database_bytes:
+        raise Refusal("combined OG transition has no verified source database for OG media audit")
+    with tempfile.TemporaryDirectory(prefix="ikpk-source-og-image-audit-") as directory:
+        database_path = Path(directory) / "source.sqlite"
+        database_path.write_bytes(source_database_bytes)
+        try:
+            database = sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)
+            try:
+                tables = {row[0] for row in database.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table'")}
+                if "files_related_mph" not in tables:
+                    raise Refusal("combined OG transition source lacks the media relation inventory")
+                columns = {row[1] for row in database.execute("PRAGMA table_info(files_related_mph)")}
+                if not {"related_type", "field"}.issubset(columns):
+                    raise Refusal("combined OG transition source has an unreadable media relation inventory")
+                count = database.execute(
+                    "SELECT COUNT(*) FROM files_related_mph WHERE related_type=? AND field=?",
+                    ("shared.seo", "og_image"),
+                ).fetchone()[0]
+                if type(count) is not int or count != 0:
+                    raise Refusal("combined OG transition source contains an image hidden by the old projector")
+            finally:
+                database.close()
+        except sqlite3.Error as error:
+            raise Refusal("combined OG transition source media relation audit failed") from error
 
 
 def validate_ordinary_projector_equivalence(original: dict, candidate: dict, *,
@@ -1873,10 +1899,7 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
             raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
         old_public_url = source_matches[0].get("student_document_form_url")
         for row in pages:
-            if row.get("slug") == "kontakty":
-                row.pop("student_document_form_url", None)
-            else:
-                row["student_document_form_url"] = None
+            row["student_document_form_url"] = None
         published = [row for row in source_rows if row.get("published") is True]
         if (len(published) != 1 or len({row.get("id") for row in source_rows}) != 2
                 or any(type(row.get("published")) is not bool or type(row.get("id")) is not int or row.get("url") is not None
@@ -2318,6 +2341,7 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
             original_projection = json.loads(original.read_bytes())
             allow_verified_og = False
             if form_proof is not None:
+                require_no_unprojected_source_og_images(source_database_bytes)
                 og_transition = reviewed_og_transition(source_sha, backup)
                 if og_transition is None:
                     raise Refusal("student document form transition is not paired with a reviewed candidate schema/projector")

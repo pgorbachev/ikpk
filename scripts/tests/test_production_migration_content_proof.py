@@ -796,7 +796,8 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
             {**base(20, "about-doc", "О нас", "about"), "title": "О нас", "body": "О проекте",
              "student_document_form_url": None, "center_phone": None, "manager_phone": None, "seo": seo},
             {**base(2, "contacts-doc", "Контакты", "kontakty"), "title": "Контакты", "body": "Body",
-             "center_phone": "+78125550101", "manager_phone": "+79815550202", "seo": seo},
+             "center_phone": "+78125550101", "manager_phone": "+79815550202",
+             "student_document_form_url": None, "seo": seo},
         ]
         for page in pages:
             page.pop("name", None)
@@ -840,10 +841,58 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ikpk-form-real-capture-") as temporary:
             snapshot = self.capture_normalized_candidate(Path(temporary))
         types = snapshot["content"]["types"]
+        contacts = next(row for row in types["static_pages"] if row["slug"] == "kontakty")
+        self.assertIn("student_document_form_url", contacts)
+        self.assertIsNone(contacts["student_document_form_url"])
         self.assertEqual(types["static_pages"][0]["student_document_form_url"],
                          "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
         self.assertNotIn("og_title", types["articles"][0])
         self.assertNotIn("og_description", types["articles"][0])
+
+    def test_sealed_sqlite_projection_preserves_nullable_form_field_on_contacts(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-sqlite-capture-") as temporary:
+            database = Path(temporary).resolve() / "capture.sqlite"
+            schema_root = operator.ROOT / "cms/src"
+            script = r"""
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+const [helperPath,schemaRoot,databasePath]=process.argv.slice(1);
+const {loadCaptureSchemas,readPublishedSqlite}=await import(pathToFileURL(helperPath));
+const schemas=loadCaptureSchemas(schemaRoot), db=new DatabaseSync(databasePath);
+const snake=s=>s.replace(/[A-Z]/g,c=>`_${c.toLowerCase()}`);
+const scalar=new Set(['string','text','richtext','uid','enumeration','integer','decimal','boolean','json','date','datetime']);
+for(const [uid,schema] of Object.entries(schemas)){
+ const attrs=Object.entries(schema.attributes).filter(([,a])=>scalar.has(a.type));
+ const columns=attrs.map(([name,a])=>`"${snake(name)}" ${['integer','boolean','decimal'].includes(a.type)?'NUMERIC':'TEXT'}`);
+ const system=uid.startsWith('api::')?', document_id TEXT, created_at TEXT, updated_at TEXT, published_at TEXT, created_by_id INTEGER, updated_by_id INTEGER, locale TEXT':'';
+ db.exec(`CREATE TABLE "${schema.collectionName}" (id INTEGER PRIMARY KEY${system},${columns.length?` ${columns.join(',')}`:''})`);
+ if(Object.values(schema.attributes).some(a=>a.type==='component')) db.exec(`CREATE TABLE "${schema.collectionName}_cmps" (id INTEGER PRIMARY KEY,entity_id INTEGER,cmp_id INTEGER,component_type TEXT,field TEXT,"order" REAL)`);
+}
+for(const [table,left,right,order] of [['course_groups_institute_lnk','course_group','institute','course_group'],['seminars_course_group_lnk','seminar','course_group','seminar'],['seminars_teachers_lnk','seminar','teacher','teacher'],['teachers_institute_lnk','teacher','institute',null],['schedule_entries_seminar_lnk','schedule_entry','seminar','schedule_entry'],['schedule_entries_teachers_lnk','schedule_entry','teacher','teacher'],['articles_categories_lnk','article','course_group','course_group']])
+ db.exec(`CREATE TABLE ${table}(id INTEGER PRIMARY KEY,${left}_id INTEGER,${right}_id INTEGER${order?`,${order}_ord REAL`:''}${table==='seminars_teachers_lnk'?',seminar_ord REAL':''})`);
+db.exec('CREATE TABLE files(id INTEGER PRIMARY KEY,document_id TEXT,url TEXT,alternative_text TEXT); CREATE TABLE files_related_mph(id INTEGER PRIMARY KEY,file_id INTEGER,related_id INTEGER,related_type TEXT,field TEXT,"order" REAL)');
+db.prepare(`INSERT INTO pages(id,document_id,title,slug,body,legacy_id,center_phone,manager_phone,student_document_form_url,created_at,updated_at,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(1,'contacts','Контакты','kontakty','Body','kontakty','+78125550101','+79815550202',null,'2025-01-01','2026-01-01','2026-01-01');
+db.prepare(`INSERT INTO pages(id,document_id,title,slug,body,legacy_id,center_phone,manager_phone,student_document_form_url,created_at,updated_at,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(2,'payment','Оплата','oplata','Body','oplata',null,null,'https://b24-cbqwqo.bitrix24site.ru/crm_form_test9/','2025-01-01','2026-01-01','2026-01-01');
+db.close();
+const value=readPublishedSqlite(databasePath,schemaRoot);
+process.stdout.write(JSON.stringify(value.collections.pages));
+"""
+            result = subprocess.run(["node", "--input-type=module", "-e", script,
+                str(operator.ROOT / "scripts/lib/server-capture-sqlite.mjs"), str(schema_root), str(database)],
+                cwd=operator.ROOT, capture_output=True, text=True, check=True)
+        pages = json.loads(result.stdout)
+        contacts = next(row for row in pages if row["slug"] == "kontakty")
+        self.assertIn("student_document_form_url", contacts)
+        self.assertIsNone(contacts["student_document_form_url"])
+
+    def test_combined_og_admission_refuses_source_seo_image_not_exported_by_old_projector(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-og-source-negative-") as temporary:
+            database_path = Path(temporary) / "source.sqlite"
+            with sqlite3.connect(database_path) as database:
+                database.execute("CREATE TABLE files_related_mph (related_type TEXT, field TEXT)")
+                database.execute("INSERT INTO files_related_mph VALUES ('shared.seo','og_image')")
+            with self.assertRaisesRegex(operator.Refusal, "contains an image hidden"):
+                operator.require_no_unprojected_source_og_images(database_path.read_bytes())
 
     def test_outer_acceptance_consumes_host_proof_and_real_capture_projection(self):
         operation = "student-form-outer-acceptance-test"
@@ -863,7 +912,9 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
 
             source_db, candidate_db = root / "source.sqlite", root / "candidate.sqlite"
             with sqlite3.connect(source_db) as db:
-                db.executescript("""CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT,
+                db.executescript("""CREATE TABLE files_related_mph (id INTEGER PRIMARY KEY, file_id INTEGER,
+                    related_id INTEGER, related_type TEXT, field TEXT, "order" REAL);
+                    CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT,
                     slug TEXT, legacy_id TEXT, body TEXT, published_at TEXT);
                     INSERT INTO pages VALUES (11,'oplata-doc','Оплата','oplata','oplata','Оплата обучения',NULL),
                     (12,'oplata-doc','Оплата','oplata','oplata','Оплата обучения','2026-01-01'),
@@ -1011,10 +1062,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 return source_projection["fingerprint"]
             expected_debug = copy.deepcopy(source_projection)
             for row in expected_debug["content"]["types"]["static_pages"]:
-                if row.get("slug") == "kontakty":
-                    row.pop("student_document_form_url", None)
-                else:
-                    row["student_document_form_url"] = None
+                row["student_document_form_url"] = None
             next(row for row in expected_debug["content"]["types"]["static_pages"]
                  if row["slug"] == "oplata")["student_document_form_url"] = form_url
             self.assertEqual(expected_debug["content"]["types"]["static_pages"],
