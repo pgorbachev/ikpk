@@ -71,8 +71,8 @@ describe('CMS and capture contract', () => {
   ])('rejects %s and identifies the record', (_name, patch) => {
     // DST cases must still be in the public-candidate window at validation time.
     const input = snapshot({ ...base, ...patch });
-    if (patch.startAt?.startsWith('2026-03')) input.referenceDate = '2026-03-28';
-    if (patch.startAt === '2026-10-25') input.referenceDate = '2026-10-24';
+    if ('startAt' in patch && patch.startAt?.startsWith('2026-03')) input.referenceDate = '2026-03-28';
+    if ('startAt' in patch && patch.startAt === '2026-10-25') input.referenceDate = '2026-10-24';
     vi.setSystemTime(new Date(`${input.referenceDate}T12:00:00Z`));
     const result = validateSnapshotContract(input);
     expect(result.ok).toBe(false);

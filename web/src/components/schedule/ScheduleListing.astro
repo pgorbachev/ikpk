@@ -1,8 +1,10 @@
 ---
+import { startBoundary } from '../../lib/schedule-window';
 import { hasStaging194RegistrationLinks } from '../../lib/forms';
 import ScheduleEventCard from './ScheduleEventCard.astro';
 
 interface ScheduleItem {
+  startTime?: string | null; timeZone?: string | null; startTimeOffset?: string | null; isOnline?: boolean;
   startAt: string;
   additionalText: string;
   cityName: string;
@@ -46,7 +48,7 @@ const { items } = Astro.props as Props;
     <div
       class="schedule-card-item"
       data-start-offer
-      data-start-at={card.startAt}
+      data-start-at={card.startAt} data-start-boundary={startBoundary(card)}
       data-start-note={card.additionalText}
       data-schedule-item
       data-schedule-occurrence={hasStaging194RegistrationLinks ? card.id : undefined}
@@ -57,6 +59,9 @@ const { items } = Astro.props as Props;
       data-months={card.months.join(' ')}
     >
       <ScheduleEventCard
+        startTime={card.startTime}
+        isOnline={card.isOnline}
+        timeZone={card.timeZone}
         title={card.title}
         titleHref={card.titleHref}
         imageUrl={card.imageUrl}

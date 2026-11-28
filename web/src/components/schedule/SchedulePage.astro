@@ -18,6 +18,7 @@ interface ProgramOption {
 }
 
 interface ScheduleItem {
+  startTime?: string | null; timeZone?: string | null; startTimeOffset?: string | null; isOnline?: boolean;
   startAt: string;
   additionalText: string;
   cityName: string;

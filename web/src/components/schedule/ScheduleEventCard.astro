@@ -1,8 +1,10 @@
 ---
+import { occurrenceTimeLabel } from '../../lib/schedule-window';
 import { srcsetFor } from '../../lib/media';
 import { isExternalFormHref } from '../../lib/forms';
 
 interface Props {
+  startTime?: string | null; isOnline?: boolean; timeZone?: string | null;
   title: string;
   titleHref: string;
   imageUrl?: string;
@@ -40,6 +42,7 @@ const {
   extraNote = '',
 } = Astro.props as Props;
 
+const timeLabel = occurrenceTimeLabel({ startTime: Astro.props.startTime, isOnline: Astro.props.isOnline ?? cityName === 'Онлайн' });
 const isTimeNote = additionalText.trim().toLowerCase().startsWith('начало');
 const isStatusNote = !isTimeNote && Boolean(additionalText);
 const isFreePrice = priceLabel.trim().toLowerCase() === 'бесплатно';
@@ -67,6 +70,7 @@ const isFreePrice = priceLabel.trim().toLowerCase() === 'бесплатно';
   </div>
 
   <div class="schedule-card-body">
+    {timeLabel && <p class="schedule-card-note schedule-card-note--time">{timeLabel}</p>}
     {additionalText && (
       <p class:list={['schedule-card-note', isTimeNote && 'schedule-card-note--time', isStatusNote && 'schedule-card-note--status']}>
         {additionalText}

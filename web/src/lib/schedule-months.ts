@@ -23,7 +23,7 @@
  * на строках.
  */
 
-import { calendarDay, lastDay, type ScheduleWindowEntry } from './schedule-window';
+import { calendarDay, lastDay, occurrenceToday, type ScheduleWindowEntry } from './schedule-window';
 
 /** Месяц в списке предложенных: ключ и сколько записей в нём идёт. */
 export interface MonthOption {
@@ -91,7 +91,7 @@ function nextMonth(key: string): string {
 export function monthKeys(entry: ScheduleWindowEntry, today: string): string[] {
   const last = monthOf(lastDay(entry));
   const start = entry.startAt ? monthOf(calendarDay(entry.startAt)) : last;
-  const cutoff = monthOf(today);
+  const cutoff = monthOf(occurrenceToday(entry, today));
   if (last === '' || last < cutoff) return [];
 
   const keys: string[] = [];

@@ -1,3 +1,4 @@
+import { occurrenceTimeErrors, occurrenceDay } from './occurrence-time.js';
 import { calendarDateParts, hasExplicitOffset } from './wall-clock.js';
 
 /**
@@ -95,8 +96,8 @@ export function foreignLinkIds(hostSeminarId, entries) {
 
 export function dateOrderError(startAt, endAt) {
   if (!startAt || !endAt) return null;
-  const start = new Date(startAt).getTime();
-  const end = new Date(endAt).getTime();
+  const start = new Date(occurrenceDay(startAt)).getTime();
+  const end = new Date(occurrenceDay(endAt)).getTime();
   if (Number.isNaN(start) || Number.isNaN(end)) {
     return 'Укажите корректные дату начала и дату окончания.';
   }
@@ -104,13 +105,14 @@ export function dateOrderError(startAt, endAt) {
   return null;
 }
 
-export function entryPublicationErrors({ seminarId, seminarName, startAt, endAt, isFree, price, registrationFormLink }) {
+export function entryPublicationErrors({ seminarId, seminarName, startAt, endAt, isFree, price, registrationFormLink, ...timing }) {
   const errors = [];
   if (!text(registrationFormLink)) errors.push('Укажите ссылку на регистрацию на семинар перед публикацией проведения.');
   if (!text(seminarId)) errors.push('Укажите семинар перед публикацией проведения.');
   else if (!text(seminarName)) {
     errors.push('Заполните название семинара перед публикацией проведения.');
   }
+  errors.push(...occurrenceTimeErrors({ ...timing, startAt }));
   const dates = dateOrderError(startAt, endAt);
   if (dates) errors.push(dates);
   if (isFree && (price == null || price === '' || !Number.isFinite(Number(price)) || Number(price) !== 0)) {

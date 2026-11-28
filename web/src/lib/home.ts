@@ -19,6 +19,7 @@ import { calendarDayDate, isBeforeStart } from './schedule-window';
 import { publicScheduleTitle } from './schedule-public-title';
 
 export interface UpcomingSeminar {
+  startTime?: string | null; timeZone?: string | null; startTimeOffset?: string | null; isOnline?: boolean;
   id: number;
   startAt: string;
   additionalText: string;
@@ -182,6 +183,7 @@ export function getUpcomingSeminars(limit = 3, now: Date = getSeminarBuildNow())
       return {
         id: e.id,
         startAt: e.startAt,
+        startTime: e.startTime, timeZone: e.timeZone, startTimeOffset: e.startTimeOffset, isOnline: e.isOnline ?? e.city?.name === 'Онлайн',
         additionalText: e.additionalText || '',
         title: publicScheduleTitle(e),
         href,

@@ -15,14 +15,18 @@ export function initStartVisibility(): void {
   const entryFor = (element: HTMLElement): ScheduleWindowEntry => ({
     startAt: element.dataset.startAt,
     additionalText: element.dataset.startNote,
+    startTime: element.dataset.startTime,
+    timeZone: element.dataset.timeZone,
+    isOnline: element.dataset.isOnline === 'true',
   });
+  const offerBoundary = (element: HTMLElement) => element.dataset.startBoundary != null ? Number(element.dataset.startBoundary) : startBoundary(entryFor(element));
   const entries = [...offers.map(entryFor), ...heroes.flatMap(({ entries }) => entries), ...dates.flatMap(({ entries }) => entries)];
   let timer: ReturnType<typeof setTimeout>;
   const refresh = () => {
     clearTimeout(timer);
     const now = Date.now();
     for (const element of offers) {
-      const available = isBeforeStart(entryFor(element), now);
+      const available = now < offerBoundary(element);
       element.dataset.startAvailable = String(available);
       // Pagination owns the final hidden state of schedule cards.
       if (!element.hasAttribute('data-schedule-item')) element.hidden = !available;
@@ -63,7 +67,7 @@ export function initStartVisibility(): void {
       }
     }
     document.dispatchEvent(new Event('seminar-offers-updated'));
-    const future = entries.map(startBoundary).filter((start) => start > now);
+    const future = [...offers.map(offerBoundary), ...entries.map(startBoundary)].filter((start) => start > now);
     if (future.length) timer = setTimeout(refresh, Math.min(Math.min(...future) - now, 2_147_483_647));
   };
   window.addEventListener('focus', refresh);

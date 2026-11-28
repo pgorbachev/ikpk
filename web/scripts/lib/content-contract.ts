@@ -1,3 +1,4 @@
+import { occurrenceTimeErrors, occurrenceDay } from '../../../cms/src/seminar-management/occurrence-time.js';
 import { resolveSeminar } from '../../src/lib/seminar-identity.ts';
 import { contentFingerprint, type Snapshot, type HistoricalException } from './content-snapshot.ts';
 import { createHash } from 'node:crypto';
@@ -116,6 +117,14 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
   const institutes = types.institutes ?? [];
   const teachers = types.teachers ?? [];
   const schedule = types.schedule ?? types.schedule_entries ?? [];
+  const timeCutoff = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+  for (const event of schedule) {
+    if (event.status !== 'active' || occurrenceDay(event.startAt) < timeCutoff) continue;
+    if (occurrenceTimeErrors(event).length) {
+      violations.push({ type: 'schedule', recordId: recordId(event), field: 'startTime', rule: 'invalid-value' });
+    }
+  }
+
   if (Object.hasOwn(types, 'static_pages')) {
     const staticPages = types.static_pages ?? [];
     const paymentPages = staticPages.filter((page) => page.slug === 'oplata');

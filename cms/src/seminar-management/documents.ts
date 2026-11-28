@@ -305,6 +305,7 @@ async function assertPublishedWrite(strapi, context) {
     seminarName: await seminarName(strapi, seminarId),
     startAt: Object.prototype.hasOwnProperty.call(data, 'startAt') ? data.startAt : existing?.startAt,
     endAt: Object.prototype.hasOwnProperty.call(data, 'endAt') ? data.endAt : existing?.endAt,
+    ...Object.fromEntries(['startTime', 'timeZone', 'startTimeOffset', 'city', 'isOnline', 'additionalText'].map((key) => [key, Object.prototype.hasOwnProperty.call(data, key) ? data[key] : existing?.[key]])),
     isFree: Object.prototype.hasOwnProperty.call(data, 'isFree') ? data.isFree : existing?.isFree,
     price: Object.prototype.hasOwnProperty.call(data, 'price') ? data.price : existing?.price,
     registrationFormLink: Object.prototype.hasOwnProperty.call(data, 'registrationFormLink') ? data.registrationFormLink : existing?.registrationFormLink,
@@ -355,6 +356,7 @@ async function applyEntryWrite(strapi, context) {
     }
   }
   const isOnline = Object.prototype.hasOwnProperty.call(data, 'isOnline') ? data.isOnline : existing?.isOnline;
+  if (existing && (data.city !== undefined && data.city !== existing.city || data.isOnline !== undefined && data.isOnline !== existing.isOnline) && !Object.prototype.hasOwnProperty.call(data, 'timeZone')) data.timeZone = isOnline ? 'Europe/Moscow' : null;
   if (isOnline) data.city = null;
   const name = decideEntryName({
     trustedImport: isTrustedImport(strapi),
@@ -386,6 +388,7 @@ async function assertEntryPublishable(strapi, context) {
     seminarName: title,
     startAt: draft.startAt,
     endAt: draft.endAt,
+    ...Object.fromEntries(['startTime', 'timeZone', 'startTimeOffset', 'city', 'isOnline', 'additionalText'].map((key) => [key, draft[key]])),
     isFree: draft.isFree,
     price: draft.price,
     registrationFormLink: draft.registrationFormLink,
