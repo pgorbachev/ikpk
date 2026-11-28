@@ -46,7 +46,15 @@ function captureDirWithMedia(): string {
     join(dir, 'snapshot.json'),
     JSON.stringify({
       referenceDate: '2026-09-06',
-      content: { types: {}, media: [{ ref: REF, contentId }] },
+      content: {
+        types: {
+          static_pages: [{
+            slug: 'oplata',
+            student_document_form_url: 'https://b24-cbqwqo.bitrix24site.ru/crm_form_test9/',
+          }],
+        },
+        media: [{ ref: REF, contentId }],
+      },
     }),
   );
   return dir;

@@ -228,6 +228,15 @@ export function mediaDataset(over: Record<string, StubCollection> = {}): Record<
           body: '<p>page body</p>',
           seo: seo('Page'),
         },
+        {
+          ...without(base('page', 'Оплата'), 'name'),
+          slug: 'oplata', legacy_id: 'oplata',
+          center_phone: null, manager_phone: null,
+          student_document_form_url: 'https://b24-cbqwqo.bitrix24site.ru/crm_form_test9/',
+          title: 'Оплата',
+          body: '<p>Оплата обучения</p>',
+          seo: seo('Оплата'),
+        },
       ],
     },
     'video-playlists': {
