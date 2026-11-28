@@ -917,8 +917,16 @@ process.stdout.write(JSON.stringify(value.collections.pages));
             old_schema="a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a",
             existing_og=True, occurrence=True)
 
+    def test_post_form_occurrence_only_preserves_editor_url_and_other_content(self):
+        self._run_outer_acceptance_case(
+            old_source="b8f0760676b01e453a79e70c40483c2e8853ef7b",
+            old_contract="de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            old_schema="0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+            existing_og=True, occurrence=True, inherited_form=True)
+
     def _run_outer_acceptance_case(self, *, old_source: str, old_contract: str, old_schema: str,
-                                   candidate_source: str = SOURCE, existing_og: bool = False, occurrence: bool = False):
+                                   candidate_source: str = SOURCE, existing_og: bool = False, occurrence: bool = False,
+                                   inherited_form: bool = False):
         operation = ("student-form-post-og-outer-acceptance-test" if existing_og
                      else "student-form-outer-acceptance-test")
         candidate_contract = "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"
@@ -947,6 +955,10 @@ process.stdout.write(JSON.stringify(value.collections.pages));
             self.assertEqual(next(row for row in types["static_pages"] if row["slug"] == "oplata")[
                 "student_document_form_url"], form_url)
 
+            if inherited_form:
+                form_url = "https://b24-cbqwqo.bitrix24site.ru/crm_form_editor2/"
+                next(row for row in types["static_pages"] if row["slug"] == "oplata")["student_document_form_url"] = form_url
+
             source_db, candidate_db = root / "source.sqlite", root / "candidate.sqlite"
             with sqlite3.connect(source_db) as db:
                 db.executescript("""CREATE TABLE files_related_mph (id INTEGER PRIMARY KEY, file_id INTEGER,
@@ -969,6 +981,15 @@ const Database=createRequire(`${cms}/package.json`)('better-sqlite3'); const {ap
 const db=new Database(database); try { process.stdout.write(JSON.stringify(apply(db))); } finally { db.close(); }
 """, str(cms_root), str(migration_path), str(candidate_db)], capture_output=True, check=True)
             ledger_result = json.loads(applied.stdout)
+            if inherited_form:
+                with sqlite3.connect(candidate_db) as db:
+                    db.execute("UPDATE pages SET student_document_form_url=? WHERE slug='oplata' AND published_at IS NOT NULL", (form_url,))
+                    db.execute("UPDATE pages SET student_document_form_url=NULL WHERE slug='oplata' AND published_at IS NULL")
+                    db.execute("CREATE TABLE ikpk_data_migration_history (lineage_id,step_id,operation_id,payload_sha256,result_json,completed_at)")
+                    db.execute("INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,?)",
+                               (sha(b"lineage"), "student-document-form-v1", "form-release",
+                                sha(migration_path.read_bytes()), json.dumps(ledger_result), "2026-11-28"))
+                shutil.copyfile(candidate_db, source_db)
             source_digest, candidate_digest = sha(source_db.read_bytes()), sha(candidate_db.read_bytes())
             media_bytes = b'{"media": []}\n'
             media_digest = sha(media_bytes)
@@ -1002,7 +1023,8 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 "schemaDigest": "8" * 64, "databaseDigest": "7" * 64,
                 "mediaManifestDigest": media_digest, "bundleDigest": "6" * 64}
             for page in source_projection["content"]["types"]["static_pages"]:
-                page.pop("student_document_form_url", None)
+                if not inherited_form:
+                    page.pop("student_document_form_url", None)
 
             if occurrence:
                 source_projection["captureProof"] = {**target["captureProof"], "databaseDigest": source_digest,
@@ -1023,7 +1045,13 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 "planSha256": sha(b"approved-migration-plan"), "lineageId": sha(b"lineage"),
                 "sourceDatabaseSha256": source_digest, "candidateDatabaseSha256": candidate_digest,
                 "ledgerResult": ledger_result}
+            if inherited_form:
+                audit["inheritedFormOperationId"] = "form-release"
+                source_rows[1]["url"] = form_url
             if occurrence:
+                audit["currentSteps"] = ["occurrence-start-time-v1"]
+                if not inherited_form:
+                    audit["currentSteps"].append("student-document-form-v1")
                 audit["occurrenceStartTime"] = {"stepId": "occurrence-start-time-v1",
                     "stepSha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8",
                     "ledgerResult": {"updatedRows": 192}}
@@ -1060,7 +1088,16 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             receipt_path.write_bytes(receipt_bytes)
             receipt_sha = sha(receipt_bytes)
             produced = rehearsal_host._student_document_form_attestation(audit, receipt_sha, readback)
+            if occurrence:
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "set of fresh migration steps"):
+                    rehearsal_host._student_document_form_attestation(
+                        {**audit, "currentSteps": [*audit["currentSteps"], "another-step"]}, receipt_sha, readback)
             form = produced["studentDocumentForm"]
+            if inherited_form:
+                for change in ({"inheritedOperationId": "another-operation"}, {"lineageId": "f" * 64},
+                               {"stepSha256": "f" * 64}, {"ledgerResult": {"updatedRows": 0}}):
+                    with self.assertRaisesRegex(operator.Refusal, "inherited form ledger"):
+                        operator._verify_inherited_form_ledger(source_bytes, {**form, **change})
             self.assertEqual(form["receiptSha256"], receipt_sha)
             fresh = {**produced,
                 "backupArchiveSha256": backup_digest, "backupDatabaseSha256": source_digest,
@@ -1088,6 +1125,8 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 host_proof = rehearsal_host._production_migration_static_proof(
                     config, State(), operation, candidate_source, snapshot_path, capture_path, "b" * 64)
             self.assertEqual(host_proof["composition"]["studentDocumentForm"], form)
+            if inherited_form:
+                self.assertEqual(host_proof["composition"]["mode"], "occurrence-start-time-after-form-v1")
 
             archive_bytes = io.BytesIO()
             with tarfile.open(fileobj=archive_bytes, mode="w:") as archive:
@@ -1200,6 +1239,34 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             with patch.object(operator, "production_projector_contract", side_effect=lambda p, s:
                               "0" * 64 if p == candidate else original(p, s)):
                 self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True))
+
+    def test_occurrence_only_refuses_a_different_fenced_cms_or_static_source(self):
+        old = "b8f0760676b01e453a79e70c40483c2e8853ef7b"
+        root = Path("/opt/ikpk-cms/releases")
+        baseline = {"cmsPath": str(root / (old + "-form-release") / "cms-artifact"), "staticProjector": {"sourceSha": old}}
+        rehearsal_host._require_post_form_baseline(baseline, root)
+        for wrong in ({"cmsPath": str(root / ("f" * 40 + "-form-release"))},
+                      {"staticProjector": {"sourceSha": "f" * 40}}, {"staticProjector": {}}):
+            with self.assertRaises(rehearsal_host.HostFailure):
+                rehearsal_host._require_post_form_baseline({**baseline, **wrong}, root)
+
+    def test_post_form_release_requires_exact_source_and_projector(self):
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        old = "b8f0760676b01e453a79e70c40483c2e8853ef7b"
+        backup = {"oldCmsSourceSha": old, "oldProjectorSourceSha": old,
+                  "oldCmsSchemaSha256": "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"}
+        def accepted(source):
+            return operator.reviewed_post_og_student_form_transition(candidate, source, occurrence=True, inherited_form=True)
+        original = operator.production_projector_contract
+        def contract(projector, schema):
+            return ("de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e" if projector == old
+                    else original(projector, schema))
+        with patch.object(operator, "production_projector_contract", side_effect=contract):
+            self.assertIsNotNone(accepted(backup))
+            for field in backup:
+                self.assertIsNone(accepted({**backup, field: "0" * len(backup[field])}))
+        with patch.object(operator, "production_projector_contract", return_value="0" * 64):
+            self.assertIsNone(accepted(backup))
 
     def test_occurrence_ledger_requires_exact_payload_and_count(self):
         accepted = {"stepId": "occurrence-start-time-v1",
