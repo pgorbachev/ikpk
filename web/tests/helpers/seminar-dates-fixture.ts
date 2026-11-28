@@ -79,6 +79,7 @@ function scheduleEntry(
 
 export function buildSeminarDatesFixture(options: {
   editorialFormHref?: string;
+  onlineOccurrenceIds?: number[];
   registrationLinks?: Record<number, string | null>;
   environment?: NodeJS.ProcessEnv;
 } = {}) {
@@ -119,6 +120,13 @@ export function buildSeminarDatesFixture(options: {
     scheduleEntry(pages, 1, 'cancelled', '2026-09-01', '2026-09-30', 'ОТМЕНЕНО'),
     scheduleEntry(pages, 2, 'active', '2026-09-01', '2026-09-14', 'ИСТЕКЛО'),
   ];
+
+  for (const entry of fixtureTypes.schedule_entries as { id: number; isOnline?: boolean; city: { id: number; name: string } }[]) {
+    if (options.onlineOccurrenceIds?.includes(entry.id)) {
+      entry.isOnline = true;
+      entry.city = { id: 0, name: 'Онлайн' };
+    }
+  }
 
   if (options.editorialFormHref) {
     fixtureTypes.articles = [{
