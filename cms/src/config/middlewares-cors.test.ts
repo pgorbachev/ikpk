@@ -97,10 +97,15 @@ test('keeps middleware order and leaves security unchanged', () => {
       'strapi::poweredBy',
       'strapi::query',
       'strapi::body',
+      'global::student-document-form-field-guard',
       'strapi::session',
       'strapi::favicon',
       'strapi::public',
     ]);
     assert.equal(middlewares[2], 'strapi::security');
+    assert.equal(names.indexOf('global::student-document-form-field-guard'), names.indexOf('strapi::body') + 1,
+      'the form-field request guard must run after body parsing');
+    assert.equal(names[names.indexOf('global::student-document-form-field-guard') + 1], 'strapi::session',
+      'the guard must leave the remaining middleware order intact');
   });
 });

@@ -3,6 +3,7 @@
 import base64
 import copy
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
@@ -11,6 +12,8 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
+import threading
+from urllib.parse import urlsplit
 import unittest
 from argparse import Namespace
 from datetime import datetime
@@ -763,6 +766,268 @@ class ProductionStaticProjectorTests(unittest.TestCase):
 
 
 class CrossVersionPublicProjectionTests(unittest.TestCase):
+    def capture_normalized_candidate(self, output_dir: Path) -> dict:
+        seo = {"seo_title": "Заголовок", "seo_description": "Описание", "og_title": None,
+               "og_description": None, "og_image": None, "noindex": False}
+        def base(identifier, document_id, name, slug):
+            return {"id": identifier, "documentId": document_id, "name": name, "slug": slug,
+                    "legacy_id": slug, "createdAt": "2025-01-01T00:00:00Z",
+                    "updatedAt": "2026-01-01T00:00:00Z", "publishedAt": "2026-01-01T00:00:00Z"}
+        institute = {**base(1, "inst-doc", "Институт", "inst"), "shortName": "И", "description": "Описание",
+                     "image": None, "order": 1, "seo": seo}
+        group = {**base(1, "group-doc", "Программа", "group"), "description": "Описание", "image": None,
+                 "institute": {"id": 1, "documentId": "inst-doc", "name": "Институт", "slug": "inst"},
+                 "order": 1, "seo": seo}
+        teacher = {**base(1, "teacher-doc", "Преподаватель", "teacher"), "photo": None, "bio": "Биография",
+                   "order": 1, "trait": "teacher",
+                   "institute": {"id": 1, "documentId": "inst-doc", "name": "Институт", "slug": "inst"}}
+        seminar = {**base(1, "seminar-doc", "Семинар", "seminar"), "description": "Описание",
+                   "full_text": "Подробно", "image": None, "duration": "1 день", "audience": None,
+                   "content_format": "legacy", "content_section_anchors": None, "documents_state": None,
+                   "documents": [], "training_registries": [], "nmo": None, "learning_mode": None,
+                   "learning_plan": None, "recommendations": None,
+                   "course_group": {"id": 1, "documentId": "group-doc", "legacy_id": "group", "slug": "group"},
+                   "order": 1, "teachers": [{"id": 1, "documentId": "teacher-doc", "name": "Преподаватель",
+                                               "slug": "teacher", "legacy_id": "teacher"}], "seo": seo}
+        form_url = "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4"
+        pages = [
+            {**base(12, "oplata-doc", "Оплата", "oplata"), "title": "Оплата", "body": "Оплата обучения",
+             "student_document_form_url": form_url, "center_phone": None, "manager_phone": None, "seo": seo},
+            {**base(20, "about-doc", "О нас", "about"), "title": "О нас", "body": "О проекте",
+             "student_document_form_url": None, "center_phone": None, "manager_phone": None, "seo": seo},
+            {**base(2, "contacts-doc", "Контакты", "kontakty"), "title": "Контакты", "body": "Body",
+             "center_phone": "+78125550101", "manager_phone": "+79815550202", "seo": seo},
+        ]
+        for page in pages:
+            page.pop("name", None)
+        article = {**base(8, "article-doc", "Тестовая статья", "test"), "title": "Тестовая статья", "body": "Текст статьи",
+                   "published_date": "2026-01-01T00:00:00Z", "image": None, "seo": seo}
+        article.pop("name", None)
+        collections = {"institutes": [institute], "course-groups": [group], "seminars": [seminar],
+                       "teachers": [teacher], "articles": [article], "pages": pages}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                endpoint = urlsplit(self.path).path.rsplit("/", 1)[-1]
+                rows = collections.get(endpoint, [])
+                payload = json.dumps({"data": rows, "meta": {"pagination": {
+                    "page": 1, "pageSize": 1000, "pageCount": 1, "total": len(rows)}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {**os.environ, "CMS_URL": f"http://127.0.0.1:{server.server_port}",
+                   "CONTENT_SNAPSHOT_DIR": str(output_dir), "ASTRO_TELEMETRY_DISABLED": "1"}
+            run = subprocess.run([str(operator.ROOT / "web/node_modules/.bin/tsx"),
+                                  "scripts/capture-content-snapshot.ts"], cwd=operator.ROOT / "web",
+                                 env=env, capture_output=True, text=True, timeout=90, check=False)
+            self.assertEqual(run.returncode, 0, f"real CMS capture failed: {run.stderr[-2000:]}")
+            return json.loads((output_dir / "snapshot.json").read_bytes())
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
+
+    def test_real_capture_normalizes_null_og_and_preserves_form_url(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-real-capture-") as temporary:
+            snapshot = self.capture_normalized_candidate(Path(temporary))
+        types = snapshot["content"]["types"]
+        self.assertEqual(types["static_pages"][0]["student_document_form_url"],
+                         "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
+        self.assertNotIn("og_title", types["articles"][0])
+        self.assertNotIn("og_description", types["articles"][0])
+
+    def test_outer_acceptance_consumes_host_proof_and_real_capture_projection(self):
+        operation = "student-form-outer-acceptance-test"
+        old_source = "7f52340a55d71525c95c8bef0b4c0516885683d4"
+        old_contract = "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc"
+        candidate_contract = "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"
+        old_schema = "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"
+        candidate_schema = "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"
+        form_url = "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4"
+        with tempfile.TemporaryDirectory(prefix="ikpk-form-outer-acceptance-") as temporary:
+            root = Path(temporary).resolve()
+            target = self.capture_normalized_candidate(root / "capture")
+            types = target["content"]["types"]
+            self.assertNotIn("og_title", types["articles"][0])
+            self.assertEqual(next(row for row in types["static_pages"] if row["slug"] == "oplata")[
+                "student_document_form_url"], form_url)
+
+            source_db, candidate_db = root / "source.sqlite", root / "candidate.sqlite"
+            with sqlite3.connect(source_db) as db:
+                db.executescript("""CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT,
+                    slug TEXT, legacy_id TEXT, body TEXT, published_at TEXT);
+                    INSERT INTO pages VALUES (11,'oplata-doc','Оплата','oplata','oplata','Оплата обучения',NULL),
+                    (12,'oplata-doc','Оплата','oplata','oplata','Оплата обучения','2026-01-01'),
+                    (20,'about-doc','О нас','about','about','О проекте','2026-01-01'),
+                    (2,'contacts-doc','Контакты','kontakty','kontakty','Body','2026-01-01');""")
+            shutil.copyfile(source_db, candidate_db)
+            with sqlite3.connect(candidate_db) as db:
+                db.execute("ALTER TABLE pages ADD COLUMN student_document_form_url varchar(255)")
+            cms_root = operator.ROOT / "cms"
+            migration_path = cms_root / "database/migrations/data-steps/student-document-form.mjs"
+            applied = subprocess.run(["node", "--input-type=module", "-e", """
+import { createRequire } from 'node:module'; import { pathToFileURL } from 'node:url';
+const [cms, migration, database] = process.argv.slice(1);
+const Database=createRequire(`${cms}/package.json`)('better-sqlite3'); const {apply}=await import(pathToFileURL(migration));
+const db=new Database(database); try { process.stdout.write(JSON.stringify(apply(db))); } finally { db.close(); }
+""", str(cms_root), str(migration_path), str(candidate_db)], capture_output=True, check=True)
+            ledger_result = json.loads(applied.stdout)
+            source_digest, candidate_digest = sha(source_db.read_bytes()), sha(candidate_db.read_bytes())
+            media_bytes = b'{"media": []}\n'
+            media_digest = sha(media_bytes)
+            capture = {"operationId": operation, "sourceSha": SOURCE, "profile": "production-static",
+                "databaseSha256": candidate_digest, "schemaDigest": "9" * 64,
+                "mediaManifestSha256": media_digest, "capturedAt": "2026-11-28T08:00:00.000Z",
+                "runId": 7, "attempt": 2}
+            capture_bytes = json.dumps(capture, sort_keys=True, separators=(",", ":")).encode()
+            target["origin"]["capturedAt"] = capture["capturedAt"]
+            target["referenceDate"] = capture["capturedAt"][:10]
+            target["captureProof"] = {"version": 1, "method": "quiesced-sqlite-backup",
+                "targetHost": "89.111.184.196", "siteUrl": "https://ikpk.su", "sourceSha": SOURCE,
+                "runId": 7, "attempt": 2, "captureId": operation, "schemaDigest": capture["schemaDigest"],
+                "databaseDigest": candidate_digest, "mediaManifestDigest": media_digest,
+                "bundleDigest": sha(capture_bytes)}
+            identity_module = operator.ROOT / "web/scripts/lib/content-snapshot.ts"
+            with tempfile.TemporaryDirectory(prefix="ikpk-form-outer-identity-") as directory:
+                Path(directory, "identity.mts").write_bytes(identity_module.read_bytes())
+                identity = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e",
+                    "import {contentFingerprint,snapshotId} from './identity.mts'; import {readFileSync} from 'node:fs'; const s=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(s.content); process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint})}));"],
+                    cwd=directory, input=json.dumps(target).encode(), capture_output=True, check=True)
+            target.update(json.loads(identity.stdout))
+
+            source_projection = copy.deepcopy(target)
+            source_projection["fingerprint"] = "sha256:" + "a" * 64
+            source_projection["snapshotId"] = "snap:verified-old"
+            source_projection["referenceDate"] = "2026-11-27"
+            source_projection["origin"]["capturedAt"] = "2026-11-27T08:00:00.000Z"
+            source_projection["captureProof"] = {"version": 1, "method": "quiesced-sqlite-backup",
+                "sourceSha": SOURCE, "captureId": operation, "runId": 7, "attempt": 2,
+                "schemaDigest": "8" * 64, "databaseDigest": "7" * 64,
+                "mediaManifestDigest": media_digest, "bundleDigest": "6" * 64}
+            for page in source_projection["content"]["types"]["static_pages"]:
+                page.pop("student_document_form_url", None)
+
+            source_rows = [{"id": 11, "documentId": "oplata-doc", "published": False, "url": None},
+                           {"id": 12, "documentId": "oplata-doc", "published": True, "url": None}]
+            readback_keys = {"institutes":"institutes", "course_groups":"course-groups", "seminars":"seminars",
+                "teachers":"teachers", "articles":"articles", "schedule_entries":"schedule-entries",
+                "news":"news-items", "promotions":"promotions", "static_pages":"pages",
+                "video_playlists":"video-playlists"}
+            readback = {name: [{"id": row["id"], "documentId": row["documentId"]}
+                               for row in types[kind]] for kind, name in readback_keys.items()}
+            audit = {"pages": source_rows, "documentId": "oplata-doc",
+                "stepSha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182",
+                "planSha256": sha(b"approved-migration-plan"), "lineageId": sha(b"lineage"),
+                "sourceDatabaseSha256": source_digest, "candidateDatabaseSha256": candidate_digest,
+                "ledgerResult": ledger_result}
+            source_bytes = source_db.read_bytes()
+            source_digest = sha(source_bytes)
+            empty_media = b'{"media": []}\n'
+            backup_manifest = {"version": 1, "operationId": operation,
+                "databaseSha256": source_digest, "postCheckpointLiveSha256": source_digest,
+                "mediaManifestSha256": sha(empty_media), "media": []}
+            backup_payload_buffer = io.BytesIO()
+            with tarfile.open(fileobj=backup_payload_buffer, mode="w:") as archive:
+                for name, payload in (("database.sqlite", source_bytes), ("media-manifest.json", empty_media),
+                    ("manifest.json", json.dumps(backup_manifest, sort_keys=True).encode() + b"\n"),
+                    ("media/placeholder", b"")):
+                    member = tarfile.TarInfo(name); member.size = len(payload); member.mode = 0o600
+                    archive.addfile(member, io.BytesIO(payload))
+            backup_payload = backup_payload_buffer.getvalue()
+            backup_digest = sha(backup_payload)
+            backup_file = root / f"{operation}.tar"
+            backup_file.write_bytes(backup_payload)
+            backup_manifest = {"archiveSha256": backup_digest, "databaseSha256": source_digest,
+                "postCheckpointLiveSha256": source_digest, "mediaManifestSha256": sha(empty_media)}
+            binding = {"operationId": operation, "sourceCommit": SOURCE,
+                "candidateDatabaseSha256": candidate_digest, "sourceDatabaseSha256": source_digest,
+                "registrySha256": sha(b"[]"), "migrationPlanDigest": audit["planSha256"]}
+            receipt = {"operationId": operation, "sourceCommitSha": SOURCE, "registryBinding": binding,
+                "inheritedCohort": {"priorReceiptSha256": "5" * 64},
+                "compositionAudit": {"mode": "inherited-cohort"}}
+            source_root = root / "releases" / f"{SOURCE}-{operation}"
+            artifact_root = rehearsal_host._cms_artifact_path(source_root, operation)
+            receipt_path = artifact_root.parent / "receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            receipt_bytes = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()
+            receipt_path.write_bytes(receipt_bytes)
+            receipt_sha = sha(receipt_bytes)
+            produced = rehearsal_host._student_document_form_attestation(audit, receipt_sha, readback)
+            form = produced["studentDocumentForm"]
+            self.assertEqual(form["receiptSha256"], receipt_sha)
+            fresh = {"mode": "student-document-form-v1", "studentDocumentForm": form,
+                "backupArchiveSha256": backup_digest, "backupDatabaseSha256": source_digest,
+                "backupMediaManifestSha256": sha(empty_media),
+                "sourceLiveSha256": source_digest, "publicProjection": produced["publicProjection"],
+                "targetProjection": rehearsal_host._production_target_projection(target, capture_bytes, media_bytes),
+                "targetRegistryBase64": base64.b64encode(b"[]").decode()}
+            selected = [{"record": "historical-cohort-intent", "sourceSha": SOURCE,
+                "receiptSha256": receipt_sha, "binding": binding, "sourceLiveSha256": source_digest,
+                "freshComposition": fresh},
+                {"record": "historical-cohort-selected", "sourceSha": SOURCE,
+                 "manifest": {**binding, "receiptSha256": receipt_sha}}]
+            class State:
+                def _operation_rows(self, _operation): return selected
+            source_root.mkdir(parents=True, exist_ok=True)
+            capture_path = source_root / ".staging193-rehearsal" / operation / "capture" / "manifest.json"
+            capture_path.parent.mkdir(parents=True)
+            capture_path.write_bytes(capture_bytes)
+            capture_path.with_name("media-manifest.json").write_bytes(media_bytes)
+            snapshot_path = source_root / "web/.snapshot/snapshot.json"
+            snapshot_path.parent.mkdir(parents=True)
+            snapshot_path.write_text(json.dumps(target), encoding="utf-8")
+            config = {"profile": "production-paired", "releaseRoot": str(root / "releases")}
+            with patch.object(rehearsal_host, "_backup_manifest", return_value=backup_manifest):
+                host_proof = rehearsal_host._production_migration_static_proof(
+                    config, State(), operation, SOURCE, snapshot_path, capture_path, "b" * 64)
+            self.assertEqual(host_proof["composition"]["studentDocumentForm"], form)
+
+            archive_bytes = io.BytesIO()
+            with tarfile.open(fileobj=archive_bytes, mode="w:") as archive:
+                for name, payload in (("snapshot/capture-manifest.json", capture_bytes),
+                    ("snapshot/snapshot.json", json.dumps(target, sort_keys=True, separators=(",", ":")).encode()),
+                    ("snapshot/production-migration-proof.json", json.dumps(host_proof, sort_keys=True,
+                        separators=(",", ":")).encode())):
+                    member = tarfile.TarInfo(name); member.size = len(payload); member.mode = 0o600
+                    archive.addfile(member, io.BytesIO(payload))
+
+            sidecar = {"operationId": operation, "sourceSha": SOURCE, "sha256": backup_digest,
+                "runId": 7, "attempt": 2, "oldCmsSourceSha": old_source, "oldCmsSchemaSha256": old_schema,
+                "oldProjectorSourceSha": old_source, "oldProjectorContractSha256": old_contract,
+                "oldProjectorNodeVersion": "v22-test", "snapshotFingerprint": source_projection["fingerprint"]}
+            def historical_projection(_payload, _source, _operation, _run, _attempt, _cms, _schema,
+                                      *, projection_output, projector_sha=None):
+                self.assertEqual(projector_sha, old_source)
+                projection_output.write_text(json.dumps(source_projection), encoding="utf-8")
+                return source_projection["fingerprint"]
+            expected_debug = copy.deepcopy(source_projection)
+            for row in expected_debug["content"]["types"]["static_pages"]:
+                if row.get("slug") == "kontakty":
+                    row.pop("student_document_form_url", None)
+                else:
+                    row["student_document_form_url"] = None
+            next(row for row in expected_debug["content"]["types"]["static_pages"]
+                 if row["slug"] == "oplata")["student_document_form_url"] = form_url
+            self.assertEqual(expected_debug["content"]["types"]["static_pages"],
+                             target["content"]["types"]["static_pages"])
+            contract = lambda projector, schema: old_contract if projector == old_source else candidate_contract
+            with patch.object(operator, "production_projector_contract", side_effect=contract), \
+                 patch.object(operator, "production_projector_node_version", return_value="v22-test"), \
+                 patch.object(operator, "production_paired_schema_from_commit", return_value=candidate_schema), \
+                 patch.object(operator, "capture_bytes", return_value=identity_module.read_bytes()), \
+                 patch.object(operator, "production_paired_backup_fingerprint", side_effect=historical_projection):
+                operator.validate_production_content_acceptance(archive_bytes.getvalue(), "b" * 64,
+                    target["fingerprint"], backup_file, sidecar, operation, SOURCE, ADMISSION)
+
     def test_production_pre_og_source_has_only_the_exact_combined_candidate_pair(self):
         candidate = "6fd9797060a7e6a4b544e730fe6c10c809b063df"
         old = {"oldCmsSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4",
@@ -1311,7 +1576,9 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
                 form["ledgerResult"]["updatedRows"] = 2
             value = copy.deepcopy(source)
             for static_page in value["content"]["types"]["static_pages"]:
-                static_page["student_document_form_url"] = None
+                static_page.pop("student_document_form_url", None)
+                if static_page.get("slug") != "kontakty":
+                    static_page["student_document_form_url"] = None
             value["content"]["types"]["static_pages"][0]["student_document_form_url"] = (
                 prior or "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
             if og:

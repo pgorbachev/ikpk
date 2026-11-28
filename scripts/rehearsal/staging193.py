@@ -1413,7 +1413,10 @@ def validate_production_snapshot_composition(original: dict, candidate: dict, *,
         if not isinstance(expected_pages, list):
             raise Refusal("combined transition has no static page inventory")
         for row in expected_pages:
-            row["student_document_form_url"] = None
+            if row.get("slug") == "kontakty":
+                row.pop("student_document_form_url", None)
+            else:
+                row["student_document_form_url"] = None
         prior = published[0].get("url")
         if source_page[0].get("student_document_form_url") not in (None, prior):
             raise Refusal("combined transition changes a previously published form URL")
@@ -1870,7 +1873,10 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
             raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
         old_public_url = source_matches[0].get("student_document_form_url")
         for row in pages:
-            row["student_document_form_url"] = None
+            if row.get("slug") == "kontakty":
+                row.pop("student_document_form_url", None)
+            else:
+                row["student_document_form_url"] = None
         published = [row for row in source_rows if row.get("published") is True]
         if (len(published) != 1 or len({row.get("id") for row in source_rows}) != 2
                 or any(type(row.get("published")) is not bool or type(row.get("id")) is not int or row.get("url") is not None
