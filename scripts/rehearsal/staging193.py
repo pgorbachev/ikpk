@@ -1256,6 +1256,15 @@ REVIEWED_OG_PROJECTOR_PAIRS = {
         "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
     ),
 }
+REVIEWED_POST_OG_FORM_PROJECTOR_PAIR = (
+    "1684927fbeb4bf669d5beeffa1f863ca2015b2d0",
+    "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57",
+    "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+)
+REVIEWED_POST_OG_FORM_SCHEMA_PAIR = (
+    "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a",
+    "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e",
+)
 REVIEWED_OG_SCHEMA_PAIRS = {
     (
         "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90",
@@ -1294,6 +1303,30 @@ def reviewed_og_transition(source_sha: str, backup: dict) -> Optional[dict[str, 
     if (old_projector, old_contract, candidate_contract) not in REVIEWED_OG_PROJECTOR_PAIRS:
         return None
     return {"oldContract": old_contract, "candidateContract": candidate_contract,
+            "candidateSchema": candidate_schema}
+
+
+def reviewed_post_og_student_form_transition(source_sha: str, backup: dict) -> Optional[dict[str, str]]:
+    """Admit the exact current post-OG production source to the form candidate."""
+    old_source = "1684927fbeb4bf669d5beeffa1f863ca2015b2d0"
+    old_schema = "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a"
+    old_contract = "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57"
+    candidate_contract_expected = "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"
+    candidate_schema_expected = "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"
+    if (not SHA.fullmatch(source_sha) or not isinstance(backup, dict)
+            or backup.get("oldCmsSourceSha") != old_source
+            or backup.get("oldProjectorSourceSha") != old_source
+            or backup.get("oldCmsSchemaSha256") != old_schema):
+        return None
+    actual_old_contract = production_projector_contract(old_source, old_source)
+    candidate_contract = production_projector_contract(source_sha, source_sha)
+    if actual_old_contract != old_contract or candidate_contract != candidate_contract_expected:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ikpk-post-og-form-schema-") as directory:
+        candidate_schema = production_paired_schema_from_commit(source_sha, Path(directory) / "schema")
+    if candidate_schema != candidate_schema_expected:
+        return None
+    return {"oldContract": actual_old_contract, "candidateContract": candidate_contract,
             "candidateSchema": candidate_schema}
 
 
@@ -2341,23 +2374,29 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
             original_projection = json.loads(original.read_bytes())
             allow_verified_og = False
             if form_proof is not None:
-                require_no_unprojected_source_og_images(source_database_bytes)
                 og_transition = reviewed_og_transition(source_sha, backup)
+                post_og_form_transition = False
+                if og_transition is None:
+                    og_transition = reviewed_post_og_student_form_transition(source_sha, backup)
+                    post_og_form_transition = og_transition is not None
                 if og_transition is None:
                     raise Refusal("student document form transition is not paired with a reviewed candidate schema/projector")
+                if not post_og_form_transition:
+                    require_no_unprojected_source_og_images(source_database_bytes)
                 with tempfile.TemporaryDirectory(prefix="ikpk-form-candidate-schema-") as directory:
                     candidate_schema_root = Path(directory) / "schema"
                     actual_candidate_schema = production_paired_schema_from_commit(source_sha, candidate_schema_root)
-                validate_production_snapshot_composition(
-                    original_projection, projected,
-                    old_projector_sha=projector_sha, candidate_projector_sha=source_sha,
-                    old_projector_contract_sha256=old_contract,
-                    candidate_projector_contract_sha256=og_transition["candidateContract"],
-                    old_schema_sha256=backup["oldCmsSchemaSha256"],
-                    candidate_schema_sha256=actual_candidate_schema,
-                    source_media=source_media,
-                    student_document_form=form_proof)
-                allow_verified_og = True
+                if not post_og_form_transition:
+                    validate_production_snapshot_composition(
+                        original_projection, projected,
+                        old_projector_sha=projector_sha, candidate_projector_sha=source_sha,
+                        old_projector_contract_sha256=old_contract,
+                        candidate_projector_contract_sha256=og_transition["candidateContract"],
+                        old_schema_sha256=backup["oldCmsSchemaSha256"],
+                        candidate_schema_sha256=actual_candidate_schema,
+                        source_media=source_media,
+                        student_document_form=form_proof)
+                    allow_verified_og = True
             validate_migrated_public_projection(original_projection, projected,
                                                 composition["publicProjection"], source_media, registry,
                                                 book_seller_seed=book_seed,

@@ -766,7 +766,7 @@ class ProductionStaticProjectorTests(unittest.TestCase):
 
 
 class CrossVersionPublicProjectionTests(unittest.TestCase):
-    def capture_normalized_candidate(self, output_dir: Path) -> dict:
+    def capture_normalized_candidate(self, output_dir: Path, *, existing_og: bool = False) -> dict:
         seo = {"seo_title": "Заголовок", "seo_description": "Описание", "og_title": None,
                "og_description": None, "og_image": None, "noindex": False}
         def base(identifier, document_id, name, slug):
@@ -801,8 +801,10 @@ class CrossVersionPublicProjectionTests(unittest.TestCase):
         ]
         for page in pages:
             page.pop("name", None)
+        article_seo = ({**seo, "og_title": "Существующий OG заголовок",
+                        "og_description": "Существующее описание OG"} if existing_og else seo)
         article = {**base(8, "article-doc", "Тестовая статья", "test"), "title": "Тестовая статья", "body": "Текст статьи",
-                   "published_date": "2026-01-01T00:00:00Z", "image": None, "seo": seo}
+                   "published_date": "2026-01-01T00:00:00Z", "image": None, "seo": article_seo}
         article.pop("name", None)
         collections = {"institutes": [institute], "course-groups": [group], "seminars": [seminar],
                        "teachers": [teacher], "articles": [article], "pages": pages}
@@ -895,18 +897,35 @@ process.stdout.write(JSON.stringify(value.collections.pages));
                 operator.require_no_unprojected_source_og_images(database_path.read_bytes())
 
     def test_outer_acceptance_consumes_host_proof_and_real_capture_projection(self):
-        operation = "student-form-outer-acceptance-test"
-        old_source = "7f52340a55d71525c95c8bef0b4c0516885683d4"
-        old_contract = "6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc"
+        self._run_outer_acceptance_case(
+            old_source="7f52340a55d71525c95c8bef0b4c0516885683d4",
+            old_contract="6b7e003dfb4d4905b8635c198c6b979efa90a434284dd794441d868deb8284bc",
+            old_schema="974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90")
+
+    def test_post_og_source_outer_acceptance_preserves_existing_og_values(self):
+        candidate_source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        self._run_outer_acceptance_case(
+            old_source="1684927fbeb4bf669d5beeffa1f863ca2015b2d0",
+            old_contract="8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57",
+            old_schema="a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a",
+            candidate_source=candidate_source, existing_og=True)
+
+    def _run_outer_acceptance_case(self, *, old_source: str, old_contract: str, old_schema: str,
+                                   candidate_source: str = SOURCE, existing_og: bool = False):
+        operation = ("student-form-post-og-outer-acceptance-test" if existing_og
+                     else "student-form-outer-acceptance-test")
         candidate_contract = "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"
-        old_schema = "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"
         candidate_schema = "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"
         form_url = "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4"
         with tempfile.TemporaryDirectory(prefix="ikpk-form-outer-acceptance-") as temporary:
             root = Path(temporary).resolve()
-            target = self.capture_normalized_candidate(root / "capture")
+            target = self.capture_normalized_candidate(root / "capture", existing_og=existing_og)
             types = target["content"]["types"]
-            self.assertNotIn("og_title", types["articles"][0])
+            if existing_og:
+                self.assertEqual(types["articles"][0]["og_title"], "Существующий OG заголовок")
+                self.assertEqual(types["articles"][0]["og_description"], "Существующее описание OG")
+            else:
+                self.assertNotIn("og_title", types["articles"][0])
             self.assertEqual(next(row for row in types["static_pages"] if row["slug"] == "oplata")[
                 "student_document_form_url"], form_url)
 
@@ -935,7 +954,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             source_digest, candidate_digest = sha(source_db.read_bytes()), sha(candidate_db.read_bytes())
             media_bytes = b'{"media": []}\n'
             media_digest = sha(media_bytes)
-            capture = {"operationId": operation, "sourceSha": SOURCE, "profile": "production-static",
+            capture = {"operationId": operation, "sourceSha": candidate_source, "profile": "production-static",
                 "databaseSha256": candidate_digest, "schemaDigest": "9" * 64,
                 "mediaManifestSha256": media_digest, "capturedAt": "2026-11-28T08:00:00.000Z",
                 "runId": 7, "attempt": 2}
@@ -943,7 +962,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             target["origin"]["capturedAt"] = capture["capturedAt"]
             target["referenceDate"] = capture["capturedAt"][:10]
             target["captureProof"] = {"version": 1, "method": "quiesced-sqlite-backup",
-                "targetHost": "89.111.184.196", "siteUrl": "https://ikpk.su", "sourceSha": SOURCE,
+                "targetHost": "89.111.184.196", "siteUrl": "https://ikpk.su", "sourceSha": candidate_source,
                 "runId": 7, "attempt": 2, "captureId": operation, "schemaDigest": capture["schemaDigest"],
                 "databaseDigest": candidate_digest, "mediaManifestDigest": media_digest,
                 "bundleDigest": sha(capture_bytes)}
@@ -961,7 +980,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             source_projection["referenceDate"] = "2026-11-27"
             source_projection["origin"]["capturedAt"] = "2026-11-27T08:00:00.000Z"
             source_projection["captureProof"] = {"version": 1, "method": "quiesced-sqlite-backup",
-                "sourceSha": SOURCE, "captureId": operation, "runId": 7, "attempt": 2,
+                "sourceSha": old_source, "captureId": operation, "runId": 7, "attempt": 2,
                 "schemaDigest": "8" * 64, "databaseDigest": "7" * 64,
                 "mediaManifestDigest": media_digest, "bundleDigest": "6" * 64}
             for page in source_projection["content"]["types"]["static_pages"]:
@@ -999,13 +1018,13 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             backup_file.write_bytes(backup_payload)
             backup_manifest = {"archiveSha256": backup_digest, "databaseSha256": source_digest,
                 "postCheckpointLiveSha256": source_digest, "mediaManifestSha256": sha(empty_media)}
-            binding = {"operationId": operation, "sourceCommit": SOURCE,
+            binding = {"operationId": operation, "sourceCommit": candidate_source,
                 "candidateDatabaseSha256": candidate_digest, "sourceDatabaseSha256": source_digest,
                 "registrySha256": sha(b"[]"), "migrationPlanDigest": audit["planSha256"]}
-            receipt = {"operationId": operation, "sourceCommitSha": SOURCE, "registryBinding": binding,
+            receipt = {"operationId": operation, "sourceCommitSha": candidate_source, "registryBinding": binding,
                 "inheritedCohort": {"priorReceiptSha256": "5" * 64},
                 "compositionAudit": {"mode": "inherited-cohort"}}
-            source_root = root / "releases" / f"{SOURCE}-{operation}"
+            source_root = root / "releases" / f"{candidate_source}-{operation}"
             artifact_root = rehearsal_host._cms_artifact_path(source_root, operation)
             receipt_path = artifact_root.parent / "receipt.json"
             receipt_path.parent.mkdir(parents=True)
@@ -1021,10 +1040,10 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                 "sourceLiveSha256": source_digest, "publicProjection": produced["publicProjection"],
                 "targetProjection": rehearsal_host._production_target_projection(target, capture_bytes, media_bytes),
                 "targetRegistryBase64": base64.b64encode(b"[]").decode()}
-            selected = [{"record": "historical-cohort-intent", "sourceSha": SOURCE,
+            selected = [{"record": "historical-cohort-intent", "sourceSha": candidate_source,
                 "receiptSha256": receipt_sha, "binding": binding, "sourceLiveSha256": source_digest,
                 "freshComposition": fresh},
-                {"record": "historical-cohort-selected", "sourceSha": SOURCE,
+                {"record": "historical-cohort-selected", "sourceSha": candidate_source,
                  "manifest": {**binding, "receiptSha256": receipt_sha}}]
             class State:
                 def _operation_rows(self, _operation): return selected
@@ -1039,7 +1058,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
             config = {"profile": "production-paired", "releaseRoot": str(root / "releases")}
             with patch.object(rehearsal_host, "_backup_manifest", return_value=backup_manifest):
                 host_proof = rehearsal_host._production_migration_static_proof(
-                    config, State(), operation, SOURCE, snapshot_path, capture_path, "b" * 64)
+                    config, State(), operation, candidate_source, snapshot_path, capture_path, "b" * 64)
             self.assertEqual(host_proof["composition"]["studentDocumentForm"], form)
 
             archive_bytes = io.BytesIO()
@@ -1051,7 +1070,7 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                     member = tarfile.TarInfo(name); member.size = len(payload); member.mode = 0o600
                     archive.addfile(member, io.BytesIO(payload))
 
-            sidecar = {"operationId": operation, "sourceSha": SOURCE, "sha256": backup_digest,
+            sidecar = {"operationId": operation, "sourceSha": candidate_source, "sha256": backup_digest,
                 "runId": 7, "attempt": 2, "oldCmsSourceSha": old_source, "oldCmsSchemaSha256": old_schema,
                 "oldProjectorSourceSha": old_source, "oldProjectorContractSha256": old_contract,
                 "oldProjectorNodeVersion": "v22-test", "snapshotFingerprint": source_projection["fingerprint"]}
@@ -1074,7 +1093,74 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                  patch.object(operator, "capture_bytes", return_value=identity_module.read_bytes()), \
                  patch.object(operator, "production_paired_backup_fingerprint", side_effect=historical_projection):
                 operator.validate_production_content_acceptance(archive_bytes.getvalue(), "b" * 64,
-                    target["fingerprint"], backup_file, sidecar, operation, SOURCE, ADMISSION)
+                    target["fingerprint"], backup_file, sidecar, operation, candidate_source, ADMISSION)
+                if existing_og:
+                    mutations = (
+                        ("og title", lambda value: value["content"]["types"]["articles"][0].update(
+                            og_title="Подменённый OG заголовок")),
+                        ("missing og description", lambda value: value["content"]["types"]["articles"][0].pop(
+                            "og_description")),
+                        ("new og image", lambda value: value["content"]["types"]["articles"][0].update(
+                            og_image="/uploads/unapproved-og.png")),
+                        ("og image alt", lambda value: value["content"]["types"]["articles"][0].update(
+                            og_image_alt="Подменённый alt")),
+                        ("media", lambda value: value["content"]["media"].append(
+                            {"ref": "articles/test/og_image", "contentId": "sha256:" + "e" * 64})),
+                        ("history", lambda value: value["content"].update(
+                            historicalExceptions=[{"eventId": "unapproved"}])),
+                    )
+                    for label, mutate in mutations:
+                        with self.subTest(post_og_mutation=label):
+                            changed = copy.deepcopy(target)
+                            mutate(changed)
+                            with tempfile.TemporaryDirectory(prefix="ikpk-post-og-negative-identity-") as directory:
+                                identity_path = Path(directory) / "identity.mts"
+                                identity_path.write_bytes(identity_module.read_bytes())
+                                changed_identity = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e",
+                                    "import {contentFingerprint,snapshotId} from './identity.mts'; import {readFileSync} from 'node:fs'; const s=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(s.content); process.stdout.write(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint})}));"],
+                                    cwd=directory, input=json.dumps(changed).encode(), capture_output=True, check=True)
+                            changed.update(json.loads(changed_identity.stdout))
+                            changed_proof = copy.deepcopy(host_proof)
+                            changed_proof["composition"]["targetProjection"] = rehearsal_host._production_target_projection(
+                                changed, capture_bytes, media_bytes)
+                            changed_archive = io.BytesIO()
+                            with tarfile.open(fileobj=changed_archive, mode="w:") as archive:
+                                for name, payload in (
+                                    ("snapshot/capture-manifest.json", capture_bytes),
+                                    ("snapshot/snapshot.json", json.dumps(changed, sort_keys=True,
+                                        separators=(",", ":")).encode()),
+                                    ("snapshot/production-migration-proof.json", json.dumps(changed_proof, sort_keys=True,
+                                        separators=(",", ":")).encode()),
+                                ):
+                                    member = tarfile.TarInfo(name); member.size = len(payload); member.mode = 0o600
+                                    archive.addfile(member, io.BytesIO(payload))
+                            with self.assertRaises(operator.Refusal):
+                                operator.validate_production_content_acceptance(
+                                    changed_archive.getvalue(), "b" * 64, changed["fingerprint"],
+                                    backup_file, sidecar, operation, candidate_source, ADMISSION)
+
+    def test_post_og_form_transition_is_bound_to_exact_source_schema_and_projector(self):
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        backup = {"oldCmsSourceSha": "1684927fbeb4bf669d5beeffa1f863ca2015b2d0",
+                  "oldProjectorSourceSha": "1684927fbeb4bf669d5beeffa1f863ca2015b2d0",
+                  "oldCmsSchemaSha256": "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a"}
+        transition = operator.reviewed_post_og_student_form_transition(candidate, backup)
+        self.assertEqual(transition, {
+            "oldContract": "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57",
+            "candidateContract": "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e",
+            "candidateSchema": "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"})
+        for changed in (
+            {**backup, "oldCmsSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4"},
+            {**backup, "oldProjectorSourceSha": "7f52340a55d71525c95c8bef0b4c0516885683d4"},
+            {**backup, "oldCmsSchemaSha256": "974abb10127748e47b552edb9c6cc1204ef8b2b2affe9ba876c76728aeee2a90"},
+        ):
+            self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, changed))
+        with patch.object(operator, "production_projector_contract", side_effect=lambda p, s:
+                          "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57"
+                          if p == backup["oldProjectorSourceSha"] else "0" * 64):
+            self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup))
+        with patch.object(operator, "production_paired_schema_from_commit", return_value="0" * 64):
+            self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup))
 
     def test_production_pre_og_source_has_only_the_exact_combined_candidate_pair(self):
         # CI may use a shallow checkout: bind the candidate to the tested tree
