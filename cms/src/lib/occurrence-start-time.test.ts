@@ -34,3 +34,16 @@ for (const patch of [{ startTime: '24:00' }, { timeZone: null, city: 'Неизв
     assert.equal(JSON.stringify(input), before);
   });
 }
+
+
+test('only named IANA zones or UTC are accepted, not a bare offset', () => {
+  assert.ok(entryPublicationErrors({ ...record, city: 'Берлин', timeZone: '+03:00' }).length > 0);
+  assert.deepEqual(entryPublicationErrors({ ...record, city: 'Гринвич', timeZone: 'UTC' }), []);
+});
+test('malformed selected offset cannot select a repeated Berlin hour', () => {
+  const berlin = { ...record, city: 'Берлин', timeZone: 'Europe/Berlin', startAt: '2026-10-25', startTime: '02:30' };
+  assert.deepEqual(entryPublicationErrors({ ...berlin, startTimeOffset: '+01:00' }), []);
+  for (const startTimeOffset of ['+00:60', '+24:00', 'invalid']) {
+    assert.ok(entryPublicationErrors({ ...berlin, startTimeOffset }).length > 0);
+  }
+});

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { installThirdPartyGuard } from './helpers/third-party-guard';
-let fixture: { url: string; detailPaths: string[] };
+let fixture: { url: string; programPath: string; detailPaths: string[] };
 test.beforeAll(() => {
   if (!process.env.IKPK_OCCURRENCE_TIME_FIXTURE) throw new Error('Controlled fixture was not built');
   fixture = JSON.parse(process.env.IKPK_OCCURRENCE_TIME_FIXTURE);
@@ -48,4 +48,14 @@ test('seminar panel uses its own clock and reconciles on focus', async ({ page }
   await page.clock.setSystemTime(new Date('2026-11-01T14:00:00Z'));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(offer).toBeHidden();
+});
+
+
+test('legacy offline city inference survives program-page client projection', async ({ page }) => {
+  await open(page, fixture.programPath, '2026-11-01T04:59:59Z');
+  const card = page.locator('[data-testid="course-group-seminar-card"]').filter({ hasText: 'Наследуемая зона города' });
+  const date = card.locator('[data-start-nearest]');
+  await expect(date).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(date).toBeHidden();
 });

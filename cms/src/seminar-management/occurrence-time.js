@@ -14,7 +14,7 @@ export function occurrenceZone(entry) {
   return entry.timeZone || CITY_TIME_ZONES[cityName(entry.city ?? entry.cityName)] || null;
 }
 export function validTimeZone(zone) {
-  if (typeof zone !== 'string' || !zone) return false;
+  if (typeof zone !== 'string' || !(zone === 'UTC' || /^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+$/.test(zone))) return false;
   try { new Intl.DateTimeFormat('en', { timeZone: zone }).format(0); return true; } catch { return false; }
 }
 export function occurrenceDay(value) {
@@ -50,7 +50,7 @@ export function localTimeCandidates(day, time, zone) {
   }).filter(Boolean).sort((a, b) => a.instant - b.instant);
 }
 function selectedOffset(value) {
-  const match = /^([+-])(\d{2}):(\d{2})$/.exec(value ?? '');
+  const match = /^([+-])([01]\d|2[0-3]):([0-5]\d)$/.exec(value ?? '');
   return match ? (Number(match[2]) * 60 + Number(match[3])) * (match[1] === '+' ? 1 : -1) : null;
 }
 export function occurrenceBoundary(entry) {
@@ -59,6 +59,7 @@ export function occurrenceBoundary(entry) {
   const time = entry.startTime == null || entry.startTime === '' ? onlineOccurrence(entry) ? '19:00' : '10:00' : entry.startTime;
   const candidates = localTimeCandidates(day, time, zone);
   const offset = selectedOffset(entry.startTimeOffset);
+  if (entry.startTimeOffset != null && entry.startTimeOffset !== '' && offset == null) return NaN;
   if (offset != null) return candidates.find((candidate) => candidate.offset === offset)?.instant ?? NaN;
   return candidates.length === 1 ? candidates[0].instant : NaN;
 }

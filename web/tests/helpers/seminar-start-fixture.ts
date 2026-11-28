@@ -30,7 +30,7 @@ export async function serveSeminarStartFixture(mode: 'start' | 'month' | 'layout
       id, status: 'active', name: `fixture-${id}`, seminar: { id: seminarIndex + 1, name: TITLES[seminarIndex], slug: syntheticSeminars[seminarIndex].slug },
       institute: { id: 1, name: institute.name, shortname: 'ИКПК' },
       startAt: `${date}T00:00:00.000Z`, endAt: `${end}T00:00:00.000Z`,
-      startTime: '00:00' as string | null, timeZone: 'Europe/Moscow', startTimeOffset: null,
+      startTime: '00:00' as string | null, timeZone: 'Europe/Moscow' as string | null, startTimeOffset: null,
       teachers: [], image: null, isFree: true, isEventCollection: false, description: null,
       oldPrice: 0, newPrice: 0, city: { id: 1, name: 'Онлайн' },
       program: { id: 1, slug: group.slug, name: group.name },
@@ -45,12 +45,14 @@ export async function serveSeminarStartFixture(mode: 'start' | 'month' | 'layout
     ...Array.from({ length: 23 }, (_, index) => event(61100 + index, 3, `2026-11-${String(index + 5).padStart(2, '0')}`)),
   ];
   if (mode === 'start-time') {
+    syntheticSeminars.push({ ...syntheticSeminars[0], legacy_id: 'legacy-local-zone', slug: 'legacy-local-zone', name: 'Наследуемая зона города' });
     syntheticEntries.splice(0, syntheticEntries.length, ...[
       { ...event(71001, 0, '2026-11-01'), city: { id: 1, name: 'Екатеринбург' }, isOnline: false, startTime: '19:00', timeZone: 'Asia/Yekaterinburg' },
       { ...event(71002, 1, '2026-11-01'), isOnline: true, startTime: '19:00', timeZone: 'Europe/Moscow' },
       { ...event(71003, 2, '2026-11-01'), city: { id: 1, name: 'Екатеринбург' }, isOnline: false, startTime: null, timeZone: 'Asia/Yekaterinburg' },
       { ...event(71004, 3, '2026-11-01'), isOnline: true, startTime: null, timeZone: 'Europe/Moscow' },
       { ...event(71005, 0, '2026-11-01'), city: { id: 2, name: 'Киритимати' }, isOnline: false, startTime: '00:30', timeZone: 'Pacific/Kiritimati' },
+      { ...event(71006, 0, '2026-11-01'), seminar: { id: 5, name: 'Наследуемая зона города', slug: 'legacy-local-zone' }, city: { id: 1, name: 'Екатеринбург' }, isOnline: false, startTime: null, timeZone: null },
     ].map((entry) => ({ ...entry, startAt: '2026-11-01', endAt: '2026-11-01' })));
   }
   if (mode === 'month') {

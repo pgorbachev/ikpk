@@ -447,14 +447,15 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     } });
     const seminar = await seminars.create({ data: { name: 'Часовой семинар', teachers: [teacher.documentId] } });
     const draft = await entries.create({ data: { seminar: seminar.documentId, startAt: '2026-12-01T00:00:00+03:00',
-      endAt: '2026-12-01T00:00:00+03:00', city: 'Москва', isOnline: false, startTime: '00:00',
+      endAt: '2026-12-01T17:45:00+03:00', city: 'Москва', isOnline: false, startTime: '00:00',
       timeZone: 'Europe/Moscow', registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] } });
-    const originalDate = draft.startAt;
+    const originalDate = draft.startAt, originalEnd = draft.endAt;
     assert.equal(draft.startTime, '00:00');
     await entries.update({ documentId: draft.documentId, data: { startTime: null } });
     const reopened = await entries.findOne({ documentId: draft.documentId });
     assert.equal(reopened.startTime, null);
     assert.equal(reopened.startAt, originalDate);
+    assert.equal(reopened.endAt, originalEnd);
     await entries.update({ documentId: draft.documentId, data: { city: 'Екатеринбург' } });
     const changed = await entries.findOne({ documentId: draft.documentId });
     assert.equal(changed.timeZone, null);
@@ -465,6 +466,18 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     assert.equal(published.startTime, '19:00');
     assert.equal(published.timeZone, 'Asia/Yekaterinburg');
     assert.equal(published.startAt, originalDate);
+    assert.equal(published.endAt, originalEnd);
+    await entries.update({ documentId: draft.documentId, data: { isOnline: true } });
+    const onlineDraft = await entries.findOne({ documentId: draft.documentId });
+    assert.equal(onlineDraft.timeZone, null, 'switching format cannot silently confirm Moscow');
+    assert.equal(onlineDraft.startTime, '19:00');
+    await assert.rejects(() => entries.publish({ documentId: draft.documentId }), /Подтвердите часовой пояс/);
+    await entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow' } });
+    await entries.publish({ documentId: draft.documentId });
+    const onlinePublished = await entries.findOne({ documentId: draft.documentId, status: 'published' });
+    assert.equal(onlinePublished.timeZone, 'Europe/Moscow');
+    assert.equal(onlinePublished.startTime, '19:00');
+
   });
 
   test('список выбора по HTTP не содержит чужое проведение', async () => {

@@ -311,8 +311,7 @@ async function assertPublishedWrite(strapi, context) {
     registrationFormLink: Object.prototype.hasOwnProperty.call(data, 'registrationFormLink') ? data.registrationFormLink : existing?.registrationFormLink,
   });
   const confirmedZone = Object.prototype.hasOwnProperty.call(data, 'timeZone') ? data.timeZone : existing?.timeZone;
-  const online = Object.prototype.hasOwnProperty.call(data, 'isOnline') ? data.isOnline : existing?.isOnline;
-  if (online !== true && !text(confirmedZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
+  if (!text(confirmedZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
   if (messages.length > 0) throw new ValidationError(messages.join(' '));
   await assertEntryRequirements(await resultingTeachers(strapi, data.teachers, existing?.teachers));
 }
@@ -359,7 +358,7 @@ async function applyEntryWrite(strapi, context) {
     }
   }
   const isOnline = Object.prototype.hasOwnProperty.call(data, 'isOnline') ? data.isOnline : existing?.isOnline;
-  if (existing && (data.city !== undefined && data.city !== existing.city || data.isOnline !== undefined && data.isOnline !== existing.isOnline) && !Object.prototype.hasOwnProperty.call(data, 'timeZone')) data.timeZone = isOnline ? 'Europe/Moscow' : null;
+  if (existing && (data.city !== undefined && data.city !== existing.city || data.isOnline !== undefined && data.isOnline !== existing.isOnline) && !Object.prototype.hasOwnProperty.call(data, 'timeZone')) data.timeZone = null;
   if (isOnline) data.city = null;
   const name = decideEntryName({
     trustedImport: isTrustedImport(strapi),
@@ -396,7 +395,7 @@ async function assertEntryPublishable(strapi, context) {
     price: draft.price,
     registrationFormLink: draft.registrationFormLink,
   });
-  if (draft.isOnline !== true && !text(draft.timeZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
+  if (!text(draft.timeZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
   if (messages.length > 0) throw new ValidationError(messages.join(' '));
   await assertEntryRequirements(draft.teachers ?? []);
   const name = decideEntryName({

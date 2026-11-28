@@ -10,16 +10,16 @@ export default function OccurrenceTimeZone({ name, required, label, hint, labelA
   useEffect(() => {
     if (previous.current === key) return;
     previous.current = key;
-    field.onChange(name, online.value === true ? 'Europe/Moscow' : null);
+    field.onChange(name, null);
     offset.onChange('startTimeOffset', null);
   }, [key, online.value, field.onChange, offset.onChange, name]);
-  const suggestion = CITY_TIME_ZONES[typeof city.value === 'string' ? city.value.trim() : ''];
-  return <Field.Root name={name} error={field.error} hint={hint} required={required}>
+  const suggestion = online.value === true ? 'Europe/Moscow' : CITY_TIME_ZONES[typeof city.value === 'string' ? city.value.trim() : ''];
+  return <Field.Root id={name} name={name} error={field.error} hint={hint} required={required}>
     <Field.Label action={labelAction}>{label}</Field.Label>
     <TextInput name={name} disabled={disabled || online.value === true}
-      value={online.value === true ? 'Europe/Moscow' : field.value ?? ''}
+      value={field.value ?? ''}
       onChange={(event) => field.onChange(name, event.target.value || null)} />
-    {online.value !== true && suggestion && <button type="button" disabled={disabled} onClick={() => field.onChange(name, suggestion)}>Подтвердить {suggestion}</button>}
+    {suggestion && <button type="button" disabled={disabled} onClick={() => field.onChange(name, suggestion)}>Подтвердить {suggestion}</button>}
     <Field.Hint /><Field.Error />
   </Field.Root>;
 }
