@@ -17,6 +17,7 @@ required=(
   web/tests/seminar-separate-fields.migration.test.ts
   fixtures/content-snapshot/collapsible_panels.json fixtures/content-snapshot/url_map.csv
   cms/src/lib/demo193-source-empty-fields.json
+  cms/src/seminar-management/occurrence-time.js
   web/scripts/capture-content-snapshot.ts
   web/scripts/lib/{capture-snapshot-contract,content-field-map,content-snapshot,content-media-store,historical-exceptions,content-contract}.ts
   scripts/lib/{staging193-capture-bundle,server-capture-sqlite,seal-staging193-capture}.mjs

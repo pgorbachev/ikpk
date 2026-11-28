@@ -439,6 +439,48 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     assert.ok(matchingIds.publishedAt);
   });
 
+  test('время сохраняется отдельно, очищается и смена города требует подтверждения зоны', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({ status: 'published', data: {
+      name: 'Часовой преподаватель', slug: 'clock-teacher', legacy_id: 'clock-teacher', trait: 'teacher',
+    } });
+    const seminar = await seminars.create({ data: { name: 'Часовой семинар', teachers: [teacher.documentId] } });
+    const draft = await entries.create({ data: { seminar: seminar.documentId, startAt: '2026-12-01T00:00:00+03:00',
+      endAt: '2026-12-01T17:45:00+03:00', city: 'Москва', isOnline: false, startTime: '00:00',
+      timeZone: 'Europe/Moscow', registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] } });
+    const originalDate = draft.startAt, originalEnd = draft.endAt;
+    assert.equal(draft.startTime, '00:00');
+    await entries.update({ documentId: draft.documentId, data: { startTime: null } });
+    const reopened = await entries.findOne({ documentId: draft.documentId });
+    assert.equal(reopened.startTime, null);
+    assert.equal(reopened.startAt, originalDate);
+    assert.equal(reopened.endAt, originalEnd);
+    await entries.update({ documentId: draft.documentId, data: { city: 'Екатеринбург' } });
+    const changed = await entries.findOne({ documentId: draft.documentId });
+    assert.equal(changed.timeZone, null);
+    await assert.rejects(() => entries.publish({ documentId: draft.documentId }), /Подтвердите часовой пояс/);
+    await entries.update({ documentId: draft.documentId, data: { timeZone: 'Asia/Yekaterinburg', startTime: '19:00' } });
+    await entries.publish({ documentId: draft.documentId });
+    const published = await entries.findOne({ documentId: draft.documentId, status: 'published' });
+    assert.equal(published.startTime, '19:00');
+    assert.equal(published.timeZone, 'Asia/Yekaterinburg');
+    assert.equal(published.startAt, originalDate);
+    assert.equal(published.endAt, originalEnd);
+    await entries.update({ documentId: draft.documentId, data: { isOnline: true } });
+    const onlineDraft = await entries.findOne({ documentId: draft.documentId });
+    assert.equal(onlineDraft.timeZone, null, 'switching format cannot silently confirm Moscow');
+    assert.equal(onlineDraft.startTime, '19:00');
+    await assert.rejects(() => entries.publish({ documentId: draft.documentId }), /Подтвердите часовой пояс/);
+    await assert.rejects(() => entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow' } }), /Подтвердите время/);
+    await entries.update({ documentId: draft.documentId, data: { timeZone: 'Europe/Moscow', startTime: '19:00' } });
+    await entries.publish({ documentId: draft.documentId });
+    const onlinePublished = await entries.findOne({ documentId: draft.documentId, status: 'published' });
+    assert.equal(onlinePublished.timeZone, 'Europe/Moscow');
+    assert.equal(onlinePublished.startTime, '19:00');
+
+  });
+
   test('список выбора по HTTP не содержит чужое проведение', async () => {
     const seminars = app.documents('api::seminar.seminar');
     const entries = app.documents('api::schedule-entry.schedule-entry');
@@ -496,7 +538,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
       status: 'published', data: { name: 'Для публикации', slug: 'dlya-publikatsii', legacy_id: 'dlya-publikatsii', trait: 'teacher' },
     });
     const seminar = await seminars.create({ data: { name: 'Для клона', teachers: [teacher.documentId] } });
-    const entry = await entries.create({ data: { seminar: seminar.documentId, city: 'Омск' } });
+    const entry = await entries.create({ data: { seminar: seminar.documentId, city: 'Омск', timeZone: 'Asia/Omsk' } });
 
     await assert.rejects(
       () =>
@@ -545,7 +587,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
       data: { name: 'Опубликованный', ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
     });
     const registrationData = {
-      seminar: publishedSeminar.documentId, city: 'Москва', duration: '24 часа',
+      seminar: publishedSeminar.documentId, city: 'Москва', timeZone: 'Europe/Moscow', duration: '24 часа',
       startAt: '2026-07-01T00:00:00.000Z', endAt: '2026-07-02T00:00:00.000Z',
       price: 500, teachers: [teacher.documentId],
     };
@@ -563,7 +605,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
         seminar: publishedSeminar.documentId,
         startAt: '2026-07-01T00:00:00.000Z',
         endAt: '2026-07-02T00:00:00.000Z',
-        city: 'Москва',
+        city: 'Москва', timeZone: 'Europe/Moscow',
         entry_status: 'active',
         duration: '24 часа', price: 500, teachers: [teacher.documentId], registrationFormLink: 'https://example.org/register',
       },
@@ -620,7 +662,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
           seminar: source.documentId,
           startAt: '2026-08-01T00:00:00.000Z',
           endAt: '2026-08-02T00:00:00.000Z',
-          city: 'Москва',
+          city: 'Москва', timeZone: 'Europe/Moscow',
           entry_status: 'active',
           duration: '24 часа', price: 500, teachers: [teacher.documentId], registrationFormLink: 'https://example.org/register',
         },
@@ -646,7 +688,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
         seminar: source.documentId,
         startAt: '2026-08-03T00:00:00.000Z',
         endAt: '2026-08-04T00:00:00.000Z',
-        city: 'Москва',
+        city: 'Москва', timeZone: 'Europe/Moscow',
         entry_status: 'active',
         duration: '24 часа', price: 500, teachers: [teacher.documentId], registrationFormLink: 'https://example.org/register',
       },
@@ -692,7 +734,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
         documentId: `legacy-${Date.now()}`,
         name: 'Н-ПК-1',
         startAt: '2026-03-12T00:00:00.000Z',
-        city: 'Москва',
+        city: 'Москва', timeZone: 'Europe/Moscow',
         admin_label: null,
         publishedAt: null,
       },
@@ -728,7 +770,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
         seminar: seminar.documentId,
         startAt: '2026-10-01T00:00:00+03:00',
         endAt: '2026-10-01T10:00:00+03:00',
-        city: 'Москва',
+        city: 'Москва', timeZone: 'Europe/Moscow',
         entry_status: 'active',
       },
     });

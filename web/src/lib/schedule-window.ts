@@ -1,4 +1,10 @@
+import { occurrenceBoundary, occurrenceTimeLabel, occurrenceZone, zonedParts } from '../../../cms/src/seminar-management/occurrence-time.js';
+export { occurrenceTimeLabel };
 export interface ScheduleWindowEntry {
+  startTime?: string | null;
+  timeZone?: string | null;
+  startTimeOffset?: string | null;
+  isOnline?: boolean;
   startAt?: string;
   endAt?: string;
   additionalText?: string | null;
@@ -12,17 +18,16 @@ export interface ScheduleWindowEntry {
   id?: number | string;
 }
 
-/** Imported startAt stores a day; an explicit "Начало в HH:MM" note supplies its Moscow hour. */
+/** A single occurrence clock for static output and open pages. */
 export function startBoundary(entry: ScheduleWindowEntry): number {
-  const day = calendarDay(entry.startAt);
-  if (!day) return Number.NaN;
-  const matches = Array.from((entry.additionalText ?? '').matchAll(/(?:^|[^\p{L}\p{N}])начало\s+в\s+(\d{1,2})[:-](\d{2})(?!\d)/giu));
-  const hour = matches.length === 1 ? Number(matches[0][1]) : Number.NaN;
-  const minute = matches.length === 1 ? Number(matches[0][2]) : Number.NaN;
-  const time = hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
-    ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-    : '00:00';
-  return Date.parse(`${day}T${time}:00+03:00`);
+  return occurrenceBoundary(entry);
+}
+
+export function occurrenceToday(entry: ScheduleWindowEntry, now: string | Date | number): string {
+  if (typeof now === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(now)) return now;
+  const zone = occurrenceZone(entry);
+  if (!zone) return '';
+  try { return zonedParts(new Date(now).getTime(), zone).day; } catch { return ''; }
 }
 
 /** A dated offer ends when its stated start hour begins in Moscow, or at midnight without one. */

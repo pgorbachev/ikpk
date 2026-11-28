@@ -46,7 +46,7 @@ for (const seminar of seminars) {
     .map((entry) => {
       const year = calendarDay(entry.endAt || entry.startAt).slice(0, 4);
       const label = formatScheduleDateRange(entry.startAt, entry.endAt);
-      return { startAt: entry.startAt, additionalText: entry.additionalText || '',
+      return { startAt: entry.startAt, city: entry.city, startTime: entry.startTime, timeZone: entry.timeZone, startTimeOffset: entry.startTimeOffset, isOnline: entry.isOnline ?? entry.city?.name === 'Онлайн', additionalText: entry.additionalText || '',
         dateLabel: year && year !== currentYear ? `${label} ${year}` : label };
     }));
 }

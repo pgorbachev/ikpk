@@ -264,19 +264,19 @@
     "identity": "style|body:510b52f6a2697471"
   },
   {
-    "slotId": "src:components/home/sections/EventLine.astro:L54:C1:style",
+    "slotId": "src:components/home/sections/EventLine.astro:L55:C1:style",
     "file": "components/home/sections/EventLine.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/EventLine.astro:L54:C1:style",
-    "fingerprint": "15cfbef8be2d0caf128d64518ff693df68e8e187f646c6dfd27b88ae282b2f07",
+    "locator": "components/home/sections/EventLine.astro:L55:C1:style",
+    "fingerprint": "f0bb3c6d35fec50363e5f8948ed7b303b84317594a83a17d4715658703de8abe",
     "identity": "style|body:f8d9650a27a51d4c"
   },
   {
-    "slotId": "src:components/home/sections/EventTeacher.astro:L70:C1:style",
+    "slotId": "src:components/home/sections/EventTeacher.astro:L71:C1:style",
     "file": "components/home/sections/EventTeacher.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/EventTeacher.astro:L70:C1:style",
-    "fingerprint": "b93685ba35f690c51483a6ede3148ac1c5c7fe4f447d64233fa265843fbf2b7c",
+    "locator": "components/home/sections/EventTeacher.astro:L71:C1:style",
+    "fingerprint": "db4c9c1fa1eaf4b0e0c742275133d02bee84e41eee1ac4ff802458b9c12fe0a7",
     "identity": "style|body:63e295e292d72fe1"
   },
   {
@@ -304,11 +304,11 @@
     "identity": "style|body:1a345e867bb189d0"
   },
   {
-    "slotId": "src:components/home/sections/HeroHybrid.astro:L82:C1:style",
+    "slotId": "src:components/home/sections/HeroHybrid.astro:L83:C1:style",
     "file": "components/home/sections/HeroHybrid.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/HeroHybrid.astro:L82:C1:style",
-    "fingerprint": "825377ccd56ded0e39e4f9c53105c772f0b889bac22a7ddc5f3692b86ff5aca5",
+    "locator": "components/home/sections/HeroHybrid.astro:L83:C1:style",
+    "fingerprint": "1dc2136835c944883b9f880f03e8233d998aee5ecb7caf64f1ac20f8a7849bf7",
     "identity": "style|body:299406ffececa94a"
   },
   {
@@ -472,27 +472,27 @@
     "identity": "style|body:174dc77c6e68215f"
   },
   {
-    "slotId": "src:components/home/sections/UpcomingModular.astro:L45:C1:style",
+    "slotId": "src:components/home/sections/UpcomingModular.astro:L46:C1:style",
     "file": "components/home/sections/UpcomingModular.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/UpcomingModular.astro:L45:C1:style",
-    "fingerprint": "f94c9879a859ecba7bd0ad93c2f9f6eae4148163a2da9baaf0e91e93aaf0ded7",
+    "locator": "components/home/sections/UpcomingModular.astro:L46:C1:style",
+    "fingerprint": "508b443305603003b685fc3b4c79143e3a6ca81dbba5d1b968e46aad3b844327",
     "identity": "style|body:e83c5624a8bc4e94"
   },
   {
-    "slotId": "src:components/home/sections/UpcomingSeminars.astro:L34:C1:style",
+    "slotId": "src:components/home/sections/UpcomingSeminars.astro:L35:C1:style",
     "file": "components/home/sections/UpcomingSeminars.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/UpcomingSeminars.astro:L34:C1:style",
-    "fingerprint": "9abe5574f1364d0277e5239be436104214649b6bc5f725ce298fbd68d5103b81",
+    "locator": "components/home/sections/UpcomingSeminars.astro:L35:C1:style",
+    "fingerprint": "00560608294c8a219ddd25671c1bb6622d79713206ea63ad47bbce5c53bcd601",
     "identity": "style|body:1b80e9526cc0b062"
   },
   {
-    "slotId": "src:components/home/sections/UpcomingTable.astro:L48:C1:style",
+    "slotId": "src:components/home/sections/UpcomingTable.astro:L49:C1:style",
     "file": "components/home/sections/UpcomingTable.astro",
     "nodeKind": "element",
-    "locator": "components/home/sections/UpcomingTable.astro:L48:C1:style",
-    "fingerprint": "811289168d2e4932e81a2fb3f037cd4ddb34536db8d8e9b09d063a44f6eb4312",
+    "locator": "components/home/sections/UpcomingTable.astro:L49:C1:style",
+    "fingerprint": "a63be8ce5da52eaef0841b7e8383e7488809946310321ce17948318a51104100",
     "identity": "style|body:b045f1f7fb8135af"
   },
   {
@@ -584,11 +584,11 @@
     "identity": "script|data-schedule-controls=empty:|is:inline=empty:|body:80aa030a39f97369"
   },
   {
-    "slotId": "src:components/schedule/ScheduleEventCard.astro:L126:C1:style",
+    "slotId": "src:components/schedule/ScheduleEventCard.astro:L130:C1:style",
     "file": "components/schedule/ScheduleEventCard.astro",
     "nodeKind": "element",
-    "locator": "components/schedule/ScheduleEventCard.astro:L126:C1:style",
-    "fingerprint": "f34e3e313cfa9ebaecd92f8f6764e59963c301c431d2b7a9e9542ce7d6977f31",
+    "locator": "components/schedule/ScheduleEventCard.astro:L130:C1:style",
+    "fingerprint": "8ce49287ee69d91fa183f58819f96c8eb73297da647da9b2ca7cd60a81c864ba",
     "identity": "style|body:5472bded5a09ece1"
   },
   {
@@ -600,19 +600,19 @@
     "identity": "style|body:ceefe2fc7f5d4db1"
   },
   {
-    "slotId": "src:components/schedule/ScheduleListing.astro:L83:C1:style",
+    "slotId": "src:components/schedule/ScheduleListing.astro:L88:C1:style",
     "file": "components/schedule/ScheduleListing.astro",
     "nodeKind": "element",
-    "locator": "components/schedule/ScheduleListing.astro:L83:C1:style",
-    "fingerprint": "d34a35ce6d6fda34834abdfa3e963e56045423826c715c05683841ca82a6eaeb",
+    "locator": "components/schedule/ScheduleListing.astro:L88:C1:style",
+    "fingerprint": "bdb5538076577b1b9c0f0cccecf32d0a30dd3d271e4c0c05425af76609999df8",
     "identity": "style|body:2f46246c39ee8d50"
   },
   {
-    "slotId": "src:components/schedule/SchedulePage.astro:L64:C1:style",
+    "slotId": "src:components/schedule/SchedulePage.astro:L65:C1:style",
     "file": "components/schedule/SchedulePage.astro",
     "nodeKind": "element",
-    "locator": "components/schedule/SchedulePage.astro:L64:C1:style",
-    "fingerprint": "3a742126e05fec5fc15ce96b53918c0a112095dc4f6d84263b60f44c4173dfc6",
+    "locator": "components/schedule/SchedulePage.astro:L65:C1:style",
+    "fingerprint": "4ad47eb4207828622a71f71d75674ce68a0e4bcc10ca04b65d87a46b6de627d8",
     "identity": "style|body:4ad37e3d7d7cd38c"
   },
   {
@@ -632,11 +632,11 @@
     "identity": "style|body:d137e5eeb8a156c0"
   },
   {
-    "slotId": "src:components/seminars/SeminarSchedulePanel.astro:L139:C1:style",
+    "slotId": "src:components/seminars/SeminarSchedulePanel.astro:L141:C1:style",
     "file": "components/seminars/SeminarSchedulePanel.astro",
     "nodeKind": "element",
-    "locator": "components/seminars/SeminarSchedulePanel.astro:L139:C1:style",
-    "fingerprint": "29351013594567b4baf3694ad79d08dea4e222e26544307aab0c7cbd9ee1c5bb",
+    "locator": "components/seminars/SeminarSchedulePanel.astro:L141:C1:style",
+    "fingerprint": "930aa8c06128c22551066c8219da6380ad2ed0ea41d06125d9c7fa82c0380faf",
     "identity": "style|body:6d08ab9809844292"
   },
   {

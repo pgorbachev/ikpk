@@ -1,5 +1,8 @@
+import { isBeforeStart } from '../src/lib/schedule-window';
+import { attr, findAll, textOf, walk } from './helpers/dom';
 import { CITY_PHONE } from './helpers/expected-site-phones';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildSeminarDatesFixture } from './helpers/seminar-dates-fixture';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -260,13 +263,62 @@ describe('Parity audit against original site', () => {
     expect(html).toContain('data-testid="seminar-schedule"');
     expect(html).toContain('Расписание');
     expect(html).toContain('Показать все');
-    // Подпись приведена к общей по решению владельца 2026-08-23: та же кнопка с
-    // тем же назначением на карточках расписания уже называется так (D11), и
-    // разнобой хуже любого из двух вариантов. Паритет с живым сайтом этот пункт
-    // больше не задаёт.
-    expect(html).toContain('Записаться на семинар');
     expect(html).toContain('seminar-content');
   });
+
+  it('controlled seminar schedule matches its source, build clock and occurrence format', async () => {
+    const fixture = buildSeminarDatesFixture({ onlineOccurrenceIds: [25] });
+    try {
+      vi.stubEnv('CONTENT_SNAPSHOT_DIR', fixture.snapshotDir);
+      vi.resetModules();
+      const { getSeminars, getScheduleEntries, scheduleBelongsToSeminar, getPages } = await import('../src/lib/data');
+      const { siteContactPhones } = await import('../src/lib/site-contact-phones');
+      const contactPhones = siteContactPhones(getPages());
+      const seminars = getSeminars(fixture.pages.group.legacy_id);
+      const entries = getScheduleEntries();
+      let online = 0;
+      let inPerson = 0;
+      let emptyPages = 0;
+      for (const page of [fixture.pages.planned, fixture.pages.empty]) {
+        const seminar = seminars.find((item) => item.slug === page.slug);
+        expect(seminar).toBeTruthy();
+        const route = join(fixture.pages.institute.slug, fixture.pages.group.slug, page.slug, 'index.html');
+        const html = readFileSync(join(fixture.outDir, route), 'utf8');
+        const upcoming = entries.filter((entry) => scheduleBelongsToSeminar(entry, seminar!)
+          && entry.status === 'active' && isBeforeStart(entry, fixture.buildNow));
+        const cards = findAll(html, (el) => attr(el, 'data-seminar-schedule-card') !== null);
+        expect(cards.map((card) => attr(card, 'data-start-at')).sort())
+          .toEqual(upcoming.map((entry) => entry.startAt).sort());
+        const empty = findAll(html, (el) => attr(el, 'data-testid') === 'seminar-schedule-empty'
+          && attr(el, 'hidden') === null);
+        if (upcoming.length) {
+          expect(empty).toHaveLength(0);
+          for (const card of cards) {
+            const entry = upcoming.find((item) => item.startAt === attr(card, 'data-start-at'))!;
+            const label = entry.city?.name === 'Онлайн' ? 'Записаться на вебинар' : 'Записаться на семинар';
+            const actions = [...walk(card)].filter((el) => attr(el, 'class')?.split(/\s+/).includes('seminar-register-link'));
+            expect(actions).toHaveLength(1);
+            expect(textOf(actions[0])).toBe(label);
+            if (entry.city?.name === 'Онлайн') online++; else inPerson++;
+          }
+        } else {
+          emptyPages++;
+          expect(empty).toHaveLength(1);
+          expect(textOf(empty[0])).toContain('Даты пока не назначены');
+          const phones = [...walk(empty[0])].map((el) => attr(el, 'href'));
+          expect(phones).toContain(contactPhones.center.href);
+          expect(phones).toContain(contactPhones.manager.href);
+        }
+      }
+      expect(online).toBeGreaterThan(0);
+      expect(inPerson).toBeGreaterThan(0);
+      expect(emptyPages).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      fixture.close();
+    }
+  }, 150_000);
 
   it('static pages keep contact blocks and details sections', () => {
     const contacts = readLocal('/kontakty').html;

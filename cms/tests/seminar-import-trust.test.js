@@ -765,6 +765,7 @@ describe('доверенный перенос в собранном Strapi', { t
     entryOfUnpublished: 'trust-reimport-entry-of-unpublished',
     published: 'trust-reimport-published',
     publishedEntry: 'trust-reimport-entry-published',
+    cityChangeEntry: 'trust-reimport-entry-city-change',
     createdSeminar: 'trust-reimport-created-seminar',
     entryOfCreatedSeminar: 'trust-reimport-entry-of-created-seminar',
   };
@@ -774,7 +775,7 @@ describe('доверенный перенос в собранном Strapi', { t
   async function prepareReimport() {
     const seminars = app.documents(SEMINAR);
     const entries = app.documents(ENTRY);
-    const dates = { startAt: '2026-12-01T07:00:00.000Z', endAt: '2026-12-02T15:00:00.000Z', registrationFormLink: 'https://example.org/register' };
+    const dates = { timeZone: 'Europe/Moscow', startTime: null, startAt: '2026-12-01T07:00:00.000Z', endAt: '2026-12-02T15:00:00.000Z', registrationFormLink: 'https://example.org/register' };
 
     // Семинар без опубликованной версии: ни разу не опубликованный и снятый с публикации.
     await seminars.create({
@@ -811,6 +812,11 @@ describe('доверенный перенос в собранном Strapi', { t
       data: { seminar: published.documentId, city: 'Прежний город', entry_status: 'active', legacy_id: ids.publishedEntry, ...dates },
     });
 
+    const cityChangeEntry = await entries.create({
+      status: 'published',
+      data: { seminar: published.documentId, city: 'Прежний город', entry_status: 'active', legacy_id: ids.cityChangeEntry, ...dates },
+    });
+
     // Существующее проведение нельзя переназначить на семинар, создаваемый переносом.
     const placeholderHost = await createPublishedSeminar({ name: 'Заглушка до переноса' });
     const entryOfCreatedSeminar = await entries.create({
@@ -818,7 +824,7 @@ describe('доверенный перенос в собранном Strapi', { t
       data: { seminar: placeholderHost.documentId, city: 'Прежний город', entry_status: 'active', legacy_id: ids.entryOfCreatedSeminar, ...dates },
     });
 
-    fixtures = { host, hidden, entryOfUnpublished, published, publishedEntry, entryOfCreatedSeminar, placeholderHost };
+    fixtures = { host, hidden, entryOfUnpublished, published, publishedEntry, cityChangeEntry, entryOfCreatedSeminar, placeholderHost };
 
     const createdSeminarSlug = 'sozdan-v-etom-zapuske-perenosa';
 
@@ -847,7 +853,9 @@ describe('доверенный перенос в собранном Strapi', { t
       JSON.stringify([
         { id: ids.unpublishedEntry, name: host.name, city: { name: 'Новый город' }, seminar: { slug: host.slug }, ...dates },
         { id: ids.entryOfUnpublished, name: hidden.name, city: { name: 'Новый город' }, seminar: { slug: hidden.slug }, ...dates },
-        { id: ids.publishedEntry, name: published.name, city: { name: 'Новый город' }, seminar: { slug: published.slug }, ...dates },
+        // Legacy reimport cannot reconfirm a changed city zone; update other content here.
+        { id: ids.publishedEntry, name: published.name, city: { name: 'Прежний город' }, description: 'из повторного переноса', seminar: { slug: published.slug }, ...dates },
+        { id: ids.cityChangeEntry, name: published.name, city: { name: 'Новый город' }, seminar: { slug: published.slug }, ...dates },
         { id: ids.entryOfCreatedSeminar, name: 'Проведение созданного семинара', city: { name: 'Новый город' }, seminar: { slug: createdSeminarSlug }, ...dates },
       ].map((row) => ({ ...row, duration: '16 часов', teachers: [{ id: 987654 }] }))),
     );
@@ -909,7 +917,21 @@ describe('доверенный перенос в собранном Strapi', { t
     assert.equal(output.includes(`❌ schedule-entries [${ids.publishedEntry}]`), false, `ошибка переноса:\n${output}`);
     const { published } = await versions(ENTRY, ids.publishedEntry);
     assert.equal(published.length, 1, `опубликованная версия пропала:\n${output}`);
-    assert.equal(published[0].city, 'Новый город');
+    assert.equal(published[0].city, 'Прежний город');
+    assert.equal(published[0].description, 'из повторного переноса');
+    assert.equal(published[0].timeZone, 'Europe/Moscow');
+  });
+
+  test('повторный перенос не публикует смену города без подтверждения зоны', async () => {
+    const output = await reimport();
+    const failure = output.split('\n').find((line) => line.includes(`❌ schedule-entries [${ids.cityChangeEntry}]`));
+    assert.ok(failure, `ожидался отказ смены города:\n${output}`);
+    assert.match(failure, /Подтвердите часовой пояс города/);
+    const { published } = await versions(ENTRY, ids.cityChangeEntry);
+    assert.equal(published.length, 1, 'прежняя опубликованная версия сохраняется');
+    assert.equal(published[0].documentId, fixtures.cityChangeEntry.documentId);
+    assert.equal(published[0].city, 'Прежний город');
+    assert.equal(published[0].timeZone, 'Europe/Moscow');
   });
 
   test('перенос не переназначает сохранённое проведение на созданный семинар', async () => {

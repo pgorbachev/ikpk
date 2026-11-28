@@ -24,7 +24,6 @@ function slugify(value: string): string {
 }
 
 const todayDate = getSeminarBuildNow();
-const todayCalendarDay = calendarDay(todayDate.toISOString());
 const entries = getScheduleEntries()
   // Build-time offers use the current clock; the browser advances this boundary.
   .filter((entry) => entry.status === 'active' && isBeforeStart(entry, todayDate))
@@ -51,7 +50,7 @@ const visibleCities = entries
 // актуальности: список получается объединением уже отсечённых ключей, поэтому месяца
 // без записей в нём быть не может, а ключа без месяца — тоже. Опорная дата — уже
 // вычисленный `todayDate`; второй вычислитель «сегодня» здесь не заводится.
-const visibleMonths = monthOptions(entries, todayCalendarDay);
+const visibleMonths = monthOptions(entries, todayDate.toISOString());
 
 const visiblePrograms = entries
   .map((entry) => {
@@ -89,6 +88,7 @@ const items = entries.map((entry) => {
 
   return {
     startAt: entry.startAt,
+    startTime: entry.startTime, timeZone: entry.timeZone, startTimeOffset: entry.startTimeOffset, isOnline: entry.isOnline ?? entry.city?.name === 'Онлайн',
     additionalText: entry.additionalText || '',
     cityName: entry.city?.name || 'Уточняется',
     citySlug: slugify(entry.city?.name || 'unknown'),
@@ -98,7 +98,7 @@ const items = entries.map((entry) => {
     imageUrl: entry.image?.url || '',
     instituteName: entry.institute.name,
     instituteSlug,
-    months: monthKeys(entry, todayCalendarDay),
+    months: monthKeys(entry, todayDate.toISOString()),
     priceLabel: entry.isFree === true ? 'Бесплатно' : formatPrice(entry.newPrice),
     programName: entry.program.name,
     programSlug: entry.program.slug,

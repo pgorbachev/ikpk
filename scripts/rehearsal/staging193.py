@@ -671,6 +671,7 @@ def admit_seminar_proof(path: str, digest: str, sha: str, provenance: dict) -> b
         raise Refusal("proof artifact differs from the independently supplied SHA-256")
     capture_types = ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")
     capture_paths = ["web", "cms/src/components", "cms/src/lib/demo193-source-empty-fields.json",
+        "cms/src/seminar-management/occurrence-time.js",
         "fixtures/content-snapshot/collapsible_panels.json", "fixtures/content-snapshot/url_map.csv",
         *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
         *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in capture_types)]
@@ -1195,12 +1196,15 @@ def production_projector_node_version() -> str:
     return subprocess.check_output(["node", "--version"], text=True).strip()
 
 
+OCCURRENCE_CLOCK_MODULE = "cms/src/seminar-management/occurrence-time.js"
+
+
 def production_projector_contract(projector_sha: str, schema_sha: str) -> str:
     if not SHA.fullmatch(projector_sha) or not SHA.fullmatch(schema_sha):
         raise Refusal("production projector or schema revision is invalid")
     projector_tree = capture_bytes(["git", "ls-tree", "--full-tree", "-r", projector_sha, "--",
         "web/scripts/capture-content-snapshot.ts", "web/scripts/lib", "web/src/lib", "web/package.json",
-        "web/package-lock.json", "web/tsconfig.json", "cms/src/lib/demo193-source-empty-fields.json",
+        "web/package-lock.json", "web/tsconfig.json", "cms/src/lib/demo193-source-empty-fields.json", OCCURRENCE_CLOCK_MODULE,
         "scripts/lib/staging193-capture-bundle.mjs", "scripts/lib/server-capture-sqlite.mjs",
         "scripts/lib/seal-staging193-capture.mjs", "fixtures/content-snapshot"])
     schema_tree = capture_bytes(["git", "ls-tree", "--full-tree", "-r", schema_sha, "--",
@@ -1306,13 +1310,27 @@ def reviewed_og_transition(source_sha: str, backup: dict) -> Optional[dict[str, 
             "candidateSchema": candidate_schema}
 
 
-def reviewed_post_og_student_form_transition(source_sha: str, backup: dict) -> Optional[dict[str, str]]:
+REVIEWED_FORM_OCCURRENCE_CANDIDATE = (
+    "82544b71a785c8b8088e968d4c415c45f21b2b8d195d17cd5a3d4c7b63337c1c",
+    "ba8d40b4712b7fc2508b5645af112ed4613132974f913064f31063407e9535a0",
+)
+
+
+def reviewed_post_og_student_form_transition(source_sha: str, backup: dict, *,
+                                             occurrence: bool = False, inherited_form: bool = False) -> Optional[dict[str, str]]:
     """Admit the exact current post-OG production source to the form candidate."""
     old_source = "1684927fbeb4bf669d5beeffa1f863ca2015b2d0"
     old_schema = "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a"
     old_contract = "8b1ba2479a955bc8cf43ad75f7281068ef7d685157cfa1d3763e378db5c8ff57"
     candidate_contract_expected = "de5d066156fdd2b6758ece7d7365bfd66d6e997854a24c96f2e7d601de23563e"
     candidate_schema_expected = "0608c8da97dd1f65fbfbaa4044f950f92e081d2276af1872c1579588ca427a8e"
+    if inherited_form:
+        if not occurrence:
+            return None
+        old_source = "b8f0760676b01e453a79e70c40483c2e8853ef7b"
+        old_contract, old_schema = candidate_contract_expected, candidate_schema_expected
+    if occurrence:
+        candidate_contract_expected, candidate_schema_expected = REVIEWED_FORM_OCCURRENCE_CANDIDATE
     if (not SHA.fullmatch(source_sha) or not isinstance(backup, dict)
             or backup.get("oldCmsSourceSha") != old_source
             or backup.get("oldProjectorSourceSha") != old_source
@@ -1790,7 +1808,8 @@ def _static_tree_sha256(root: Path) -> str:
 def registration_checker_workspace(source_sha: str, destination: Path) -> Path:
     if not SHA.fullmatch(source_sha):
         raise Refusal("registration checker requires an exact source commit")
-    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--",
+    clock_module = capture(["git", "ls-tree", "--name-only", source_sha, "--", OCCURRENCE_CLOCK_MODULE]).splitlines()
+    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--", *clock_module,
                             "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/scripts", "web/src/lib",
                             "scripts/publication-launcher.mjs"])
     destination.mkdir()
@@ -1883,6 +1902,57 @@ process.stdout.write(JSON.stringify(events.map(event => 'sha256:' + createHash('
     return [entry for (entry, _), digest in zip(applicable, fingerprints) if entry.get("recordFingerprint") == digest]
 
 
+def _verify_inherited_form_ledger(source_bytes: bytes, form: dict) -> None:
+    """Check the historical form receipt independently against the off-host backup."""
+    with tempfile.NamedTemporaryFile(prefix="ikpk-form-ledger-", suffix=".sqlite") as source:
+        source.write(source_bytes)
+        source.flush()
+        database = sqlite3.connect(Path(source.name).as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
+            rows = database.execute(
+                "SELECT operation_id,payload_sha256,result_json FROM ikpk_data_migration_history "
+                "WHERE lineage_id=? AND step_id='student-document-form-v1'", (form["lineageId"],)).fetchall()
+            if (len(rows) != 1 or rows[0][:2] != (form["inheritedOperationId"], form["stepSha256"])
+                    or _canonical_json(json.loads(rows[0][2])) != _canonical_json(form["ledgerResult"])):
+                raise Refusal("inherited form ledger differs from the verified backup")
+            source_pages = [{"id": row[0], "documentId": row[1], "published": bool(row[2]), "url": row[3]}
+                            for row in database.execute(
+                                "SELECT id,document_id,published_at IS NOT NULL,student_document_form_url FROM pages "
+                                "WHERE slug='oplata' OR legacy_id='oplata' ORDER BY id")]
+            if _canonical_json(source_pages) != _canonical_json(sorted(form["pages"], key=lambda row: row["id"])):
+                raise Refusal("inherited form rows differ from the verified backup")
+        except (sqlite3.Error, ValueError) as error:
+            raise Refusal("verified backup has no readable inherited form ledger") from error
+        finally:
+            database.close()
+
+
+def _apply_reviewed_occurrence_projection(expected: dict, reviewed: dict, evidence: dict) -> None:
+    if (evidence != {"stepId": "occurrence-start-time-v1",
+                     "stepSha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8",
+                     "ledgerResult": {"updatedRows": 192}} or type(evidence["ledgerResult"]["updatedRows"]) is not int):
+        raise Refusal("occurrence proof differs from the reviewed migration or inventory count")
+    for kind, records in expected["types"].items():
+        identities = {str(row["id"]): row["documentId"] for row in records}
+        if len(identities) != len(records) or identities != reviewed["documentIds"].get(kind):
+            raise Refusal("occurrence proof changes the original public identities")
+    if any(value != {} for field in ("schedule", "seminars") for value in reviewed[field].values()):
+        raise Refusal("occurrence proof attempts an unrelated seminar or schedule change")
+    zones = {"Москва": "Europe/Moscow", "Санкт-Петербург": "Europe/Moscow", "Казань": "Europe/Moscow",
+             "Набережные Челны": "Europe/Moscow", "Нижний Новгород": "Europe/Moscow",
+             "Екатеринбург": "Asia/Yekaterinburg", "Новосибирск": "Asia/Novosibirsk"}
+    for row in expected["types"]["schedule_entries"]:
+        if any(field in row for field in ("startTime", "startTimeOffset", "timeZone")):
+            raise Refusal("source occurrence already has structured time fields")
+        if row.get("isOnline") is True:
+            zone = "Europe/Moscow"
+        elif row.get("isOnline") is False and isinstance(row.get("city"), str) and row["city"].strip() in zones:
+            zone = zones[row["city"].strip()]
+        else:
+            raise Refusal("source occurrence has an unreviewed city or format")
+        row.update(startTime=None, startTimeOffset=None, timeZone=zone)
+
+
 def validate_migrated_public_projection(original: dict, target: dict, reviewed: dict,
                                        source_media: Optional[list[dict]] = None,
                                        registry: Optional[list[dict]] = None,
@@ -1891,7 +1961,8 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
                                        source_database_bytes: Optional[bytes] = None,
                                        projector_sha: Optional[str] = None,
                                        captured_at: Optional[str] = None,
-                                       allow_verified_og: bool = False) -> None:
+                                       allow_verified_og: bool = False,
+                                       occurrence_start_time: Optional[dict] = None) -> None:
     """Reconstruct the v2 public result from the v1 backup and reviewed per-record changes."""
     original_version = original.get("contractVersion", 1)
     if (original_version not in (1, 2) or target.get("contractVersion") != 2
@@ -1907,6 +1978,10 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
     if expected["types"].keys() != pairs.keys() or actual["types"].keys() != pairs.keys():
         raise Refusal("production migration changes the published collection set")
     seed_id = None
+    if occurrence_start_time is not None:
+        if student_document_form is None or allow_verified_og or book_seller_seed is not None:
+            raise Refusal("occurrence proof requires the reviewed post-OG form transition")
+        _apply_reviewed_occurrence_projection(expected, reviewed, occurrence_start_time)
     if student_document_form is not None:
         if book_seller_seed is not None:
             raise Refusal("student document form proof cannot be combined with a book seed proof")
@@ -1931,28 +2006,35 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
                 or any(row.get("id") != source_matches[0].get("id") for row in source_matches)):
             raise Refusal("student document form proof does not identify exactly the original public /oplata Page")
         old_public_url = source_matches[0].get("student_document_form_url")
-        for row in pages:
-            row["student_document_form_url"] = None
+        inherited_form = "inheritedOperationId" in student_document_form
+        if inherited_form:
+            if occurrence_start_time is None or source_database_bytes is None:
+                raise Refusal("inherited form requires the audited occurrence step and original database")
+            _verify_inherited_form_ledger(source_database_bytes, student_document_form)
+        else:
+            for row in pages:
+                row["student_document_form_url"] = None
         published = [row for row in source_rows if row.get("published") is True]
         if (len(published) != 1 or len({row.get("id") for row in source_rows}) != 2
-                or any(type(row.get("published")) is not bool or type(row.get("id")) is not int or row.get("url") is not None
-                and (not isinstance(row.get("url"), str) or row["url"].strip() != row["url"]
+                or any(type(row.get("published")) is not bool or type(row.get("id")) is not int
+                or not inherited_form and row.get("url") is not None and (not isinstance(row.get("url"), str) or row["url"].strip() != row["url"]
                      or len(row["url"]) > 2048 or urlsplit(row["url"]).scheme != "https"
                      or not urlsplit(row["url"]).hostname or urlsplit(row["url"]).username is not None
                      or urlsplit(row["url"]).password is not None or any(ch.isspace() for ch in row["url"]))
                 for row in source_rows)):
             raise Refusal("student document form proof has invalid source rows or prior URL")
         published_url = published[0].get("url")
-        if old_public_url is not None and old_public_url != published_url:
+        if (inherited_form or old_public_url is not None) and old_public_url != published_url:
             raise Refusal("student document form prior published value differs from the verified backup projection")
         expected_url = published_url if published_url is not None else (
             "https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4")
         if (source_matches[0].get("id") != published[0].get("id")
                 or published[0].get("documentId") != student_document_form.get("documentId")
                 or any(row.get("documentId") != student_document_form.get("documentId") for row in source_rows)
-                or step_result["updatedRows"] != sum(row.get("url") is None for row in source_rows)):
+                or (not inherited_form and step_result["updatedRows"] != sum(row.get("url") is None for row in source_rows))):
             raise Refusal("student document form public row identity is inconsistent")
-        source_matches[0]["student_document_form_url"] = expected_url
+        if not inherited_form:
+            source_matches[0]["student_document_form_url"] = expected_url
         if allow_verified_og:
             for kind in ("articles", "course_groups", "seminars"):
                 expected_by_id = {str(row.get("id")): row for row in expected["types"].get(kind, [])}
@@ -2091,7 +2173,8 @@ def validate_migrated_public_projection(original: dict, target: dict, reviewed: 
         identity_source = capture_bytes(["git", "show", f"{projector_sha}:web/scripts/lib/content-snapshot.ts"])
         identity_expected = copy.deepcopy(original)
         identity_expected["content"] = expected
-        identity_expected["captureProof"] = copy.deepcopy(target.get("captureProof"))
+        if occurrence_start_time is None:
+            identity_expected["captureProof"] = copy.deepcopy(target.get("captureProof"))
         identity_expected["referenceDate"] = datetime.strptime(captured_at, "%Y-%m-%dT%H:%M:%S.%fZ").date().isoformat()
         identity_expected["origin"]["capturedAt"] = captured_at
         with tempfile.TemporaryDirectory(prefix="ikpk-book-projection-") as directory:
@@ -2298,7 +2381,13 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
         composition = proof.get("composition")
         if not isinstance(composition, dict) or composition.get("backupArchiveSha256") != backup.get("sha256"):
             raise Refusal("production migration proof belongs to another verified backup")
-        if composition.get("mode") not in (None, "book-seller-seed-v1", "student-document-form-v1"):
+        after_form = composition.get("mode") == "occurrence-start-time-after-form-v1"
+        with_occurrence = after_form or composition.get("mode") == "student-form-and-occurrence-start-time-v1"
+        occurrence = composition.get("occurrenceStartTime")
+        if with_occurrence != ("occurrenceStartTime" in composition) or (with_occurrence and not isinstance(occurrence, dict)):
+            raise Refusal("occurrence evidence requires its dedicated proof mode")
+        if composition.get("mode") not in (None, "book-seller-seed-v1", "student-document-form-v1",
+                                           "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1"):
             raise Refusal("production migration proof uses an unsupported composition mode")
         book_seed = composition.get("bookSellerSeed")
         form_proof = composition.get("studentDocumentForm")
@@ -2310,8 +2399,12 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 raise Refusal("inherited book seller proof differs from the bound plan, receipt, or backup")
         elif book_seed is not None:
             raise Refusal("book seller seed evidence is present without its dedicated proof mode")
-        if composition.get("mode") == "student-document-form-v1":
-            if (not isinstance(form_proof, dict) or form_proof.get("receiptSha256") != proof["receiptSha256"]
+        if composition.get("mode") == "student-document-form-v1" or with_occurrence:
+            if (not isinstance(form_proof, dict) or after_form != ("inheritedOperationId" in form_proof)
+                    or (after_form and (not isinstance(form_proof["inheritedOperationId"], str)
+                                        or not OP.fullmatch(form_proof["inheritedOperationId"])
+                                        or form_proof["inheritedOperationId"] == operation_id))
+                    or form_proof.get("receiptSha256") != proof["receiptSha256"]
                     or form_proof.get("planSha256") != proof["migrationPlanDigest"]
                     or form_proof.get("sourceDatabaseSha256") != proof.get("sourceDatabaseSha256")
                     or form_proof.get("candidateDatabaseSha256") != capture.get("databaseSha256")):
@@ -2342,7 +2435,7 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 or source.get("mediaManifestSha256") != composition.get("backupMediaManifestSha256")):
             raise Refusal("production migration proof does not bind the verified source database and media")
         if ((book_seed is not None and composition.get("mode") == "book-seller-seed-v1")
-                or (form_proof is not None and composition.get("mode") == "student-document-form-v1")):
+                or form_proof is not None):
             seed = book_seed if book_seed is not None else form_proof
             seed_source_sha = seed.get("sourceDatabaseSha256")
             source_live_sha = composition.get("sourceLiveSha256")
@@ -2374,10 +2467,10 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
             original_projection = json.loads(original.read_bytes())
             allow_verified_og = False
             if form_proof is not None:
-                og_transition = reviewed_og_transition(source_sha, backup)
+                og_transition = None if with_occurrence else reviewed_og_transition(source_sha, backup)
                 post_og_form_transition = False
                 if og_transition is None:
-                    og_transition = reviewed_post_og_student_form_transition(source_sha, backup)
+                    og_transition = reviewed_post_og_student_form_transition(source_sha, backup, occurrence=with_occurrence, inherited_form=after_form)
                     post_og_form_transition = og_transition is not None
                 if og_transition is None:
                     raise Refusal("student document form transition is not paired with a reviewed candidate schema/projector")
@@ -2401,7 +2494,8 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                                                 composition["publicProjection"], source_media, registry,
                                                 book_seller_seed=book_seed,
                                                 student_document_form=form_proof,
-                                                source_database_bytes=source_database_bytes if book_seed else None,
+                                                occurrence_start_time=occurrence,
+                                                source_database_bytes=source_database_bytes if book_seed or after_form else None,
                                                 projector_sha=projector_sha if (book_seed or form_proof) else None,
                                                 captured_at=capture.get("capturedAt") if (book_seed or form_proof) else None,
                                                 allow_verified_og=allow_verified_og)

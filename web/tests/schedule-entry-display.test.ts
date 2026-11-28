@@ -253,7 +253,8 @@ describe('ближайшие семинары — ещё не начавшиес
     vi.spyOn(data, 'getSnapshotReferenceDate').mockReturnValue('2024-09-23');
     const upcoming = getUpcomingSeminars(1, new Date('2024-09-22T20:59:59.000Z'));
     expect(upcoming[0]?.dayLabel).toBe('23');
-    expect(getUpcomingSeminars(1, new Date('2024-09-22T21:00:00.000Z'))).toEqual([]);
+    expect(getUpcomingSeminars(1, new Date('2024-09-23T06:59:59.999Z'))[0]?.dayLabel).toBe('23');
+    expect(getUpcomingSeminars(1, new Date('2024-09-23T07:00:00.000Z'))).toEqual([]);
   });
 
   it('опора: CST-2 17–20 сентября в снимке ещё идёт 20-го', () => {

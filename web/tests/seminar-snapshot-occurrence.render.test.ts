@@ -70,3 +70,36 @@ describe('CMS snapshot and public consumers', () => {
     expect(entries[0].duration).toBe('Опубликованные 12 часов'); expect(entries[0].duration).not.toContain('ЧЕРНОВИК');
   });
 });
+
+
+describe('optional occurrence clock on both public surfaces', () => {
+  it.each([
+    ['online', true, 'Онлайн', 'Europe/Moscow', '19:00', 'Начало в 19:00 МСК'],
+    ['offline', false, 'Екатеринбург', 'Asia/Yekaterinburg', '09:30', 'Начало в 09:30'],
+    ['explicit midnight', false, 'Екатеринбург', 'Asia/Yekaterinburg', '00:00', 'Начало в 00:00'],
+    ['no online time', true, 'Онлайн', 'Europe/Moscow', null, null],
+    ['no offline time', false, 'Екатеринбург', 'Asia/Yekaterinburg', null, null],
+  ])('%s preserves own clock, date and ordinary note', async (_name, isOnline, city, timeZone, startTime, label) => {
+    const { entries, home } = await load([{ ...base, id: 71001, city, isOnline, timeZone, startTime,
+      startAt: '2099-11-20', endAt: '2099-11-20', additionalText: 'Возьмите тетрадь' }]);
+    const container = await AstroContainer.create();
+    const panel = await container.renderToString(SeminarSchedulePanel, { props: { rows: [{ entry: entries[0], teachers: [] }] } });
+    const event = home.getUpcomingSeminars(1, new Date('2099-01-01T00:00:00Z'))[0];
+    expect(event, 'fixture must create a real upcoming offer').toBeDefined();
+    const card = await container.renderToString(ScheduleEventCard, { props: { ...event, titleHref: event.href,
+      teacherLabel: '', programName: 'Программа', registrationHref: '/registration' } });
+    for (const html of [panel, card]) {
+      expect(html).toContain('Возьмите тетрадь');
+      expect(html).toContain('20');
+      if (label) {
+        expect(html).toContain(label);
+        expect((html.match(/Начало в/g) ?? []).length).toBe(1);
+        if (!isOnline) expect(html).not.toContain('МСК');
+      } else {
+        expect(html).not.toContain('Начало в');
+        expect(html).not.toContain('10:00');
+        expect(html).not.toContain('19:00');
+      }
+    }
+  });
+});

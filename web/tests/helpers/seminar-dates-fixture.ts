@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { contentFingerprint, snapshotId, type SnapshotContent } from '../../scripts/lib/content-snapshot';
 import { HOME_OFFER_IDS } from '../../src/lib/book-offers';
 
@@ -58,6 +59,7 @@ function scheduleEntry(
     seminar: { id: 1, name: page.planned.name, slug: page.planned.slug },
     institute: { id: 1, name: page.institute.name, shortname: page.institute.name },
     startAt: `${startAt}T00:00:00.000Z`,
+    timeZone: 'Europe/Moscow', startTime: null, startTimeOffset: null,
     endAt: `${endAt}T00:00:00.000Z`,
     teachers: [],
     image: null,
@@ -77,6 +79,7 @@ function scheduleEntry(
 
 export function buildSeminarDatesFixture(options: {
   editorialFormHref?: string;
+  onlineOccurrenceIds?: number[];
   registrationLinks?: Record<number, string | null>;
   environment?: NodeJS.ProcessEnv;
 } = {}) {
@@ -107,6 +110,7 @@ export function buildSeminarDatesFixture(options: {
     // Duplicate date ranges must not leak back into offers through tie ordering.
     scheduleEntry(pages, 10, 'active', '2026-09-10', '2026-09-18', 'Москва'),
     scheduleEntry(pages, 9, 'active', '2026-09-10', '2026-09-18', 'Москва'),
+    // Past the no-time 10:00 local boundary at this fixture's 11:00 clock.
     scheduleEntry(pages, 24, 'active', '2026-09-15', '2026-09-15', 'Поздний старт'),
     // Future records exercise one/two/three-month memberships and year labels.
     scheduleEntry(pages, 25, 'active', '2026-09-30', '2026-10-02', 'Два месяца'),
@@ -116,6 +120,13 @@ export function buildSeminarDatesFixture(options: {
     scheduleEntry(pages, 1, 'cancelled', '2026-09-01', '2026-09-30', 'ОТМЕНЕНО'),
     scheduleEntry(pages, 2, 'active', '2026-09-01', '2026-09-14', 'ИСТЕКЛО'),
   ];
+
+  for (const entry of fixtureTypes.schedule_entries as { id: number; isOnline?: boolean; city: { id: number; name: string } }[]) {
+    if (options.onlineOccurrenceIds?.includes(entry.id)) {
+      entry.isOnline = true;
+      entry.city = { id: 0, name: 'Онлайн' };
+    }
+  }
 
   if (options.editorialFormHref) {
     fixtureTypes.articles = [{
@@ -140,6 +151,17 @@ export function buildSeminarDatesFixture(options: {
   mkdirSync(buildParent, { recursive: true });
   const buildRoot = tempDir('ikpk-seminar-date-build-', buildParent);
   const outDir = join(buildRoot, 'dist');
+  // Concurrent fixture builds must not rename one another's Astro sync/Vite
+  // caches. Keep the production configuration and override only cache locations.
+  const configPath = join(buildRoot, 'astro.config.mjs');
+  writeFileSync(configPath, `
+import config from ${JSON.stringify(pathToFileURL(join(WEB_ROOT, 'astro.config.mjs')).href)};
+export default {
+  ...config,
+  cacheDir: ${JSON.stringify(join(buildRoot, 'cache'))},
+  vite: { ...config.vite, cacheDir: ${JSON.stringify(join(buildRoot, 'vite-cache'))} },
+};
+`);
   const content = { types: fixtureTypes, media: [] } as SnapshotContent;
   const fingerprint = contentFingerprint(content);
   writeFileSync(
@@ -150,11 +172,11 @@ export function buildSeminarDatesFixture(options: {
   copyFileSync(join(SNAPSHOT_SOURCE, 'collapsible_panels.json'), join(fixtureRoot, 'collapsible_panels.json'));
 
   const astro = join(WEB_ROOT, 'node_modules', 'astro', 'bin', 'astro.mjs');
-  const result = spawnSync(process.execPath, [astro, 'build', '--outDir', outDir], {
+  const result = spawnSync(process.execPath, [astro, 'build', '--config', relative(WEB_ROOT, configPath), '--outDir', outDir], {
     cwd: WEB_ROOT,
     encoding: 'utf8',
     timeout: 120_000,
-    env: { ...process.env, ...options.environment, CONTENT_SNAPSHOT_DIR: fixtureRoot, SEMINAR_BUILD_NOW: `${BUILD_DATE}T09:00:00+03:00` },
+    env: { ...process.env, ...options.environment, CONTENT_SNAPSHOT_DIR: fixtureRoot, SEMINAR_BUILD_NOW: `${BUILD_DATE}T11:00:00+03:00` },
   });
   if (result.error || result.status !== 0) {
     rmSync(fixtureRoot, { recursive: true, force: true });
@@ -163,7 +185,7 @@ export function buildSeminarDatesFixture(options: {
       `Controlled Astro build failed (${result.status ?? 'no exit status'}):\n${result.error?.message ?? ''}\n${result.stdout}\n${result.stderr}`,
     );
   }
-  return { pages, outDir, snapshotDir: fixtureRoot, buildNow: `${BUILD_DATE}T09:00:00+03:00`, close: () => {
+  return { pages, outDir, snapshotDir: fixtureRoot, buildNow: `${BUILD_DATE}T11:00:00+03:00`, close: () => {
     rmSync(fixtureRoot, { recursive: true, force: true });
     rmSync(buildRoot, { recursive: true, force: true });
   } };

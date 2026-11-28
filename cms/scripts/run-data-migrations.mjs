@@ -8,6 +8,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { isOccurrenceTimeStep } from './audit-occurrence-start-time.mjs';
 import { auditMigration } from './audit-data-migration.mjs';
 import { captureSeminarStageSnapshot, snapshotFingerprint } from './seminar-migration-snapshot.mjs';
 import { auditSeminarMigrationComposition } from './audit-seminar-migration-composition.mjs';
@@ -472,7 +473,9 @@ function resolvePlan(artifactDir, { fingerprint = true } = {}) {
     if (!['strapi-native', 'data'].includes(step.kind)) fail(`unsupported migration step kind for ${step.id}`);
     if (step.kind === 'strapi-native' && step.phase !== 'before-sync') fail(`native Strapi migration must be before-sync: ${step.id}`);
     if (step.kind === 'data' && step.phase !== 'after-sync') fail(`explicit data migration must be after-sync: ${step.id}`);
-    if (step.kind === 'data' && !['site-phones', 'student-document-form', 'book-seller', 'classification', 'normalize-documents-state', 'content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content'].includes(step.handler)) fail(`unsupported data migration handler for ${step.id}`);
+    if (step.kind === 'data' && !['site-phones', 'occurrence-start-time', 'student-document-form', 'book-seller', 'classification', 'normalize-documents-state', 'content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content'].includes(step.handler)) fail(`unsupported data migration handler for ${step.id}`);
+    if ((step.handler === 'occurrence-start-time' || step.id === 'occurrence-start-time-v1' || step.path === 'data-steps/occurrence-start-time.mjs')
+        && !isOccurrenceTimeStep(step)) fail('unsupported occurrence time step identity');
     if (typeof step.path !== 'string' || !step.path || isAbsolute(step.path) || step.path.split(/[\\/]/).includes('..')) fail(`invalid migration payload path for ${step.id}`);
     if (!HASH.test(step.sha256 ?? '')) fail(`missing SHA-256 for migration payload ${step.id}`);
     if (paths.has(step.path)) fail(`duplicate migration payload path: ${step.path}`);

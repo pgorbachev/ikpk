@@ -104,6 +104,9 @@ const seminarFields = [
 const scheduleFields = [
   'name',
   'startAt',
+  'startTime',
+  'timeZone',
+  'startTimeOffset',
   'endAt',
   'image',
   'city',

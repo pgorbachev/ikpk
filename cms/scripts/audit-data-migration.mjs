@@ -5,6 +5,9 @@ import { basename } from 'node:path';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateSchemaSnapshot } from './audit-schema-snapshot.mjs';
+import {
+  OCCURRENCE_COLUMNS, OCCURRENCE_FIELDS, addOccurrenceFormFields, inspectOccurrenceSource, isOccurrenceTimeStep, matchesOccurrenceResult,
+} from './audit-occurrence-start-time.mjs';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
@@ -351,6 +354,10 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
       const recorded = tableNames(sourceDb).includes('ikpk_data_migration_history') &&
         sourceDb.prepare('SELECT 1 FROM ikpk_data_migration_history WHERE step_id = ? AND payload_sha256 = ?').get(step.id, step.sha256);
       transforms.studentDocumentForm = { pending: !recorded, updatedRows: pages.filter(row => row.student_document_form_url == null).length };
+    } else if (isOccurrenceTimeStep(step)) {
+      const recorded = tableNames(sourceDb).includes('ikpk_data_migration_history') &&
+        sourceDb.prepare('SELECT 1 FROM ikpk_data_migration_history WHERE step_id=? AND payload_sha256=?').get(step.id, step.sha256);
+      transforms.occurrence = inspectOccurrenceSource(sourceDb, recorded);
     } else if (step.kind === 'data' && step.id === 'book-seller-page-v1' && step.handler === 'book-seller'
       && step.path === 'data-steps/book-seller.mjs') {
       const names = new Set(tableNames(sourceDb));
@@ -727,10 +734,20 @@ function readEditorCardGrant(permission) {
   return identity;
 }
 
-function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false } = {}) {
+function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false, occurrenceTransition = false } = {}) {
   const source = permissionGraph(sourceDb, differences, 'source');
   const candidate = permissionGraph(candidateDb, differences, 'candidate');
   if (!source || !candidate) return;
+  const allowedRecreatedFields = new Map(PERMISSION_FIELD_ADDITIONS);
+  if (studentFormColumnAdded) for (const [identity, fields] of STUDENT_FORM_PERMISSION_FIELD_ADDITIONS) {
+    allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...fields])]);
+  }
+  if (occurrenceTransition) for (const role of ['strapi-editor', 'strapi-super-admin']) {
+    for (const action of ['create', 'read', 'update']) {
+      const identity = [role, `plugin::content-manager.explorer.${action}`, 'api::schedule-entry.schedule-entry'].join('\0');
+      allowedRecreatedFields.set(identity, [...(allowedRecreatedFields.get(identity) ?? []), ...Object.keys(OCCURRENCE_FIELDS)]);
+    }
+  }
   const editorCardGrants = scopedEditorCardGrants([...source.values()], seoTransition);
   const sourceValues = [...source.values()];
   const priorCardGrants = new Map(sourceValues.flatMap((permission) => {
@@ -757,10 +774,7 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const after = candidate.get(key);
     if (!after) { differences.push({ table: 'admin_permissions', kind: 'logical-permission-removed', keySha256: sha(Buffer.from(key)) }); continue; }
     const identity = permissionIdentity(before);
-    const recreatedAllowed = [
-      ...(PERMISSION_FIELD_ADDITIONS.get(identity) ?? []),
-      ...(studentFormColumnAdded ? STUDENT_FORM_PERMISSION_FIELD_ADDITIONS.get(identity) ?? [] : []),
-    ];
+    const recreatedAllowed = allowedRecreatedFields.get(identity) ?? [];
     const inPlaceAllowed = IN_PLACE_PERMISSION_FIELD_ADDITIONS.get(identity) ?? [];
     const allowed = [...recreatedAllowed, ...inPlaceAllowed].filter((field) => seoAdditionAllowed(before, field, sourceValues, seoTransition));
     const cardGrant = evolution && readEditorCardGrant(before);
@@ -800,10 +814,6 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const identity = readEditorCardGrant(permission);
     return identity ? [identity] : [];
   })) : new Set();
-  const allowedRecreatedFields = new Map(PERMISSION_FIELD_ADDITIONS);
-  if (studentFormColumnAdded) for (const [identity, fields] of STUDENT_FORM_PERMISSION_FIELD_ADDITIONS) {
-    allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...fields])]);
-  }
   if (newCardGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
     || inPlace.length !== pendingFieldAdditions(IN_PLACE_PERMISSION_FIELD_ADDITIONS, sourceValues, new Set(), seoTransition).length) {
     differences.push({ table: 'admin_permissions', kind: 'recreated-permission-count-mismatch' });
@@ -938,7 +948,7 @@ function allowedUploadMetricsScheduleRefresh(sourceValue, candidateValue, receip
     && lifecycle.windows.some((window) => lastWeeklyUpdateExpiry < window.start
       && scheduleMatchesWindow(candidate.weeklySchedule, window));
 }
-function expectedCoreStoreValue(key, sourceValue, programSchema) {
+function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTransition = false) {
   let expected;
   try { expected = JSON.parse(sourceValue); } catch { return null; }
   if (!expected || typeof expected !== 'object' || Array.isArray(expected)) return null;
@@ -1023,6 +1033,7 @@ function expectedCoreStoreValue(key, sourceValue, programSchema) {
   }
   if (key === 'plugin_content_manager_configuration_content_types::api::schedule-entry.schedule-entry') {
     if (!Array.isArray(expected.layouts?.edit) || !expected.metadatas || typeof expected.metadatas !== 'object') return null;
+    if (occurrenceTransition) return addOccurrenceFormFields(expected);
     const hasImage = Object.hasOwn(expected.metadatas, 'image');
     const hasEventCollection = Object.hasOwn(expected.metadatas, 'isEventCollection');
     if (hasImage !== hasEventCollection) return null;
@@ -1110,6 +1121,9 @@ function expectedCoreStoreValue(key, sourceValue, programSchema) {
       ['api::schedule-entry.schedule-entry', 'image', { type: 'media', multiple: false, allowedTypes: ['images'] }],
       ['api::schedule-entry.schedule-entry', 'isEventCollection', { type: 'boolean', default: false }],
     ];
+    if (occurrenceTransition) for (const [name, { customField }] of Object.entries(OCCURRENCE_FIELDS)) {
+      definitions.push(['api::schedule-entry.schedule-entry', name, { type: 'string', required: false, ...(customField && { customField }) }]);
+    }
     for (const [uid, field, definition] of definitions) {
       const contentType = expected[uid];
       if (!contentType) continue;
@@ -1175,7 +1189,7 @@ function expectedCoreStoreValue(key, sourceValue, programSchema) {
   }
   return null;
 }
-function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false } = {}) {
+function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false, occurrenceTransition = false } = {}) {
   let programSchemaNormalized = false;
   const sourceHasTable = tableNames(sourceDb).includes(CORE_STORE_TABLE);
   const candidateHasTable = tableNames(candidateDb).includes(CORE_STORE_TABLE);
@@ -1211,9 +1225,10 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
     if (canonicalJson(sourceMetadata) !== canonicalJson(candidateMetadata)) {
       differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-row-metadata-changed', keySha256: sha(Buffer.from(key)) });
     }
-    if (sourceRow.value === candidateRow.value) {
+    const occurrenceKey = occurrenceTransition && ['strapi_content_types_schema', 'plugin_content_manager_configuration_content_types::api::schedule-entry.schedule-entry'].includes(key);
+    if (sourceRow.value === candidateRow.value && !occurrenceKey) {
       if (key === SEO_COMPONENT_CONFIG_KEY && seoTransition) {
-        const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema);
+        const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition);
         let current;
         try { current = JSON.parse(candidateRow.value); } catch { current = null; }
         if (!expected || !current || canonicalJson(expected) !== canonicalJson(current)) {
@@ -1236,7 +1251,7 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
       }
       continue;
     }
-    const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema);
+    const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition);
     let candidateValue;
     try { candidateValue = JSON.parse(candidateRow.value); } catch { candidateValue = null; }
     let matches = Boolean(expected && candidateValue && canonicalJson(expected) === canonicalJson(candidateValue));
@@ -1261,7 +1276,7 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
   }
   return programSchemaNormalized;
 }
-function validateSchemaHistory(sourceDb, candidateDb, candidateSchema, differences) {
+function validateSchemaHistory(sourceDb, candidateDb, candidateSchema, differences, occurrenceTransition) {
   if (!tableNames(sourceDb).includes('strapi_database_schema') || !tableNames(candidateDb).includes('strapi_database_schema')) return false;
   const readRows = (db) => db.prepare('SELECT * FROM strapi_database_schema ORDER BY id').all();
   const sourceRows = readRows(sourceDb); const candidateRows = readRows(candidateDb);
@@ -1280,6 +1295,8 @@ function validateSchemaHistory(sourceDb, candidateDb, candidateSchema, differenc
     validateSchemaSnapshot({
       sourceRows, candidateRows, actualColumns,
       expectedColumns: {
+        ...(occurrenceTransition && Object.fromEntries(OCCURRENCE_COLUMNS.map(name => [`schedule_entries.${name}`,
+          { name, type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false }]))),
         'promotions.type': { name: 'type', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
         'schedule_entries.is_event_collection': { name: 'is_event_collection', type: 'boolean', args: [], defaultTo: null, notNullable: false, unsigned: false },
         ...Object.fromEntries(Object.keys(CONTACT_PHONES).map(name => [`pages.${name}`,
@@ -1346,6 +1363,7 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
     try { result = JSON.parse(row.result_json); } catch { result = null; }
     const expectedResult = step.handler === 'site-phones' ? { updatedRows: transforms.sitePhones.updatedRows }
       : step.handler === 'student-document-form' ? { updatedRows: transforms.studentDocumentForm.updatedRows }
+      : step.handler === 'occurrence-start-time' ? { updatedRows: 192 }
       : step.handler === 'book-seller' ? { createdPages: transforms.bookSeller.pending ? 2 : 0,
         createdSeoComponents: transforms.bookSeller.pending ? 2 : 0, createdPageLinks: transforms.bookSeller.pending ? 2 : 0 }
       : step.handler === 'classification' && transforms.classification
@@ -1353,7 +1371,8 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
       : step.handler === 'normalize-documents-state' && transforms.documentsState
         ? { updatedRows: transforms.documentsState.candidateRows.length, logicalDocuments: transforms.documentsState.logicalDocuments }
         : null;
-    const validHistoricalResult = step.handler === 'site-phones' || step.handler === 'student-document-form' ? Number.isInteger(result?.updatedRows) && result.updatedRows >= 0 && result.updatedRows <= 2
+    const validHistoricalResult = step.handler === 'occurrence-start-time' ? json(result) === json(expectedResult)
+      : step.handler === 'site-phones' || step.handler === 'student-document-form' ? Number.isInteger(result?.updatedRows) && result.updatedRows >= 0 && result.updatedRows <= 2
       : step.handler === 'classification'
       ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.noops) && result.noops >= 0
         && result.updatedRows + result.noops <= 24
@@ -1460,14 +1479,19 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     const sourceSchema = schema(source); const candidateSchema = schema(candidate);
     const transforms = deriveKnownTransforms(source, plan, receipt);
     const differences = [];
-    const acceptedSchemaSnapshot = validateSchemaHistory(source, candidate, candidateSchema, differences);
-    const physicalOgAdditions = ['og_title', 'og_description'].every((name) => {
-      const sourceHas = sourceSchema.components_shared_seos?.some((column) => column.name === name);
-      const target = candidateSchema.components_shared_seos?.find((column) => column.name === name);
-      return sourceHas || Boolean(target && target.notnull === 0 && target.defaultValue === null && target.pk === 0
-        && target.type === (name === 'og_title' ? 'varchar(255)' : 'TEXT'));
+    const occurrenceTransition = Boolean(transforms.occurrence?.addingColumns);
+    const acceptedSchemaSnapshot = validateSchemaHistory(source, candidate, candidateSchema, differences, occurrenceTransition);
+    if (occurrenceTransition && sourceSchema.strapi_database_schema && !acceptedSchemaSnapshot) {
+      differences.push({ table: 'strapi_database_schema', kind: 'occurrence-schema-snapshot-missing' });
+    }
+    const hasOgColumns = schema => BOOK_SEED_SEO_ADDITIONS.every(name => {
+      const column = schema.components_shared_seos?.find(item => item.name === name);
+      return column?.notnull === 0 && column.defaultValue === null && column.pk === 0
+        && column.type === (name === 'og_title' ? 'varchar(255)' : 'TEXT');
     });
-    const acceptedOgColumns = physicalOgAdditions && (acceptedSchemaSnapshot || !tableNames(source).includes('strapi_database_schema'));
+    const physicalOgAdditions = hasOgColumns(candidateSchema);
+    const acceptedOgColumns = physicalOgAdditions
+      && (hasOgColumns(sourceSchema) || acceptedSchemaSnapshot || !tableNames(source).includes('strapi_database_schema'));
     const sourceMissingOgColumns = ['og_title', 'og_description'].every((name) =>
       !sourceSchema.components_shared_seos?.some((column) => column.name === name));
     const seoOrderFallback = acceptedSchemaSnapshot && sourceMissingOgColumns && physicalOgAdditions;
@@ -1500,6 +1524,9 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const formAddition = table === 'pages' && transforms.studentDocumentForm
         && !before.some(({ name }) => name === STUDENT_FORM_FIELD)
         ? { name: STUDENT_FORM_FIELD, type: 'varchar(255)' } : null;
+      const occurrenceColumns = table === 'schedule_entries' && transforms.occurrence?.addingColumns
+        ? OCCURRENCE_COLUMNS.map(name => ({ name, type: 'varchar(255)' })) : [];
+      expected.push(...occurrenceColumns.map(column => ({ ...column, notnull: 0, defaultValue: null, pk: 0 })));
       const addition = CURRENT_CONTENT_ADDITIONS[table];
       const sourceHasAddition = addition && before.some(({ name }) => name === addition.name);
       const candidateHasAddition = addition && after.some(({ name }) => name === addition.name);
@@ -1525,7 +1552,7 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       }
       const beforeRelations = normalizeRelationalSchema(relationalSchema(source, table), table, transforms);
       let afterRelations = relationalSchema(candidate, table);
-      for (const column of phoneAdditions) {
+      for (const column of [...phoneAdditions, ...occurrenceColumns]) {
         afterRelations.definitions = afterRelations.definitions.map(item => normalizeAddedTableDefinition(item, table, column));
       }
       if (formAddition) afterRelations.definitions = afterRelations.definitions
@@ -1564,7 +1591,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
         || (transforms.nativeRenameTables.has(table) && rename);
       if (changed) compareExpectedRows(source, candidate, table, before, after, transforms, differences);
       else {
-        const common = before.filter(({ name }) => expectedNames.has(name));
+        const occurrenceResult = table === 'schedule_entries' && transforms.occurrence?.pending;
+        const common = before.filter(({ name }) => expectedNames.has(name) && !(occurrenceResult && OCCURRENCE_COLUMNS.includes(name)));
+        if (occurrenceResult && (!OCCURRENCE_COLUMNS.every(name => after.some(column => column.name === name))
+          || !matchesOccurrenceResult(candidate))) differences.push({ table, kind: 'occurrence-time-postimage-mismatch' });
         compareRows(source, candidate, table, table, common, differences);
       }
     }
@@ -1576,9 +1606,9 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       && !sourcePageColumns.has('student_document_form_url')
       && candidatePageColumns.has('student_document_form_url');
     const permissionAudit = comparePermissionGraphs(source, candidate, receipt, differences, {
-      seoOrderFallback, seoTransition, studentFormColumnAdded,
+      seoOrderFallback, seoTransition, studentFormColumnAdded, occurrenceTransition,
     });
-    const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, { seoTransition: seoOrderFallback });
+    const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, { seoTransition: seoOrderFallback, occurrenceTransition });
     const sourceCounts = countByTable(source, Object.keys(sourceSchema));
     const candidateCounts = countByTable(candidate, Object.keys(candidateSchema));
     const report = {

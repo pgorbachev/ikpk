@@ -1,4 +1,5 @@
 ---
+import { startBoundary } from '../../../lib/schedule-window';
 /**
  * Faculty: ближайшее событие карточкой с портретом ведущего (studio §7.3).
  * Не строка (editorial) и не первая ячейка сетки (modular).
@@ -16,7 +17,7 @@ const candidates = getUpcomingSeminars(Infinity);
  const dim = next.teacherPhoto ? getAssetDimensions(next.teacherPhoto) : undefined;
  const ctaHref = registrationHref(next.registrationFormLink) || next.href;
  return (
-  <section data-start-offer data-start-at={next.startAt} data-start-note={next.additionalText} hidden={i > 0} class="event-teacher-section" data-event-teacher>
+  <section data-start-offer data-start-at={next.startAt} data-start-boundary={startBoundary(next)} data-start-note={next.additionalText} hidden={i > 0} class="event-teacher-section" data-event-teacher>
     <div class="container">
       <article class="event-teacher">
         <div class="event-teacher-date">

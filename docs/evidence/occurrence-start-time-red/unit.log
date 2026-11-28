@@ -1,0 +1,309 @@
+
+ RUN  v4.1.11 /Users/pgorbachev/projects/private/ikpk-space/.worktrees/app/occurrence-start-time-red-20261128/web
+
+ ❯ tests/occurrence-start-time.test.ts (28 tests | 24 failed) 31ms
+     × offline explicit: equality expires, one millisecond before remains 4ms
+     × online explicit: equality expires, one millisecond before remains 0ms
+     × offline absent: equality expires, one millisecond before remains 0ms
+     × online absent: equality expires, one millisecond before remains 0ms
+     × explicit midnight: equality expires, one millisecond before remains 0ms
+     × city seasonal summer offset: equality expires, one millisecond before remains 0ms
+     × city seasonal winter offset: equality expires, one millisecond before remains 0ms
+     × structured source wins over obsolete note: equality expires, one millisecond before remains 1ms
+     × a local first day belongs to November even when its instant is in October UTC and Moscow 0ms
+     × CMS has separate optional startTime field 3ms
+     × CMS has separate optional timeZone field 1ms
+     × capture preserves startTime as a data field 2ms
+     × capture preserves timeZone as a data field 0ms
+     × rejects invalid clock and identifies the record 0ms
+     × rejects minute precision and identifies the record 0ms
+     × rejects unknown offline zone and identifies the record 0ms
+     × rejects invalid IANA zone and identifies the record 0ms
+     × rejects note conflicts with structured value and identifies the record 0ms
+     × rejects legacy note without structured field and identifies the record 0ms
+     × rejects yesterday in UTC with unresolved local zone and identifies the record 0ms
+     × rejects two days ago still candidate and identifies the record 0ms
+     × rejects nonexistent local start and identifies the record 0ms
+     × rejects ambiguous local start without selected occurrence and identifies the record 0ms
+     × legacy snapshot timestamp hours are not confirmed clocks 13ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 24 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > offline explicit: equality expires, one millisecond before remains
+AssertionError: expected 1793480400000 to be 1793541600000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793541600000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > online explicit: equality expires, one millisecond before remains
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > online absent: equality expires, one millisecond before remains
+AssertionError: expected 1793480400000 to be 1793548800000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793548800000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > offline absent: equality expires, one millisecond before remains
+AssertionError: expected 1793480400000 to be 1793509200000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793509200000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > explicit midnight: equality expires, one millisecond before remains
+AssertionError: expected 1793480400000 to be 1793473200000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793473200000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > city seasonal summer offset: equality expires, one millisecond before remains
+AssertionError: expected 1782853200000 to be 1782891000000 // Object.is equality
+
+- Expected
++ Received
+
+- 1782891000000
++ 1782853200000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > city seasonal winter offset: equality expires, one millisecond before remains
+AssertionError: expected 1796072400000 to be 1796113800000 // Object.is equality
+
+- Expected
++ Received
+
+- 1796113800000
++ 1796072400000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > structured source wins over obsolete note: equality expires, one millisecond before remains
+AssertionError: expected 1793545200000 to be 1793548800000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793548800000
++ 1793545200000
+
+ ❯ tests/occurrence-start-time.test.ts:33:34
+     31|   ])('%s: equality expires, one millisecond before remains', (_name, e…
+     32|     const instant = Date.parse(expected);
+     33|     expect(startBoundary(entry)).toBe(instant);
+       |                                  ^
+     34|     expect(isBeforeStart(entry, instant - 1)).toBe(true);
+     35|     expect(isBeforeStart(entry, instant)).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > structured occurrence boundaries > a local first day belongs to November even when its instant is in October UTC and Moscow
+AssertionError: expected 1793480400000 to be 1793442600000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793442600000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:39:34
+     37|   it('a local first day belongs to November even when its instant is i…
+     38|     const entry = { ...base, timeZone: 'Pacific/Kiritimati', startTime…
+     39|     expect(startBoundary(entry)).toBe(Date.parse('2026-10-31T10:30:00Z…
+       |                                  ^
+     40|     expect(monthKeys(entry, '2026-10-31')).toEqual(['2026-11']);
+     41|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > CMS has separate optional startTime field
+AssertionError: startTime cannot be encoded in startAt: expected undefined to be defined
+ ❯ tests/occurrence-start-time.test.ts:50:79
+     48|     const schema = JSON.parse(readFileSync(new URL('../../cms/src/api/…
+     49|     expect(schema.attributes.startAt).toBeDefined();
+     50|     expect(schema.attributes[field], `${field} cannot be encoded in st…
+       |                                                                               ^
+     51|     expect(schema.attributes[field].required).not.toBe(true);
+     52|     expect(schema.attributes[field].default ?? null).toBeNull();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > CMS has separate optional timeZone field
+AssertionError: timeZone cannot be encoded in startAt: expected undefined to be defined
+ ❯ tests/occurrence-start-time.test.ts:50:79
+     48|     const schema = JSON.parse(readFileSync(new URL('../../cms/src/api/…
+     49|     expect(schema.attributes.startAt).toBeDefined();
+     50|     expect(schema.attributes[field], `${field} cannot be encoded in st…
+       |                                                                               ^
+     51|     expect(schema.attributes[field].required).not.toBe(true);
+     52|     expect(schema.attributes[field].default ?? null).toBeNull();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > capture preserves startTime as a data field
+AssertionError: expected [] to deeply equal [ ObjectContaining{…} ]
+
+- Expected
++ Received
+
+- [
+-   ObjectContaining {
+-     "field": "startTime",
+-     "source": "startTime",
+-   },
+- ]
++ []
+
+ ❯ tests/occurrence-start-time.test.ts:55:90
+     53|   });
+     54|   it.each(['startTime', 'timeZone'])('capture preserves %s as a data f…
+     55|     expect(FIELD_MAP.filter((f) => f.type === 'schedule_entries' && f.…
+       |                                                                                          ^
+     56|       expect.objectContaining({ field, source: field }),
+     57|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > capture preserves timeZone as a data field
+AssertionError: expected [] to deeply equal [ ObjectContaining{…} ]
+
+- Expected
++ Received
+
+- [
+-   ObjectContaining {
+-     "field": "timeZone",
+-     "source": "timeZone",
+-   },
+- ]
++ []
+
+ ❯ tests/occurrence-start-time.test.ts:55:90
+     53|   });
+     54|   it.each(['startTime', 'timeZone'])('capture preserves %s as a data f…
+     55|     expect(FIELD_MAP.filter((f) => f.type === 'schedule_entries' && f.…
+       |                                                                                          ^
+     56|       expect.objectContaining({ field, source: field }),
+     57|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects invalid clock and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects minute precision and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects unknown offline zone and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects invalid IANA zone and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects note conflicts with structured value and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects legacy note without structured field and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects yesterday in UTC with unresolved local zone and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects two days ago still candidate and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects nonexistent local start and identifies the record
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > rejects ambiguous local start without selected occurrence and identifies the record
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ tests/occurrence-start-time.test.ts:78:23
+     76|     vi.setSystemTime(new Date(`${input.referenceDate}T12:00:00Z`));
+     77|     const result = validateSnapshotContract(input);
+     78|     expect(result.ok).toBe(false);
+       |                       ^
+     79|     expect(result.violations).toEqual(expect.arrayContaining([expect.o…
+     80|     expect(() => assertSnapshotContract(input)).toThrow(/71001/);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/24]⎯
+
+ FAIL  tests/occurrence-start-time.test.ts > CMS and capture contract > legacy snapshot timestamp hours are not confirmed clocks
+AssertionError: expected 1793480400000 to be 1793548800000 // Object.is equality
+
+- Expected
++ Received
+
+- 1793548800000
++ 1793480400000
+
+ ❯ tests/occurrence-start-time.test.ts:89:68
+     87|     delete input.contractVersion;
+     88|     expect(validateSnapshotContract(input).ok).toBe(true);
+     89|     expect(startBoundary(input.content.types.schedule_entries[0])).toB…
+       |                                                                    ^
+     90|   });
+     91| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/24]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  24 failed | 4 passed (28)
+   Start at  20:04:28
+   Duration  696ms (transform 117ms, setup 34ms, import 161ms, tests 31ms, environment 0ms)
+

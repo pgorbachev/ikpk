@@ -98,6 +98,20 @@
       "type": "relation",
       "relation": "manyToMany",
       "target": "api::teacher.teacher"
+    },
+    "startTime": {
+      "type": "string",
+      "required": false,
+      "customField": "global::occurrence-start-time"
+    },
+    "timeZone": {
+      "type": "string",
+      "required": false,
+      "customField": "global::occurrence-time-zone"
+    },
+    "startTimeOffset": {
+      "type": "string",
+      "required": false
     }
   }
 }

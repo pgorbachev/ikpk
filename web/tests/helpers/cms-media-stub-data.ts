@@ -171,6 +171,7 @@ export function mediaDataset(over: Record<string, StubCollection> = {}): Record<
       records: [
         {
           ...without(base('ev', 'Event'), 'slug'),
+          startTime: null, timeZone: 'Europe/Moscow', startTimeOffset: null,
           startAt: '2026-09-01T00:00:00.000Z',
           endAt: '2026-09-02T00:00:00.000Z',
           city: 'Saint Petersburg',

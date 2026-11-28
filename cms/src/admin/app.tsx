@@ -71,6 +71,11 @@ export default {
     }));
     app.addFields({ type: 'relation', Component: OccurrenceRelations });
     app.addFields({ type: 'datetime', Component: ArticleCalendarDate });
+    for (const [name, component] of [['occurrence-start-time', 'OccurrenceStartTime'], ['occurrence-time-zone', 'OccurrenceTimeZone']]) {
+      app.customFields.register({ name, type: 'string', intlLabel: { id: name, defaultMessage: name }, components: {
+        Input: () => component === 'OccurrenceStartTime' ? import('./components/OccurrenceStartTime') : import('./components/OccurrenceTimeZone'),
+      } });
+    }
     app.customFields.register({
       name: 'wall-clock-datetime',
       type: 'datetime',

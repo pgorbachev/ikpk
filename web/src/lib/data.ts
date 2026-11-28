@@ -310,6 +310,10 @@ export interface Article {
 }
 
 export interface ScheduleEntry {
+  startTime?: string | null;
+  timeZone?: string | null;
+  startTimeOffset?: string | null;
+  isOnline?: boolean;
   id: number;
   status: string;
   name: string;

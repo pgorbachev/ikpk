@@ -144,7 +144,7 @@ test('чужое проведение нельзя присоединить, с�
 
 test('ошибочные даты блокируют публикацию, неполный черновик — нет', () => {
   assert.deepEqual(
-    entryPublicationErrors({
+    entryPublicationErrors({ isOnline: true,
       seminarId: 'sem-1',
       seminarName: 'НПК-1',
       registrationFormLink: 'https://example.org/register',
@@ -154,7 +154,7 @@ test('ошибочные даты блокируют публикацию, не�
     ['Окончание проведения не может быть раньше начала.'],
   );
   assert.deepEqual(
-    entryPublicationErrors({
+    entryPublicationErrors({ isOnline: true,
       seminarId: 'sem-1',
       seminarName: 'НПК-1',
       registrationFormLink: 'https://example.org/register',
@@ -164,7 +164,7 @@ test('ошибочные даты блокируют публикацию, не�
     [],
   );
   assert.deepEqual(
-    entryPublicationErrors({
+    entryPublicationErrors({ isOnline: true,
       seminarId: null,
       seminarName: null,
       registrationFormLink: 'https://example.org/register',
@@ -180,9 +180,9 @@ test('ошибочные даты блокируют публикацию, не�
 test('при публикации бесплатного проведения требуется явная нулевая цена', () => {
   const valid = { seminarId: 'sem-1', seminarName: 'Семинар', startAt: null, endAt: null, isFree: true, registrationFormLink: 'https://example.org/register' };
   for (const price of [null, '', 100]) {
-    assert.match(entryPublicationErrors({ ...valid, price }).join(' '), /бесплатн.*цен/i);
+    assert.match(entryPublicationErrors({ isOnline: true, ...valid, price }).join(' '), /бесплатн.*цен/i);
   }
-  assert.deepEqual(entryPublicationErrors({ ...valid, price: 0 }), []);
+  assert.deepEqual(entryPublicationErrors({ isOnline: true, ...valid, price: 0 }), []);
 });
 
 test('пустой новый семинар не получает slug модели, заполненное название его создаёт', () => {
@@ -334,7 +334,7 @@ test('идентификаторы связи читаются из всех ф�
 test('публикация проведения требует заполненную ссылку на регистрацию', () => {
   const entry = { seminarId: 'sem-1', seminarName: 'Семинар', isFree: false, price: null };
   for (const registrationFormLink of [undefined, null, '', '  ']) {
-    assert.match(entryPublicationErrors({ ...entry, registrationFormLink }).join(' '), /ссылку на регистрацию/i);
+    assert.match(entryPublicationErrors({ isOnline: true, ...entry, registrationFormLink }).join(' '), /ссылку на регистрацию/i);
   }
-  assert.deepEqual(entryPublicationErrors({ ...entry, registrationFormLink: 'https://example.org/register' }), []);
+  assert.deepEqual(entryPublicationErrors({ isOnline: true, ...entry, registrationFormLink: 'https://example.org/register' }), []);
 });

@@ -303,7 +303,8 @@ test('подсказки говорят, где поле видно на сай�
   assert.match(hint(entry, 'entry_status'), /active/);
   assert.match(hint(entry, 'oldPrice'), /не показывает/);
   assert.match(hint(entry, 'description'), /не выводится/);
-  assert.match(hint(entry, 'additionalText'), /Начало в ЧЧ:ММ/);
+  assert.match(hint(entry, 'additionalText'), /отдельном поле/);
+  assert.match(hint(entry, 'startTime'), /Необязательно/);
   assert.match(hint(entry, 'isFree'), /Бесплатно/);
 });
 
