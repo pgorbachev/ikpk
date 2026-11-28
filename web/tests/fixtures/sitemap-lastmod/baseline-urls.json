@@ -1,7 +1,7 @@
 {
-  "snapshotSha256": "9a0277c4367e18e92bb112d679474e28abe002521d92a7adc1cbc2603e947eb6",
+  "snapshotSha256": "387f995aed49fc5389832d11491160e197b405a75443f73f216792706ebc7394",
   "sourceCommit": "fc80be1d1705971d2bfe86bc86d6990f853cbeb6",
-  "snapshotSourceCommit": "6597fa551ccfd060227d3212ccb3cc4d6105633c",
+  "snapshotSourceCommit": "6d880e2557c50fc17409ed00d38a2116df965192",
   "profile": "default ci",
   "urls": [
     "https://ikpk.su/",

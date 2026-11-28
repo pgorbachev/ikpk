@@ -5722,6 +5722,171 @@ def _book_seller_step_current(candidate_db: Path, operation_id: str) -> bool:
         database.close()
 
 
+def _student_document_form_step_current(candidate_db: Path, operation_id: str) -> bool:
+    """Require the exact durable form migration row to belong to this operation."""
+    import sqlite3
+    database = sqlite3.connect(candidate_db.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        row = database.execute(
+            "SELECT operation_id FROM ikpk_data_migration_history WHERE step_id=?",
+            ("student-document-form-v1",),
+        ).fetchone()
+        if row is None:
+            raise HostFailure("student document form migration is absent from the candidate ledger")
+        return row[0] == operation_id
+    except sqlite3.Error as error:
+        raise HostFailure("student document form candidate has no readable durable migration ledger") from error
+    finally:
+        database.close()
+
+
+def _student_document_form_attestation(audit: dict[str, Any], receipt_sha: str,
+                                      readback: dict[str, list]) -> dict[str, Any]:
+    """Serialize verified migration rows into the consumer's narrow proof contract."""
+    pages = audit.get("pages")
+    document_id = audit.get("documentId")
+    if (not isinstance(pages, list) or len(pages) != 2 or not isinstance(document_id, str) or not document_id
+            or any(not isinstance(row, dict) or type(row.get("id")) is not int
+                   or row.get("documentId") != document_id or type(row.get("published")) is not bool
+                   for row in pages)
+            or len({row["id"] for row in pages}) != 2 or sum(row["published"] for row in pages) != 1):
+        raise HostFailure("student form migration audit has an ambiguous published/draft identity")
+    published_id = next(row["id"] for row in pages if row["published"])
+    public_pages = [row for row in readback.get("pages", []) if row.get("documentId") == document_id]
+    if len(public_pages) != 1 or public_pages[0].get("id") != published_id:
+        raise HostFailure("candidate public identity map does not identify exactly the published /oplata Page")
+    collections = {"institutes":"institutes", "course_groups":"course-groups", "seminars":"seminars",
+        "teachers":"teachers", "articles":"articles", "schedule_entries":"schedule-entries", "news":"news-items",
+        "promotions":"promotions", "static_pages":"pages", "video_playlists":"video-playlists"}
+    document_ids = {}
+    for target, source in collections.items():
+        identities = {str(row["id"]): row["documentId"] for row in readback[source]}
+        if len(identities) != len(readback[source]) or len(set(identities.values())) != len(identities):
+            raise HostFailure("audited public identity map is ambiguous during student form proof creation")
+        document_ids[target] = identities
+    form = {"version":1,"stepId":"student-document-form-v1","stepSha256":audit["stepSha256"],
+        "planSha256":audit["planSha256"],"receiptSha256":receipt_sha,"lineageId":audit["lineageId"],
+        "sourceDatabaseSha256":audit["sourceDatabaseSha256"],
+        "candidateDatabaseSha256":audit["candidateDatabaseSha256"],"ledgerResult":audit["ledgerResult"],
+        "documentId":document_id,"pages":pages}
+    return {"mode":"student-document-form-v1","studentDocumentForm":form,
+        "publicProjection":{"version":1,"documentIds":document_ids,
+            "schedule":{key:{} for key in document_ids["schedule_entries"]},
+            "seminars":{key:{} for key in document_ids["seminars"]}}}
+
+
+def _audit_student_document_form(config: dict[str, Any], source_root: Path, operation_id: str,
+                                 source_sha: str, candidate_db: Path, admission: dict[str, Any]) -> dict[str, Any]:
+    """Independently bind the URL-only /oplata transform to its backup and ledger."""
+    import sqlite3
+    receipt_path = Path(admission["receiptPath"])
+    operation_root = _cms_artifact_path(source_root, operation_id).parent
+    live = Path(config["cmsDatabase"]).resolve(strict=True)
+    if receipt_path != operation_root / "receipt.json" or candidate_db != operation_root / "candidate.db":
+        raise HostFailure("student document form audit files differ from their fixed operation paths")
+    receipt_bytes = _cohort_file(receipt_path)
+    if sha256_file_bytes(receipt_bytes) != admission.get("receiptSha256"):
+        raise HostFailure("student document form migration receipt changed before audit")
+    receipt = json.loads(receipt_bytes)
+    binding = admission.get("binding", {})
+    if (receipt.get("inheritedCohort") is None or receipt.get("phase") != "prepared"
+            or receipt.get("operationId") != operation_id or receipt.get("sourceCommitSha") != source_sha
+            or receipt.get("sourceDbPath") != str(live) or receipt.get("candidateDbPath") != str(candidate_db)
+            or receipt.get("planSha256") != binding.get("migrationPlanDigest")
+            or receipt.get("candidatePostMigrationSha256") != sha256_file(candidate_db)):
+        raise HostFailure("student document form receipt does not bind the reviewed source and candidate")
+    source_file_sha, candidate_file_sha = sha256_file(live), sha256_file(candidate_db)
+    provenance = json.loads(_cohort_file(source_root / ".ikpk-rehearsal-ci.json"))
+    _, _, dependencies = _validate_prepared_cms_candidate(config, source_root, operation_id, provenance,
+                                                          allow_runtime_updater=True)
+    artifact = _protected_cms_migration_artifact(config, source_root, operation_id, provenance, dependencies)
+    script = r"""
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [artifact, sourcePath, candidatePath, receiptPath] = process.argv.slice(1);
+const require = createRequire(join(artifact, 'scripts/audit-data-migration.mjs'));
+const Database = require('better-sqlite3');
+const planPath = join(artifact, 'database/migrations/plan.json');
+const planBytes = readFileSync(planPath), manifest = JSON.parse(planBytes);
+const plan = {...manifest, manifestPath: planPath,
+  planSha256: createHash('sha256').update(planBytes).digest('hex'), root: artifact};
+const receipt = JSON.parse(readFileSync(receiptPath));
+const ident = ({id,phase,kind,handler,path,sha256}) => JSON.stringify([id,phase,kind,handler??null,path,sha256]);
+plan.steps = manifest.steps.filter(step => receipt.steps?.some(item => ident(item) === ident(step)));
+const {auditMigration} = await import(pathToFileURL(join(artifact,'scripts/audit-data-migration.mjs')));
+const report = auditMigration({sourceDbPath:sourcePath,candidateDbPath:candidatePath,plan,receipt,allowPlanProgramSchema:true});
+if (!report.passed) throw new Error(`student document form migration audit rejected candidate: ${JSON.stringify(report.differences)}`);
+const step = plan.steps.find(item => item.id==='student-document-form-v1' && item.handler==='student-document-form'
+  && item.path==='data-steps/student-document-form.mjs');
+if (!step || step.sha256 !== 'ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182')
+  throw new Error('student document form migration is absent from the hash-bound plan');
+const source = new Database(sourcePath,{readonly:true,fileMustExist:true});
+const candidate = new Database(candidatePath,{readonly:true,fileMustExist:true});
+try {
+  const lineage=candidate.prepare('SELECT lineage_id FROM ikpk_migration_lineage WHERE singleton=1').get();
+  const ledger=candidate.prepare('SELECT operation_id,payload_sha256,result_json FROM ikpk_data_migration_history WHERE lineage_id=? AND step_id=?')
+    .get(lineage?.lineage_id,step.id);
+  if(!lineage||!ledger||ledger.operation_id!==receipt.operationId||ledger.payload_sha256!==step.sha256)
+    throw new Error('form migration ledger is not bound to this operation, lineage, and hash');
+  const result=JSON.parse(ledger.result_json);
+  if(!Number.isInteger(result.updatedRows)||result.updatedRows<0||result.updatedRows>2)
+    throw new Error('form migration ledger result is unsupported');
+  const read=(db)=>{
+    const cols=new Set(db.prepare('PRAGMA table_info(pages)').all().map(row=>row.name));
+    if(!['id','document_id','slug','legacy_id','published_at'].every(key=>cols.has(key))) throw new Error('invalid pages schema');
+    const hasUrl=cols.has('student_document_form_url');
+    const rows=db.prepare(`SELECT id,document_id,slug,legacy_id,published_at,${hasUrl?'student_document_form_url':'NULL'} AS url FROM pages`).all();
+    return rows;
+  };
+  const before=read(source), after=read(candidate);
+  const select=rows=>rows.filter(row=>row.slug==='oplata'||row.legacy_id==='oplata');
+  const oldPages=select(before), newPages=select(after);
+  const docs=new Set(oldPages.map(row=>row.document_id));
+  if(oldPages.length!==2||docs.size!==1||!oldPages[0].document_id||oldPages.filter(row=>row.published_at!==null).length!==1
+    ||oldPages.some(row=>row.slug!=='oplata'||row.legacy_id!=='oplata')) throw new Error('source /oplata identity is ambiguous');
+  if(newPages.length!==2||new Set(newPages.map(row=>row.document_id)).size!==1
+    ||new Set(newPages.map(row=>row.id)).size!==2||newPages.filter(row=>row.published_at!==null).length!==1
+    ||newPages.some(row=>row.slug!=='oplata'||row.legacy_id!=='oplata')) throw new Error('candidate /oplata identity is ambiguous');
+  const byId=new Map(newPages.map(row=>[row.id,row]));
+  let nulls=0;
+  for(const row of oldPages){
+    const next=byId.get(row.id);
+    if(!next||next.document_id!==row.document_id) throw new Error('form migration changed /oplata identity');
+    const expected=row.url??'https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4';
+    if(row.url==null)nulls++;
+    if(next.url!==expected) throw new Error('candidate /oplata URL differs from null-only seed postimage');
+  }
+  if(result.updatedRows!==nulls) throw new Error('form migration ledger result differs from the exact source null count');
+  const sourcePageIds=new Set(before.map(row=>row.id));
+  const candidatePageIds=new Set(after.map(row=>row.id));
+  if(sourcePageIds.size!==candidatePageIds.size||[...sourcePageIds].some(id=>!candidatePageIds.has(id)))
+    throw new Error('form migration created or removed a Page');
+    process.stdout.write(JSON.stringify({lineageId:lineage.lineage_id,stepSha256:step.sha256,planSha256:plan.planSha256,
+    sourceDatabaseSha256:receipt.source.snapshotSha256,candidateDatabaseSha256:receipt.registryBinding?.candidateDatabaseSha256,
+    ledgerResult:result,documentId:oldPages[0].document_id,
+    pages:oldPages.map(row=>({id:row.id,documentId:row.document_id,published:row.published_at!==null,url:row.url}))}));
+} finally {source.close();candidate.close();}
+"""
+    try:
+        completed = _run_as_cms(config, artifact, [config.get("nodeBinary", "/usr/bin/node"),
+            "--input-type=module", "-e", script, str(artifact), str(live), str(candidate_db), str(receipt_path)],
+            timeout=300, read_only_path=[artifact, dependencies, operation_root, live])
+        audit = json.loads(completed)
+    except (ValueError, KeyError, TypeError) as error:
+        raise HostFailure("independent student document form audit returned malformed evidence") from error
+    if (sha256_file_bytes(_cohort_file(receipt_path)) != admission["receiptSha256"]
+            or sha256_file(live) != source_file_sha or sha256_file(candidate_db) != candidate_file_sha
+            or audit.get("planSha256") != binding.get("migrationPlanDigest")
+            or audit.get("sourceDatabaseSha256") != binding.get("sourceDatabaseSha256")
+            or audit.get("candidateDatabaseSha256") != binding.get("candidateDatabaseSha256")):
+        raise HostFailure("student document form evidence changed or differs from the admitted migration binding")
+    readback = _audited_public_sqlite(candidate_db)
+    return _student_document_form_attestation(audit, admission["receiptSha256"], readback)
+
+
 def _audit_book_seller_seed(config: dict[str, Any], source_root: Path, operation_id: str,
                             source_sha: str, candidate_db: Path, admission: dict[str, Any]) -> dict[str, Any]:
     """Independently prove the single seed transform on an inherited production cohort."""
@@ -5940,6 +6105,11 @@ def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, op
     if config.get("profile") == "production-paired":
         if receipt.get("inheritedCohort") is None:
             fresh = _audit_fresh_production_composition(config, state, operation_id, source_sha, candidate_db, admission)
+        elif (any(step.get("id") == "student-document-form-v1" and step.get("handler") == "student-document-form"
+                  and step.get("path") == "data-steps/student-document-form.mjs" for step in receipt.get("steps", []))
+              and _student_document_form_step_current(candidate_db, operation_id)):
+            source_root = _candidate_root(config, source_sha, operation_id)
+            fresh = _audit_student_document_form(config, source_root, operation_id, source_sha, candidate_db, admission)
         elif (any(step.get("id") == "book-seller-page-v1" and step.get("handler") == "book-seller"
                   and step.get("path") == "data-steps/book-seller.mjs" for step in receipt.get("steps", []))
               and _book_seller_step_current(candidate_db, operation_id)):
@@ -7880,26 +8050,31 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
             raise HostFailure("inherited production migration lacks its sealed cohort audit")
         if fresh is None:
             return None
-        seed = fresh.get("bookSellerSeed") if isinstance(fresh, dict) else None
-        if (fresh.get("mode") != "book-seller-seed-v1" or not isinstance(seed, dict)
-                or seed.get("stepId") != "book-seller-page-v1"
+        is_book = fresh.get("mode") == "book-seller-seed-v1"
+        seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
+        expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
+        if (fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1")
+                or not isinstance(seed, dict) or seed.get("stepId") != expected_step
                 or seed.get("receiptSha256") != intent["receiptSha256"]
                 or seed.get("planSha256") != binding["migrationPlanDigest"]
                 or seed.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
                 or seed.get("candidateDatabaseSha256") != binding["candidateDatabaseSha256"]
                 or not SHA256_RE.fullmatch(str(seed.get("stepSha256", "")))
-                or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))):
-            raise HostFailure("inherited book seller seed attestation differs from its source, plan, receipt, or candidate")
+                or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))
+                or (not is_book and (not isinstance(seed.get("ledgerResult"), dict)
+                    or type(seed["ledgerResult"].get("updatedRows")) is not int
+                    or seed["ledgerResult"]["updatedRows"] not in (0, 1, 2)))):
+            raise HostFailure("inherited content migration attestation differs from its source, plan, receipt, or candidate")
         if (fresh.get("backupArchiveSha256") != backup["archiveSha256"]
                 or fresh.get("backupDatabaseSha256") != backup["databaseSha256"]
                 or fresh.get("backupMediaManifestSha256") != backup["mediaManifestSha256"]):
-            raise HostFailure("inherited book seller proof differs from the verified backup")
+            raise HostFailure("inherited content migration proof differs from the verified backup")
         source_live_sha = intent.get("sourceLiveSha256")
         post_checkpoint_live_sha = backup.get("postCheckpointLiveSha256")
         if (not SHA256_RE.fullmatch(str(source_live_sha or ""))
                 or not SHA256_RE.fullmatch(str(post_checkpoint_live_sha or ""))
                 or source_live_sha != post_checkpoint_live_sha):
-            raise HostFailure("inherited book seller proof differs from the verified post-checkpoint live database")
+            raise HostFailure("inherited content migration proof differs from the verified post-checkpoint live database")
         capture_bytes = _cohort_file(capture_manifest)
         capture = json.loads(capture_bytes)
         projected = json.loads(_cohort_file(snapshot, maximum=100 * 1024 * 1024))
@@ -7911,7 +8086,7 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
                 or target != _production_target_projection(projected, capture_bytes,
                     _cohort_file(capture_manifest.with_name("media-manifest.json")))
                 or not isinstance(fresh.get("publicProjection"), dict)):
-            raise HostFailure("inherited seed capture differs from its audited public projection")
+            raise HostFailure("inherited migration capture differs from its audited public projection")
         composition = {**fresh, "backupArchiveSha256": backup["archiveSha256"],
             "backupDatabaseSha256": backup["databaseSha256"],
             "backupMediaManifestSha256": backup["mediaManifestSha256"],
@@ -7922,7 +8097,8 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
             "runId": capture.get("runId"), "attempt": capture.get("attempt"),
             "receiptSha256": intent["receiptSha256"], "captureSha256": sha256_file_bytes(capture_bytes),
             "staticTreeSha256": static_digest, "registrySha256": binding["registrySha256"],
-            "migrationPlanDigest": binding["migrationPlanDigest"], "composition": composition,
+            "migrationPlanDigest": binding["migrationPlanDigest"],
+            "sourceDatabaseSha256": binding["sourceDatabaseSha256"], "composition": composition,
         }
     if not isinstance(fresh, dict) or not isinstance(fresh.get("stageSnapshots"), dict):
         raise HostFailure("fresh production migration has no independent composition proof")

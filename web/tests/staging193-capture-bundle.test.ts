@@ -93,8 +93,9 @@ function fixtureDatabase(
       (4,20,13,'shared.seo','og_image',1);
   `);
   if (schemas['api::page.page']?.attributes.center_phone) {
-    db.exec(`INSERT INTO pages (id, document_id, slug, legacy_id, title, center_phone, manager_phone, published_at)
-      VALUES (1, 'contacts', 'kontakty', 'kontakty', 'Контакты сайта', '+78125550101', '+79815550202', '2026-10-01')`);
+    db.exec(`INSERT INTO pages (id, document_id, slug, legacy_id, title, center_phone, manager_phone, student_document_form_url, published_at)
+      VALUES (1, 'contacts', 'kontakty', 'kontakty', 'Контакты сайта', '+78125550101', '+79815550202', NULL, '2026-10-01'),
+             (2, 'payment', 'oplata', 'oplata', 'Оплата', NULL, NULL, 'https://b24-cbqwqo.bitrix24site.ru/crm_form_test9/', '2026-10-01')`);
   }
   if (includeUnshownDocument) {
     db.exec(`INSERT INTO components_seminar_document_records (id, document, issuer) VALUES (12,'Certificate','Issuer');

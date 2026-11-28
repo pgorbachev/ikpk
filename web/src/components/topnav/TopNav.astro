@@ -71,16 +71,15 @@ const target = (link: { external?: boolean }) => (link.external ? '_blank' : und
       <div class="topnav-tools"><HeaderTools /></div>
       <a href={CTA_HREF} class="btn btn-primary topnav-cta" data-cta="header">Выбрать программу</a>
 
-      <!-- Мобильное меню: нативный details; внешний щелчок и Escape закрывает скрипт ниже -->
       <details class="topnav-mobile">
         <summary aria-label="Открыть меню"><span class="burger"></span></summary>
         <div class="topnav-drawer">
           <nav aria-label="Мобильная навигация">
             {primaryNav.map((item) => (
-              <div class="drawer-group">
+              <div>
                 <a href={item.href} class="drawer-link" target={target(item)} rel={rel(item)}>{item.label}</a>
                 {item.children && (
-                  <div class="drawer-sub">
+                  <div>
                     {item.children.map((c) => (
                       <a href={c.href} target={target(c)} rel={rel(c)}>{c.label}</a>
                     ))}
@@ -335,10 +334,10 @@ const target = (link: { external?: boolean }) => (link.external ? '_blank' : und
       box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
       padding: 0.8rem;
     }
-    .drawer-group { border-bottom: 1px solid var(--color-gray-150); padding: 0.2rem 0; }
+    .topnav-drawer nav > div { border-bottom: 1px solid var(--color-gray-150); padding: 0.2rem 0; }
     .drawer-link { display: block; padding: 0.55rem 0.4rem; font-weight: 600; font-size: var(--font-m); color: var(--color-dark-700); text-decoration: none; }
-    .drawer-sub { padding: 0 0 0.4rem 0.8rem; display: flex; flex-direction: column; }
-    .drawer-sub a { padding: 0.4rem; font-size: var(--font-s); color: var(--color-gray-600); text-decoration: none; }
+    .topnav-drawer nav > div > div { padding: 0 0 0.4rem 0.8rem; display: flex; flex-direction: column; }
+    .topnav-drawer nav > div > div a { padding: 0.4rem; font-size: var(--font-s); color: var(--color-gray-600); text-decoration: none; }
     .drawer-tools { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.6rem 0 0.2rem; }
     .drawer-tool {
       display: flex; align-items: center; gap: 0.55rem;
