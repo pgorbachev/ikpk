@@ -1178,14 +1178,28 @@ const db=new Database(database); try { process.stdout.write(JSON.stringify(apply
                                     backup_file, sidecar, operation, candidate_source, ADMISSION)
 
     def test_occurrence_transition_binds_candidate_projector_and_schema(self):
-        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        # Independently measured immutable fixture; squash-only repositories do not
+        # retain the feature commit in main. Do not assert future HEAD is this contract.
+        candidate = "f73ab2579953cac1fbe819f5e488aceca40b832f"
+        contract = "82544b71a785c8b8088e968d4c415c45f21b2b8d195d17cd5a3d4c7b63337c1c"
+        schema = "ba8d40b4712b7fc2508b5645af112ed4613132974f913064f31063407e9535a0"
         old = "1684927fbeb4bf669d5beeffa1f863ca2015b2d0"
         backup = {"oldCmsSourceSha": old, "oldProjectorSourceSha": old,
                   "oldCmsSchemaSha256": "a4982acf217e8e2c5f46b9f2187c5195459e8b9342681d65526fb090ebbd832a"}
-        self.assertIsNotNone(operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True))
-        self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup))
-        with patch.object(operator, "production_paired_schema_from_commit", return_value="0" * 64):
-            self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True))
+        original = operator.production_projector_contract
+        def fixture(projector, source):
+            return contract if (projector, source) == (candidate, candidate) else original(projector, source)
+        with patch.object(operator, "production_projector_contract", side_effect=fixture), \
+                patch.object(operator, "production_paired_schema_from_commit", return_value=schema):
+            transition = operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True)
+            self.assertEqual(transition["candidateContract"], contract)
+            self.assertEqual(transition["candidateSchema"], schema)
+            self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup))
+            with patch.object(operator, "production_paired_schema_from_commit", return_value="0" * 64):
+                self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True))
+            with patch.object(operator, "production_projector_contract", side_effect=lambda p, s:
+                              "0" * 64 if p == candidate else original(p, s)):
+                self.assertIsNone(operator.reviewed_post_og_student_form_transition(candidate, backup, occurrence=True))
 
     def test_occurrence_ledger_requires_exact_payload_and_count(self):
         accepted = {"stepId": "occurrence-start-time-v1",

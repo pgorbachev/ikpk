@@ -1311,7 +1311,7 @@ def reviewed_og_transition(source_sha: str, backup: dict) -> Optional[dict[str, 
 
 
 REVIEWED_FORM_OCCURRENCE_CANDIDATE = (
-    "3efc9eaf6769af5e12801cd7cdeaa554ed7cde423a8094f5f08313590e183490",
+    "82544b71a785c8b8088e968d4c415c45f21b2b8d195d17cd5a3d4c7b63337c1c",
     "ba8d40b4712b7fc2508b5645af112ed4613132974f913064f31063407e9535a0",
 )
 
