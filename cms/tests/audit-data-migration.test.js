@@ -432,6 +432,102 @@ test('permission graph accepts exact current fields while permission and link ID
   assert.equal(report.transformations.permissionRowsRecreated, 12, 'only the twelve reviewed fieldset changes may recreate rows');
 });
 
+test('verified form-column sync admits only Strapi-recreated super-admin Page field permissions', async () => {
+  const { apply } = await import('../database/migrations/data-steps/student-document-form.mjs');
+  const step = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url)))
+    .steps.find(item => item.handler === 'student-document-form');
+  const migrationPlan = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url)));
+  const auditPin = migrationPlan.integrity.files.find(item => item.path === 'scripts/audit-data-migration.mjs');
+  assert.equal(auditPin.sha256, sha256(readFileSync(new URL('../scripts/audit-data-migration.mjs', import.meta.url))),
+    'the operator plan pins the updated preservation auditor');
+  assert.equal(step.sha256, sha256(readFileSync(new URL('../database/migrations/data-steps/student-document-form.mjs', import.meta.url))),
+    'the migration step remains pinned to its implementation');
+  const manifestPath = join(directory, 'student-form-permissions-plan.json');
+  writeFileSync(manifestPath, JSON.stringify({ version: 1, steps: [step] }));
+  const plan = { manifestPath, planSha256: sha256(readFileSync(manifestPath)), steps: [step] };
+  const sourceDbPath = join(directory, 'student-form-permissions-source.db');
+  const candidateDbPath = join(directory, 'student-form-permissions-candidate.db');
+  const createSource = (path) => {
+    const db = new Database(path);
+    db.exec(`CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT, slug TEXT, body TEXT, legacy_id TEXT, published_at TEXT);
+      INSERT INTO pages VALUES (8, 'payment-doc', 'Payment draft', 'oplata', 'draft body', 'oplata', NULL);
+      INSERT INTO pages VALUES (15, 'payment-doc', 'Payment', 'oplata', 'published body', 'oplata', '2026-01-01');
+      CREATE TABLE admin_roles (id INTEGER PRIMARY KEY, code TEXT NOT NULL);
+      INSERT INTO admin_roles VALUES (3, 'strapi-super-admin'), (4, 'strapi-author');
+      CREATE TABLE admin_permissions (id INTEGER PRIMARY KEY, document_id TEXT, action TEXT NOT NULL, subject TEXT, properties TEXT, conditions TEXT, action_parameters TEXT, created_at INTEGER, updated_at INTEGER, published_at INTEGER);
+      CREATE TABLE admin_permissions_role_lnk (id INTEGER PRIMARY KEY, permission_id INTEGER NOT NULL, role_id INTEGER NOT NULL, permission_ord INTEGER);`);
+    const old = [
+      [328, 'create', 337, 164], [334, 'read', 343, 170], [340, 'update', 349, 176],
+    ];
+    for (const [id, verb, linkId, ordinal] of old) {
+      db.prepare('INSERT INTO admin_permissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, `page-${verb}-old`, `plugin::content-manager.explorer.${verb}`, 'api::page.page',
+          JSON.stringify({ fields: ['body', 'center_phone', 'manager_phone', 'seo.og_description', 'seo.og_title', 'slug', 'title'] }), '[]', '{}', 1700000000000, 1700000000000, 1700000000001);
+      db.prepare('INSERT INTO admin_permissions_role_lnk VALUES (?, ?, 3, ?)').run(linkId, id, ordinal);
+    }
+    for (const [id, ordinal] of [[345, 177], [346, 178]]) {
+      db.prepare('INSERT INTO admin_permissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, `other-${id}`, 'plugin::content-manager.explorer.read', `api::teacher.teacher-${id}`, '{}', '[]', '{}', 1700000000000, 1700000000000, 1700000000001);
+      db.prepare('INSERT INTO admin_permissions_role_lnk VALUES (?, ?, 3, ?)').run(id + 10, id, ordinal);
+    }
+    db.prepare('INSERT INTO admin_permissions VALUES (350, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('unrelated-max', 'plugin::upload.read', null, '{}', '[]', '{}', 1700000000000, 1700000000000, 1700000000001);
+    db.prepare('INSERT INTO admin_permissions_role_lnk VALUES (359, 350, 4, 0)').run();
+    db.close();
+  };
+  createSource(sourceDbPath);
+  copyFileSync(sourceDbPath, candidateDbPath);
+  const lineage = addEmptyMigrationLineage(candidateDbPath, 'student-form-permissions');
+  const db = new Database(candidateDbPath);
+  db.exec('ALTER TABLE pages ADD COLUMN student_document_form_url varchar(255)');
+  const replacements = [
+    [351, 'create', 360, 179], [352, 'read', 361, 180], [353, 'update', 362, 181],
+  ];
+  for (const [id, verb, linkId, ordinal] of replacements) {
+    db.prepare('DELETE FROM admin_permissions_role_lnk WHERE permission_id = ?').run(
+      verb === 'create' ? 328 : verb === 'read' ? 334 : 340,
+    );
+    db.prepare('DELETE FROM admin_permissions WHERE id = ?').run(verb === 'create' ? 328 : verb === 'read' ? 334 : 340);
+    db.prepare('INSERT INTO admin_permissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, `page-${verb}-new`, `plugin::content-manager.explorer.${verb}`, 'api::page.page',
+        JSON.stringify({ fields: ['body', 'center_phone', 'manager_phone', 'seo.og_description', 'seo.og_title', 'slug', 'student_document_form_url', 'title'] }), '[]', '{}', 1792101826000, 1792101826000, 1792101826001);
+    db.prepare('INSERT INTO admin_permissions_role_lnk VALUES (?, ?, 3, ?)').run(linkId, id, ordinal);
+  }
+  assert.deepEqual(apply(db, { onApplied(tx, result) {
+    tx.prepare('INSERT INTO ikpk_data_migration_history VALUES (?, ?, ?, ?, ?, 1)')
+      .run(lineage.lineageId, lineage.operationId, step.id, step.sha256, JSON.stringify(result));
+  } }), { updatedRows: 2 });
+  db.close();
+  const audit = (path = candidateDbPath) => {
+    const receipt = { ...boundReceipt(sourceDbPath, path, plan), operationId: lineage.operationId, steps: [step] };
+    Object.assign(receipt.source, { snapshotSha256: lineage.sourceSnapshotSha256, schemaFingerprint: lineage.sourceSchemaSha256 });
+    return auditMigration({ sourceDbPath, candidateDbPath: path, plan, receipt });
+  };
+  const accepted = audit();
+  assert.equal(accepted.passed, true, JSON.stringify(accepted.differences));
+  assert.equal(accepted.transformations.permissionRowsRecreated, 3);
+  const unverifiedPlan = emptyBoundPlan();
+  const unverified = auditMigration({ sourceDbPath, candidateDbPath, plan: unverifiedPlan,
+    receipt: boundReceipt(sourceDbPath, candidateDbPath, unverifiedPlan) });
+  assert.ok(unverified.differences.some(({ table, kind }) => table === 'admin_permissions' && kind === 'logical-permission-fields-mismatch'),
+    'the same ACL field additions are rejected without the hash-bound form transition');
+
+  for (const [name, mutate] of [
+    ['role', db => db.prepare('UPDATE admin_permissions_role_lnk SET role_id = 4 WHERE permission_id = 351').run()],
+    ['field', db => db.prepare('UPDATE admin_permissions SET properties = ? WHERE id = 351').run(JSON.stringify({ fields: ['body', 'slug', 'title', 'student_document_form_url', 'unreviewed'] }))],
+    ['identity', db => db.prepare('UPDATE admin_permissions SET id = 328 WHERE id = 351').run()],
+  ]) {
+    const negativePath = join(directory, `student-form-permissions-${name}.db`);
+    copyFileSync(candidateDbPath, negativePath);
+    const negativeDb = new Database(negativePath);
+    mutate(negativeDb);
+    negativeDb.close();
+    const rejected = audit(negativePath);
+    assert.equal(rejected.passed, false, `${name} mutation must fail preservation audit`);
+    assert.ok(rejected.differences.some(({ table }) => table.startsWith('admin_permission')));
+  }
+});
+
 test('permission audit accepts an already-current next-release no-op without recreating rows', () => {
   const sourceDbPath = join(directory, 'permissions-noop-source.db');
   const candidateDbPath = join(directory, 'permissions-noop-candidate.db');
