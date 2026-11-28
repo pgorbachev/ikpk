@@ -1,4 +1,7 @@
-import { CITY_PHONE } from './helpers/expected-site-phones';
+import { getScheduleEntries, getSeminarBuildNow } from '../src/lib/data';
+import { isBeforeStart } from '../src/lib/schedule-window';
+import { attr, findAll, textOf, walk } from './helpers/dom';
+import { CITY_PHONE, CITY_TEL, MOBILE_TEL } from './helpers/expected-site-phones';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
@@ -264,7 +267,26 @@ describe('Parity audit against original site', () => {
     // тем же назначением на карточках расписания уже называется так (D11), и
     // разнобой хуже любого из двух вариантов. Паритет с живым сайтом этот пункт
     // больше не задаёт.
-    expect(html).toContain('Записаться на семинар');
+    const slug = SEMINAR_PATH.split('/').at(-1);
+    const upcoming = getScheduleEntries().filter((entry) => entry.seminar?.slug === slug
+      && entry.status === 'active' && isBeforeStart(entry, getSeminarBuildNow()));
+    const cards = findAll(html, (el) => attr(el, 'data-seminar-schedule-card') !== null);
+    expect(cards.map((card) => attr(card, 'data-start-at')).sort())
+      .toEqual(upcoming.map((entry) => entry.startAt).sort());
+    const empty = findAll(html, (el) => attr(el, 'data-testid') === 'seminar-schedule-empty'
+      && attr(el, 'hidden') === null);
+    if (upcoming.length) {
+      expect(empty).toHaveLength(0);
+      for (const card of cards) {
+        expect(textOf(card)).toContain('Записаться на семинар');
+      }
+    } else {
+      expect(empty).toHaveLength(1);
+      expect(textOf(empty[0])).toContain('Даты пока не назначены');
+      const phones = [...walk(empty[0])].map((el) => attr(el, 'href'));
+      expect(phones).toContain(CITY_TEL);
+      expect(phones).toContain(MOBILE_TEL);
+    }
     expect(html).toContain('seminar-content');
   });
 
