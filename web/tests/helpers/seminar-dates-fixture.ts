@@ -58,6 +58,7 @@ function scheduleEntry(
     seminar: { id: 1, name: page.planned.name, slug: page.planned.slug },
     institute: { id: 1, name: page.institute.name, shortname: page.institute.name },
     startAt: `${startAt}T00:00:00.000Z`,
+    timeZone: 'Europe/Moscow', startTime: null, startTimeOffset: null,
     endAt: `${endAt}T00:00:00.000Z`,
     teachers: [],
     image: null,

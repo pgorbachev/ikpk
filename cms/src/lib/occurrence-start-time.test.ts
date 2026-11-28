@@ -24,7 +24,7 @@ for (const startTime of [null, '00:00', '23:59']) {
     assert.equal(JSON.stringify(input), before);
   });
 }
-for (const patch of [{ startTime: '24:00' }, { timeZone: null, city: 'Неизвестный город' }, { timeZone: 'Mars/Olympus' },
+for (const patch of [{ startTime: '24:00' }, { timeZone: null, city: 'Неизвестный город' }, { timeZone: 'Mars/Olympus' }, { timeZone: 'Europe/Berlin' },
   { additionalText: 'Начало в 9:30. Возьмите тетрадь' }, { additionalText: 'НАЧАЛО в 19-00' }]) {
   test(`publication refuses ${JSON.stringify(patch)} and retains draft content`, () => {
     const input = { ...record, ...patch };

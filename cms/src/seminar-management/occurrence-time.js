@@ -73,6 +73,8 @@ export function occurrenceTimeErrors(entry) {
   const errors = [];
   if (entry.startTime != null && entry.startTime !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.startTime)) errors.push('Укажите время начала в формате ЧЧ:ММ или очистите поле.');
   const zone = occurrenceZone(entry);
+  const expectedZone = CITY_TIME_ZONES[cityName(entry.city ?? entry.cityName)];
+  if (!onlineOccurrence(entry) && expectedZone && entry.timeZone && entry.timeZone !== expectedZone) errors.push('Часовой пояс не соответствует городу проведения.');
   if (!validTimeZone(zone)) errors.push('Укажите часовой пояс города проведения (IANA).');
   if (onlineOccurrence(entry) && entry.timeZone && entry.timeZone !== 'Europe/Moscow') errors.push('Онлайн-проведение использует московское время Europe/Moscow.');
   if (hasStartTimeNote(entry.additionalText)) errors.push('Время начала укажите в отдельном поле, а не в примечании.');

@@ -62,12 +62,13 @@ describe('CMS and capture contract', () => {
   it.each([
     ['invalid clock', { startTime: '24:00' }], ['minute precision', { startTime: '09:30:20' }],
     ['unknown offline zone', { timeZone: null, city: { name: 'Неизвестный город' } }], ['invalid IANA zone', { timeZone: 'Mars/Olympus' }],
+    ['known city zone mismatch', { timeZone: 'Europe/Berlin' }],
     ['note conflicts with structured value', { startTime: '19:00', additionalText: '<p>Начало в 18:00. Возьмите тетрадь</p>' }],
     ['legacy note without structured field', { startTime: undefined, additionalText: 'НАЧАЛО  в  9-30' }],
     ['yesterday in UTC with unresolved local zone', { startAt: '2026-11-01', timeZone: null, city: { name: 'Неизвестный город' } }],
     ['two days ago still candidate', { startAt: '2026-10-31', timeZone: null, city: { name: 'Неизвестный город' } }],
-    ['nonexistent local start', { startAt: '2026-03-29', timeZone: 'Europe/Berlin', startTime: '02:30' }],
-    ['ambiguous local start without selected occurrence', { startAt: '2026-10-25', timeZone: 'Europe/Berlin', startTime: '02:30' }],
+    ['nonexistent local start', { startAt: '2026-03-29', timeZone: 'Europe/Berlin', city: { name: 'Берлин' }, startTime: '02:30' }],
+    ['ambiguous local start without selected occurrence', { startAt: '2026-10-25', timeZone: 'Europe/Berlin', city: { name: 'Берлин' }, startTime: '02:30' }],
   ])('rejects %s and identifies the record', (_name, patch) => {
     // DST cases must still be in the public-candidate window at validation time.
     const input = snapshot({ ...base, ...patch });

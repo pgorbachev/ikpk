@@ -310,6 +310,9 @@ async function assertPublishedWrite(strapi, context) {
     price: Object.prototype.hasOwnProperty.call(data, 'price') ? data.price : existing?.price,
     registrationFormLink: Object.prototype.hasOwnProperty.call(data, 'registrationFormLink') ? data.registrationFormLink : existing?.registrationFormLink,
   });
+  const confirmedZone = Object.prototype.hasOwnProperty.call(data, 'timeZone') ? data.timeZone : existing?.timeZone;
+  const online = Object.prototype.hasOwnProperty.call(data, 'isOnline') ? data.isOnline : existing?.isOnline;
+  if (online !== true && !text(confirmedZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
   if (messages.length > 0) throw new ValidationError(messages.join(' '));
   await assertEntryRequirements(await resultingTeachers(strapi, data.teachers, existing?.teachers));
 }
@@ -393,6 +396,7 @@ async function assertEntryPublishable(strapi, context) {
     price: draft.price,
     registrationFormLink: draft.registrationFormLink,
   });
+  if (draft.isOnline !== true && !text(draft.timeZone)) messages.push('Подтвердите часовой пояс города перед публикацией проведения.');
   if (messages.length > 0) throw new ValidationError(messages.join(' '));
   await assertEntryRequirements(draft.teachers ?? []);
   const name = decideEntryName({

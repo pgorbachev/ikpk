@@ -126,6 +126,7 @@ function dataset(over: Record<string, StubCollection> = {}): Record<string, Stub
     ({ ...base('sem', i + 1, `Семинар ${i + 1}`), description: '<p>О семинаре</p>', full_text: '<p>Подробно</p>', image: media(i + 1), price: 1000 + i, duration: '2 дня', seminar_status: 'planned', audience: null, content_format: 'legacy', content_section_anchors: null, documents_state: null, documents: [], training_registries: [], nmo: null, learning_mode: null, learning_plan: null, recommendations: null, course_group: ref('cg', 1, 'Программа 1'), order: i, teachers: [ref('teach', 1, 'Преподаватель 1')], seo: seo(`Семинар ${i + 1}`) }));
   const scheduleEntries = Array.from({ length: 3 }, (_, i) => ({
     ...without(base('ev', i + 1, `Событие ${i + 1}`), 'slug'),
+    startTime: null, timeZone: 'Europe/Moscow', startTimeOffset: null,
     startAt: `2026-09-0${i + 1}T00:00:00.000Z`,
     endAt: `2026-09-0${i + 2}T00:00:00.000Z`,
     city: 'Санкт-Петербург',
@@ -1576,6 +1577,7 @@ describe('published Open Graph metadata through capture and build', () => {
       symlinkSync(join(WEB_ROOT, 'node_modules'), join(isolatedWeb, 'node_modules'), 'dir');
       symlinkSync(join(WEB_ROOT, '..', 'media-originals'), join(dir, 'build-repo', 'media-originals'), 'dir');
       symlinkSync(join(WEB_ROOT, '..', 'fixtures'), join(dir, 'build-repo', 'fixtures'), 'dir');
+      symlinkSync(join(WEB_ROOT, '..', 'cms'), join(dir, 'build-repo', 'cms'), 'dir');
       execFileSync('npm', ['run', 'prebuild'], {
         cwd: isolatedWeb,
         env: { ...process.env, CONTENT_SNAPSHOT_DIR: dir },
