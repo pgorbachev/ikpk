@@ -27,3 +27,19 @@ No published migration payload was changed by these corrections. Runtime helper 
 A follow-up real Strapi regression changed the online-switch scenario to reject a timezone-only update, then accept an update explicitly containing both `timeZone` and `startTime`. Before the correction the same integration command produced 12 passing tests and one failure (`Missing expected rejection`); afterwards all 13 tests pass.
 
 The zone input now keeps manual IANA edits as local pending input until the editor presses the confirmation button. The button names the displayed clock and target zone (for example, «Подтвердить 19:00 МСК»), including for manually entered zones. The document service requires an incoming `startTime` when a pending or changed zone is confirmed while an existing nonempty clock is retained. No new persisted field or migration payload is introduced.
+
+## Independent acceptance on the composed revision
+
+Two independent code reviews closed P0/P1/P2 findings on 61875cdfbf5f020e1e5f8e637caf344a8127f7d4. Independent actual Strapi integration: 13/13; browser: 21/21 across three zones. Both public cards passed scoped axe WCAG 2/2.1 A/AA at 375px with no horizontal overflow. CMS editor login through a browser was not part of this acceptance.
+
+A separate simplification pass proposed removing the redundant DOM offer fallback in start-visibility.ts. Deferred as nonblocking cleanup to preserve the reviewed behavior; no new change or PR is needed for this release.
+
+The migration preserved all 24 original columns of all 192 physical versions of 96 documents. Its 110 tests passed, including private-inventory verification and negative audit mutations. New time values remain null because historical clocks were not confirmed. Existing original dates and notes are retained.
+
+Independent local production-paired recovery on copies restored the source SQLite bytes and both pointers, checked integrity and foreign keys, rejected a wrong fingerprint, and verified recovery replay. Generic runner activation/rollback and refusal after an editor write also passed. Systemd/health were mocked; media was empty in the recovery fixture, while separate real capture acceptance compared the full 3783-media projection. This is not live production activation.
+
+The builder/operator/host proof pathsets include the shared clock. A real extracted proof archive imported content-contract.ts successfully. Root Python proof/operator suites: 132 tests OK, 3 skipped for an unavailable older private 43b0/9fad backup; the fresh production-copy acceptance was performed separately. Raw RED logs preserve their original trailing whitespace; no claim is made that a full historical PR diff whitespace check is clean.
+
+The reviewed projector contract is 82544b71a785c8b8088e968d4c415c45f21b2b8d195d17cd5a3d4c7b63337c1c; schema is ba8d40b4712b7fc2508b5645af112ed4613132974f913064f31063407e9535a0. Actual operator computation on the composed source admitted this pair without mocked Git/schema lookup. The unit test uses an independently measured fixed fixture rather than asserting every future HEAD remains that contract.
+
+Old renderer plus a new snapshot containing explicit clocks is incompatible and forbidden. Restore the verified old pair through paired recovery; after editor writes, restoration must preserve new writes. The live release still requires canonical main CI, an admitted published release, a quiesced backup, protected host preparation and post-activation checks.
