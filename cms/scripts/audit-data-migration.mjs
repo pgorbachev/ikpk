@@ -108,6 +108,11 @@ const PERMISSION_FIELD_ADDITIONS = new Map([
     `strapi-super-admin\0plugin::content-manager.explorer.${action}\0api::page.page`, [...Object.keys(CONTACT_PHONES), 'seo.og_title', 'seo.og_description'],
   ]),
 ]);
+const STUDENT_FORM_PERMISSION_FIELD_ADDITIONS = new Map(
+  ['create', 'read', 'update'].map((action) => [
+    `strapi-super-admin\0plugin::content-manager.explorer.${action}\0api::page.page`, ['student_document_form_url'],
+  ]),
+);
 // content-admin получает поле тем же id: bootstrap обновляет строку, а не создаёт её заново.
 const IN_PLACE_PERMISSION_FIELD_ADDITIONS = new Map([
   ['content-admin\0plugin::content-manager.explorer.read\0api::course-group.course-group', ['editor_label']],
@@ -722,7 +727,7 @@ function readEditorCardGrant(permission) {
   return identity;
 }
 
-function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false } = {}) {
+function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false } = {}) {
   const source = permissionGraph(sourceDb, differences, 'source');
   const candidate = permissionGraph(candidateDb, differences, 'candidate');
   if (!source || !candidate) return;
@@ -752,7 +757,10 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const after = candidate.get(key);
     if (!after) { differences.push({ table: 'admin_permissions', kind: 'logical-permission-removed', keySha256: sha(Buffer.from(key)) }); continue; }
     const identity = permissionIdentity(before);
-    const recreatedAllowed = PERMISSION_FIELD_ADDITIONS.get(identity) ?? [];
+    const recreatedAllowed = [
+      ...(PERMISSION_FIELD_ADDITIONS.get(identity) ?? []),
+      ...(studentFormColumnAdded ? STUDENT_FORM_PERMISSION_FIELD_ADDITIONS.get(identity) ?? [] : []),
+    ];
     const inPlaceAllowed = IN_PLACE_PERMISSION_FIELD_ADDITIONS.get(identity) ?? [];
     const allowed = [...recreatedAllowed, ...inPlaceAllowed].filter((field) => seoAdditionAllowed(before, field, sourceValues, seoTransition));
     const cardGrant = evolution && readEditorCardGrant(before);
@@ -792,7 +800,11 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const identity = readEditorCardGrant(permission);
     return identity ? [identity] : [];
   })) : new Set();
-  if (newCardGrants.size || recreated.length !== pendingFieldAdditions(PERMISSION_FIELD_ADDITIONS, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
+  const allowedRecreatedFields = new Map(PERMISSION_FIELD_ADDITIONS);
+  if (studentFormColumnAdded) for (const [identity, fields] of STUDENT_FORM_PERMISSION_FIELD_ADDITIONS) {
+    allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...fields])]);
+  }
+  if (newCardGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
     || inPlace.length !== pendingFieldAdditions(IN_PLACE_PERMISSION_FIELD_ADDITIONS, sourceValues, new Set(), seoTransition).length) {
     differences.push({ table: 'admin_permissions', kind: 'recreated-permission-count-mismatch' });
   }
@@ -1558,7 +1570,14 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     }
     const runnerCounts = allowRunnerRows(source, candidate, plan, receipt, transforms, differences);
     compareNativeHistory(source, candidate, transforms.nativeSteps, differences);
-    const permissionAudit = comparePermissionGraphs(source, candidate, receipt, differences, { seoOrderFallback, seoTransition });
+    const sourcePageColumns = new Set(source.prepare('PRAGMA table_info("pages")').all().map(({ name }) => name));
+    const candidatePageColumns = new Set(candidate.prepare('PRAGMA table_info("pages")').all().map(({ name }) => name));
+    const studentFormColumnAdded = Boolean(transforms.studentDocumentForm)
+      && !sourcePageColumns.has('student_document_form_url')
+      && candidatePageColumns.has('student_document_form_url');
+    const permissionAudit = comparePermissionGraphs(source, candidate, receipt, differences, {
+      seoOrderFallback, seoTransition, studentFormColumnAdded,
+    });
     const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, { seoTransition: seoOrderFallback });
     const sourceCounts = countByTable(source, Object.keys(sourceSchema));
     const candidateCounts = countByTable(candidate, Object.keys(candidateSchema));

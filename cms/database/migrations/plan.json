@@ -522,7 +522,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "5a6ca9b6b0bf5a62540bea6e6b992521b5d3391f86e83796f0c37fe67a187b80"
+        "sha256": "ae55e612efe86bfe797b09d64d67006a799b0b28cdd1d3603412094e2a09c8cd"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
