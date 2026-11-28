@@ -42,7 +42,8 @@ class OperatorAdmissionTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(checkout)], check=True)
             checker = "web/scripts/check-staging194-registration-links.ts"
             lockfile = "web/package-lock.json"
-            files = {checker: "committed checker", lockfile: "committed lock",
+            clock = "cms/src/seminar-management/occurrence-time.js"
+            files = {clock: "committed clock", checker: "committed checker", lockfile: "committed lock",
                      "web/package.json": "package", "web/tsconfig.json": "tsconfig",
                      "web/src/lib/data.ts": "committed data", "scripts/publication-launcher.mjs": "helper"}
             for name, content in files.items():
@@ -56,10 +57,12 @@ class OperatorAdmissionTests(unittest.TestCase):
                 admitted = staging193.capture(["git", "rev-parse", "HEAD"])
                 (checkout / checker).write_text("tampered checker", encoding="utf-8")
                 (checkout / lockfile).write_text("stale lock", encoding="utf-8")
+                (checkout / clock).write_text("changed clock", encoding="utf-8")
                 archived = root / "exact"
                 staging193.registration_checker_workspace(admitted, archived)
                 self.assertEqual((archived / checker).read_text(encoding="utf-8"), files[checker])
                 self.assertEqual((archived / lockfile).read_text(encoding="utf-8"), files[lockfile])
+                self.assertEqual((archived / clock).read_text(encoding="utf-8"), files[clock])
                 self.assertFalse((archived / "web/node_modules").exists())
 
     def setUp(self):

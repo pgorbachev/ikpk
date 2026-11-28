@@ -5722,22 +5722,30 @@ def _book_seller_step_current(candidate_db: Path, operation_id: str) -> bool:
         database.close()
 
 
-def _student_document_form_step_current(candidate_db: Path, operation_id: str) -> bool:
-    """Require the exact durable form migration row to belong to this operation."""
+def _content_step_current(candidate_db: Path, operation_id: str, step_id: str) -> bool:
+    """Distinguish the current operation from an inherited durable content step."""
     import sqlite3
     database = sqlite3.connect(candidate_db.as_uri() + "?mode=ro&immutable=1", uri=True)
     try:
         row = database.execute(
             "SELECT operation_id FROM ikpk_data_migration_history WHERE step_id=?",
-            ("student-document-form-v1",),
+            (step_id,),
         ).fetchone()
         if row is None:
-            raise HostFailure("student document form migration is absent from the candidate ledger")
+            raise HostFailure(f"{step_id} is absent from the candidate ledger")
         return row[0] == operation_id
     except sqlite3.Error as error:
-        raise HostFailure("student document form candidate has no readable durable migration ledger") from error
+        raise HostFailure(f"{step_id} candidate has no readable durable migration ledger") from error
     finally:
         database.close()
+
+
+OCCURRENCE_STEP_SHA256 = "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8"
+
+
+def _reviewed_occurrence_ledger(evidence: Any) -> bool:
+    return evidence == {"stepId": "occurrence-start-time-v1", "stepSha256": OCCURRENCE_STEP_SHA256,
+                        "ledgerResult": {"updatedRows": 192}} and type(evidence["ledgerResult"]["updatedRows"]) is int
 
 
 def _student_document_form_attestation(audit: dict[str, Any], receipt_sha: str,
@@ -5769,7 +5777,12 @@ def _student_document_form_attestation(audit: dict[str, Any], receipt_sha: str,
         "sourceDatabaseSha256":audit["sourceDatabaseSha256"],
         "candidateDatabaseSha256":audit["candidateDatabaseSha256"],"ledgerResult":audit["ledgerResult"],
         "documentId":document_id,"pages":pages}
-    return {"mode":"student-document-form-v1","studentDocumentForm":form,
+    composed = {"mode": "student-document-form-v1", "studentDocumentForm": form}
+    if "occurrenceStartTime" in audit:
+        if not _reviewed_occurrence_ledger(audit["occurrenceStartTime"]):
+            raise HostFailure("occurrence migration ledger differs from the reviewed step")
+        composed.update(mode="student-form-and-occurrence-start-time-v1", occurrenceStartTime=audit["occurrenceStartTime"])
+    return {**composed,
         "publicProjection":{"version":1,"documentIds":document_ids,
             "schedule":{key:{} for key in document_ids["schedule_entries"]},
             "seminars":{key:{} for key in document_ids["seminars"]}}}
@@ -5806,7 +5819,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [artifact, sourcePath, candidatePath, receiptPath] = process.argv.slice(1);
+const [artifact, sourcePath, candidatePath, receiptPath, occurrenceSha] = process.argv.slice(1);
 const require = createRequire(join(artifact, 'scripts/audit-data-migration.mjs'));
 const Database = require('better-sqlite3');
 const planPath = join(artifact, 'database/migrations/plan.json');
@@ -5864,7 +5877,22 @@ try {
   const candidatePageIds=new Set(after.map(row=>row.id));
   if(sourcePageIds.size!==candidatePageIds.size||[...sourcePageIds].some(id=>!candidatePageIds.has(id)))
     throw new Error('form migration created or removed a Page');
-    process.stdout.write(JSON.stringify({lineageId:lineage.lineage_id,stepSha256:step.sha256,planSha256:plan.planSha256,
+  const occurrence = plan.steps.find(item => item.id === 'occurrence-start-time-v1');
+  let occurrenceStartTime;
+  if (occurrence) {
+    if (occurrence.handler !== 'occurrence-start-time' || occurrence.path !== 'data-steps/occurrence-start-time.mjs'
+        || occurrence.sha256 !== occurrenceSha)
+      throw new Error('occurrence migration is absent from the reviewed plan');
+    const row = candidate.prepare('SELECT operation_id,payload_sha256,result_json FROM ikpk_data_migration_history WHERE lineage_id=? AND step_id=?')
+      .get(lineage.lineage_id, occurrence.id);
+    const currentSteps = candidate.prepare('SELECT step_id FROM ikpk_data_migration_history WHERE operation_id=? ORDER BY step_id')
+      .pluck().all(receipt.operationId);
+    if (!row || row.operation_id !== receipt.operationId || row.payload_sha256 !== occurrenceSha
+        || JSON.stringify(currentSteps) !== JSON.stringify([occurrence.id, step.id]))
+      throw new Error('expected only the reviewed occurrence and form migrations under this operation and lineage');
+    occurrenceStartTime = {stepId: occurrence.id, stepSha256: occurrenceSha, ledgerResult: JSON.parse(row.result_json)};
+  }
+  process.stdout.write(JSON.stringify({occurrenceStartTime, lineageId:lineage.lineage_id,stepSha256:step.sha256,planSha256:plan.planSha256,
     sourceDatabaseSha256:receipt.source.snapshotSha256,candidateDatabaseSha256:receipt.registryBinding?.candidateDatabaseSha256,
     ledgerResult:result,documentId:oldPages[0].document_id,
     pages:oldPages.map(row=>({id:row.id,documentId:row.document_id,published:row.published_at!==null,url:row.url}))}));
@@ -5872,7 +5900,7 @@ try {
 """
     try:
         completed = _run_as_cms(config, artifact, [config.get("nodeBinary", "/usr/bin/node"),
-            "--input-type=module", "-e", script, str(artifact), str(live), str(candidate_db), str(receipt_path)],
+            "--input-type=module", "-e", script, str(artifact), str(live), str(candidate_db), str(receipt_path), OCCURRENCE_STEP_SHA256],
             timeout=300, read_only_path=[artifact, dependencies, operation_root, live])
         audit = json.loads(completed)
     except (ValueError, KeyError, TypeError) as error:
@@ -6107,9 +6135,12 @@ def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, op
             fresh = _audit_fresh_production_composition(config, state, operation_id, source_sha, candidate_db, admission)
         elif (any(step.get("id") == "student-document-form-v1" and step.get("handler") == "student-document-form"
                   and step.get("path") == "data-steps/student-document-form.mjs" for step in receipt.get("steps", []))
-              and _student_document_form_step_current(candidate_db, operation_id)):
+              and _content_step_current(candidate_db, operation_id, "student-document-form-v1")):
             source_root = _candidate_root(config, source_sha, operation_id)
             fresh = _audit_student_document_form(config, source_root, operation_id, source_sha, candidate_db, admission)
+        elif (any(step.get("id") == "occurrence-start-time-v1" for step in receipt.get("steps", []))
+              and _content_step_current(candidate_db, operation_id, "occurrence-start-time-v1")):
+            raise HostFailure("the reviewed occurrence transition requires the current student document form step")
         elif (any(step.get("id") == "book-seller-page-v1" and step.get("handler") == "book-seller"
                   and step.get("path") == "data-steps/book-seller.mjs" for step in receipt.get("steps", []))
               and _book_seller_step_current(candidate_db, operation_id)):
@@ -8053,7 +8084,10 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
         is_book = fresh.get("mode") == "book-seller-seed-v1"
         seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
         expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
-        if (fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1")
+        combined = fresh.get("mode") == "student-form-and-occurrence-start-time-v1"
+        if (combined != ("occurrenceStartTime" in fresh)
+                or (combined and not _reviewed_occurrence_ledger(fresh["occurrenceStartTime"]))
+                or fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1", "student-form-and-occurrence-start-time-v1")
                 or not isinstance(seed, dict) or seed.get("stepId") != expected_step
                 or seed.get("receiptSha256") != intent["receiptSha256"]
                 or seed.get("planSha256") != binding["migrationPlanDigest"]
