@@ -71,11 +71,20 @@ export default {
     }));
     app.addFields({ type: 'relation', Component: OccurrenceRelations });
     app.addFields({ type: 'datetime', Component: ArticleCalendarDate });
-    for (const [name, component] of [['occurrence-start-time', 'OccurrenceStartTime'], ['occurrence-time-zone', 'OccurrenceTimeZone']]) {
-      app.customFields.register({ name, type: 'string', intlLabel: { id: name, defaultMessage: name }, components: {
-        Input: () => component === 'OccurrenceStartTime' ? import('./components/OccurrenceStartTime') : import('./components/OccurrenceTimeZone'),
-      } });
-    }
+    app.customFields.register({
+      name: 'occurrence-start-time',
+      type: 'string',
+      intlLabel: { id: 'occurrence-start-time.label', defaultMessage: 'Время начала' },
+      intlDescription: { id: 'occurrence-start-time.description', defaultMessage: 'Необязательное время в часовом поясе проведения' },
+      components: { Input: () => import('./components/OccurrenceStartTime') },
+    });
+    app.customFields.register({
+      name: 'occurrence-time-zone',
+      type: 'string',
+      intlLabel: { id: 'occurrence-time-zone.label', defaultMessage: 'Часовой пояс проведения' },
+      intlDescription: { id: 'occurrence-time-zone.description', defaultMessage: 'Часовой пояс города проведения или Москвы для онлайн' },
+      components: { Input: () => import('./components/OccurrenceTimeZone') },
+    });
     app.customFields.register({
       name: 'wall-clock-datetime',
       type: 'datetime',
