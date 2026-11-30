@@ -1519,6 +1519,109 @@ class RehearsalHostFilesystemTests(unittest.TestCase):
             start.assert_not_called()
             backup.assert_not_called()
 
+    def test_staging194_candidate_preparation_failure_leaves_journal_marker_and_live_pair_unchanged(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-staging194-prefence-failure-") as temporary:
+            root = Path(temporary)
+            releases = root / "releases"
+            releases.mkdir()
+            state_dir = root / "state"
+            state_dir.mkdir()
+            backup_root = root / "backups"
+            backup_root.mkdir()
+            state = RehearsalState(state_dir)
+
+            old_cms = root / "cms" / "old"
+            old_static = root / "static" / "old"
+            old_cms.mkdir(parents=True)
+            old_static.mkdir(parents=True)
+            (old_cms / "payload.json").write_text('{"cms":"old"}\n', encoding="utf-8")
+            (old_static / "index.html").write_text("old static release\n", encoding="utf-8")
+            current_cms = root / "current-cms"
+            current_static = root / "current-static"
+            current_cms.symlink_to(old_cms)
+            current_static.symlink_to(old_static)
+
+            database = root / "data.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE content (body TEXT NOT NULL)")
+            connection.execute("INSERT INTO content VALUES ('old live data')")
+            connection.commit()
+            connection.close()
+            media = root / "uploads"
+            media.mkdir()
+            (media / "current.jpg").write_bytes(b"old live media")
+
+            source_sha = "a" * 40
+            operation_id = "prefence-candidate-failure"
+            provenance = {"sourceSha": source_sha, "ref": "refs/heads/main", "workflow": "Tests",
+                          "workflowName": "Tests", "headBranch": "main", "event": "push", "runId": 17,
+                          "attempt": 1, "repository": "pgorbachev/ikpk",
+                          "runUrl": "https://github.com/pgorbachev/ikpk/actions/runs/17",
+                          "cmsArtifact": {"artifactId": 27, "runId": 17, "attempt": 1,
+                                          "archiveSha256": "b" * 64, "payloadSha256": "c" * 64}}
+            archive = b"local admitted source fixture"
+            candidate = releases / f"{source_sha}-{operation_id}"
+            config = {"profile": "staging194", "releaseRoot": str(releases),
+                      "allowedSourceRef": "refs/heads/main", "cmsUser": getpass.getuser(),
+                      "backupRoot": str(backup_root), "currentCms": str(current_cms),
+                      "currentStatic": str(current_static), "cmsDatabase": str(database),
+                      "mediaRoots": [{"prefix": "/uploads/", "path": str(media)}], "writerUnits": []}
+            args = Namespace(operation_id=operation_id, source_sha=source_sha,
+                             provenance_b64=base64.b64encode(json.dumps(provenance).encode()).decode(),
+                             archive_sha256=sha(archive), offhost_sha256=None)
+
+            def live_fingerprint():
+                return {"currentCms": os.readlink(current_cms),
+                        "currentStatic": os.readlink(current_static),
+                        "cmsTree": rehearsal_host._tree_sha256(old_cms),
+                        "staticTree": rehearsal_host._tree_sha256(old_static),
+                        "database": sha(database.read_bytes()),
+                        "mediaTree": rehearsal_host._tree_sha256(media)}
+
+            before = live_fingerprint()
+            prepare_started = []
+
+            def fail_during_candidate_prep(_config, source_root, operation, _provenance):
+                prepare_started.append((source_root, operation))
+                partial = source_root / ".staging193-rehearsal" / operation / "migration" / "candidate.partial"
+                partial.parent.mkdir(parents=True)
+                partial.write_bytes(b"isolated incomplete candidate")
+                raise rehearsal_host.HostFailure("controlled candidate preparation failure")
+
+            host_stdin = type("HostStdin", (), {"buffer": io.BytesIO(archive)})()
+            with patch.object(rehearsal_host.sys, "stdin", host_stdin), \
+                 patch.object(rehearsal_host, "_validate_paired_ci_workflows"), \
+                 patch.object(rehearsal_host, "_trusted_cms_artifact", return_value=provenance["cmsArtifact"]), \
+                 patch.object(rehearsal_host, "_extract_source_archive", return_value=candidate), \
+                 patch.object(rehearsal_host, "_prepare_cms_candidate",
+                              side_effect=fail_during_candidate_prep) as prepare, \
+                 patch.object(rehearsal_host, "_pre_fence_staging194_process",
+                              side_effect=AssertionError("pre-fence process check must follow successful preparation")) as process_check, \
+                 patch.object(rehearsal_host, "_start_acquisition") as start, \
+                 patch.object(rehearsal_host, "_backup") as backup, \
+                 patch.object(rehearsal_host, "_verify_fence") as verify_fence, \
+                 patch.object(rehearsal_host, "_set_flag") as set_flag, \
+                 patch.object(rehearsal_host, "_write_gate") as write_gate, \
+                 patch.object(rehearsal_host, "_stop_writers") as stop_writers, \
+                 patch.object(rehearsal_host, "_activate_cms") as activate, \
+                 patch.object(rehearsal_host, "_switch_pointer") as switch, \
+                 patch.object(rehearsal_host, "run",
+                              side_effect=AssertionError("preparation failure must not run host/network commands")):
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "controlled candidate preparation failure"):
+                    rehearsal_host._cms_update(config, state, args)
+
+            self.assertEqual(len(prepare_started), 1)
+            self.assertEqual(prepare_started[0], (candidate, operation_id))
+            self.assertTrue((candidate / ".staging193-rehearsal" / operation_id / "migration" /
+                             "candidate.partial").is_file())
+            self.assertFalse(state.journal_path.exists())
+            self.assertFalse(state.marker_path.exists())
+            self.assertEqual(live_fingerprint(), before)
+            prepare.assert_called_once()
+            for effect in (process_check, start, backup, verify_fence, set_flag, write_gate,
+                           stop_writers, activate, switch):
+                effect.assert_not_called()
+
     def test_complete_cms_build_dependency_generation_is_reused_without_mutation(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-cms-build-deps-") as temporary:
             root = Path(temporary)

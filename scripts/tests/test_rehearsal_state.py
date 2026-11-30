@@ -21,6 +21,16 @@ def hold_host_lock(root: str, ready) -> None:
         time.sleep(0.3)
 
 
+def confirm_fence_then_wait_for_forced_exit(root: str, ready) -> None:
+    state = RehearsalState(Path(root))
+    state.begin("process-loss-before-commit", SOURCE_SHA, OLD_PAIR)
+    # This proves the durable state transition only. It does not control a CMS or
+    # assert that an operating-system writer fence is live.
+    state.confirm_fence("process-loss-before-commit", lambda: True)
+    ready.set()
+    time.sleep(30)
+
+
 class RehearsalStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="ikpk-rehearsal-state-")
@@ -135,6 +145,53 @@ class RehearsalStateTests(unittest.TestCase):
         self.state.confirm_fence("op-crash-start", lambda: True)
         self.state.recover("op-crash-start", lambda: True, lambda: True)
         self.assertFalse(self.state.marker_path.exists())
+
+    def test_confirmed_state_fence_survives_forced_process_loss_until_recovery(self):
+        """The process-loss fixture covers RehearsalState, not the live CMS fence."""
+        ready = multiprocessing.Event()
+        child = multiprocessing.Process(target=confirm_fence_then_wait_for_forced_exit,
+                                        args=(str(self.root), ready))
+        child.start()
+        try:
+            self.assertTrue(ready.wait(5), "child did not durably confirm the state fence")
+            self.assertTrue(child.is_alive(), "child exited before forced process loss")
+            child.kill()
+            child.join(timeout=5)
+            self.assertFalse(child.is_alive(), "child survived forced process loss")
+            self.assertNotEqual(child.exitcode, 0, "child must be terminated before operation commit")
+
+            # A fresh object models a later host command after the owning process is gone.
+            state = RehearsalState(self.root)
+            marker = state._read_marker()
+            self.assertEqual(marker["operationId"], "process-loss-before-commit")
+            self.assertEqual(marker["fence"], "closed")
+            rows = state._operation_rows("process-loss-before-commit")
+            self.assertEqual([row["record"] for row in rows], ["start"])
+            self.assertEqual(state.phase("process-loss-before-commit")["phase"], "fenced")
+
+            with self.assertRaisesRegex(RehearsalRefusal, "maintenance marker"):
+                state.assert_new_operation_allowed("new-before-recovery", SOURCE_SHA)
+            with self.assertRaisesRegex(RehearsalRefusal, "unfinished operation owns"):
+                state.begin("new-before-recovery", SOURCE_SHA, OLD_PAIR)
+            # The host command commits only after CMS activation and accepted static
+            # bundle evidence; those system checks are outside this state-store fixture.
+            with self.assertRaisesRegex(RehearsalRefusal, "writers may reopen only after global commit"):
+                state.finalize("process-loss-before-commit", lambda: True)
+
+            recovery_checks = []
+            state.recover("process-loss-before-commit",
+                          lambda: recovery_checks.append("old-pair-verified") or True,
+                          lambda: recovery_checks.append("old-writers-reopened") or True)
+            self.assertEqual(recovery_checks, ["old-pair-verified", "old-writers-reopened"])
+            self.assertFalse(state.marker_path.exists())
+            self.assertEqual(state.phase("process-loss-before-commit")["phase"], "recovered")
+            self.assertEqual([row["record"] for row in state._operation_rows("process-loss-before-commit")],
+                             ["start", "recovered"])
+            state.assert_new_operation_allowed("new-after-recovery", "b" * 40)
+        finally:
+            if child.is_alive():
+                child.kill()
+            child.join(timeout=5)
 
     def test_append_only_three_record_success_and_commit_restore_boundary(self):
         self.state.begin("op-1", SOURCE_SHA, OLD_PAIR)
