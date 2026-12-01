@@ -18,7 +18,7 @@ const SEMINAR_UID = 'api::seminar.seminar';
 const documentId = 'seminar-draft';
 const anchors = { intro: ['section-intro'], documents: ['section-documents'] };
 
-function makeStrapi({ trustedImport = false, draft = {}, entries = [] }: { trustedImport?: boolean; draft?: Record<string, unknown>; entries?: Record<string, unknown>[] } = {}) {
+function makeStrapi({ trustedImport = false, draft = {}, entries = [], teacherRows = [] }: { trustedImport?: boolean; draft?: Record<string, unknown>; entries?: Record<string, unknown>[]; teacherRows?: Record<string, unknown>[] } = {}) {
   let middleware!: Middleware;
   const current = {
     id: 1,
@@ -31,6 +31,7 @@ function makeStrapi({ trustedImport = false, draft = {}, entries = [] }: { trust
     full_text: null,
     duration: '24 часа',
     course_group: { documentId: 'program' },
+    teachers: [],
     ...draft,
   };
   const strapi = {
@@ -59,7 +60,10 @@ function makeStrapi({ trustedImport = false, draft = {}, entries = [] }: { trust
             }
             return null;
           },
-          async findMany() { return []; },
+          async findMany() {
+            if (uid === 'api::teacher.teacher') return teacherRows;
+            return [];
+          },
         };
       },
     },
@@ -99,6 +103,30 @@ test('draft rich-text update accepts unchanged migration fields in a full-form p
   assert.equal(Object.hasOwn(context.params.data ?? {}, 'content_format'), false);
   assert.equal(Object.hasOwn(context.params.data ?? {}, 'content_section_anchors'), false,
     'unchanged protected fields are not sent to persistence');
+});
+
+test('a direct new assignment of a hidden teacher is rejected by the CMS middleware', async () => {
+  const { run } = makeStrapi({
+    draft: {
+      teachers: [
+        { documentId: 'visible-teacher', hidden_from_listings: false },
+        { documentId: 'hidden-teacher', hidden_from_listings: true },
+      ],
+    },
+    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
+  });
+
+  await assert.rejects(() => run({
+    uid: SCHEDULE_ENTRY_UID,
+    action: 'create',
+    params: {
+      status: 'draft',
+      data: {
+        seminar: { documentId },
+        teachers: [{ documentId: 'hidden-teacher' }],
+      },
+    },
+  }), /скрыт|назнач|преподав/i);
 });
 
 test('untrusted updates cannot change either migration-controlled field', async () => {
