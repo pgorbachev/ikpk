@@ -16,6 +16,7 @@ import hashlib
 import json
 import errno
 import fcntl
+from html.parser import HTMLParser
 import importlib.util
 import os
 import pwd
@@ -2807,6 +2808,169 @@ def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any]
     if incompatible:
         raise HostFailure("static-main rollback refused because it would restore retired managed PDF routes: "
                           + ", ".join(incompatible))
+
+
+def _assert_paired_managed_pdf_release_protected(config: dict[str, Any], candidate: Path,
+                                                 digest: str) -> None:
+    """Require a static release to be immutable to CMS before it seeds PDF history."""
+    release_root = Path(config["staticReleaseRoot"])
+    try:
+        publication_root = release_root.parent
+        publication_root_info = publication_root.lstat()
+        root_info = release_root.lstat()
+        candidate_info = candidate.lstat()
+        owner = os.geteuid()
+        if (publication_root.resolve(strict=True) != publication_root
+                or not stat.S_ISDIR(publication_root_info.st_mode) or publication_root_info.st_uid != owner
+                or stat.S_IMODE(publication_root_info.st_mode) & 0o022
+                or release_root.resolve(strict=True) != release_root or candidate.resolve(strict=True) != candidate
+                or not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != owner
+                or stat.S_IMODE(root_info.st_mode) & 0o022
+                or not stat.S_ISDIR(candidate_info.st_mode) or candidate_info.st_uid != owner
+                or stat.S_IMODE(candidate_info.st_mode) & 0o022
+                or candidate.parent != release_root):
+            raise HostFailure("paired managed PDF candidate is not a protected root-owned static release")
+        before = _tree_sha256(candidate)
+        if before != digest:
+            raise HostFailure("paired managed PDF candidate differs from the accepted static tree")
+        for path in (candidate, *candidate.rglob("*")):
+            info = path.lstat()
+            if (info.st_uid != owner or info.st_mode & 0o022
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))):
+                raise HostFailure("paired managed PDF candidate contains a writable or unsupported object")
+        if _tree_sha256(candidate) != before:
+            raise HostFailure("paired managed PDF candidate changed during protection checks")
+    except OSError as error:
+        raise HostFailure("paired managed PDF candidate could not be protected") from error
+
+
+def _paired_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        candidate_manifest = session.managed_pdf_manifest(str(candidate.resolve(strict=True)))
+        if candidate_manifest is not None:
+            _validate_managed_payment_tree(session, candidate)
+        state = session.managed_pdf_state_value()
+        if candidate_manifest is None and state is None:
+            current = session.current_identity()
+            if current is None:
+                return session, None
+            current_path = os.path.realpath(session.current)
+            if session.managed_pdf_manifest(current_path) is None:
+                return session, None
+        return session, session.validate_managed_pdf_admission(
+            str(candidate.resolve(strict=True)), reconcile=reconcile)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _validate_managed_payment_tree(session, release: Path) -> None:
+    manifest = session.managed_pdf_manifest(str(release))
+    if manifest is None:
+        raise HostFailure("managed PDF activation requires an admitted release manifest")
+    for entry in manifest["active"]:
+        for alias in entry["aliases"]:
+            file = release / alias.removeprefix("/")
+            if not file.is_file() or file.is_symlink() or sha256_file(file) != entry["sha256"]:
+                raise HostFailure(f"managed PDF alias differs from the admitted bytes: {alias}")
+    payment = release / "oplata/index.html"
+    if not payment.is_file() or payment.is_symlink():
+        raise HostFailure("managed PDF release is missing the payment dialog page")
+    signed_route = manifest["offerUrl"]
+    if session.allow_payment_disabled_offer and signed_route is not None:
+        raise HostFailure("payment-disabled staging release unexpectedly contains a signed offer")
+
+    class PaymentConsent(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.consent = False
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == "label":
+                self.consent = fields.get("for") == "payment-offer"
+            if tag == "a" and self.consent:
+                self.links.append(fields.get("href"))
+
+        def handle_endtag(self, tag):
+            if tag == "label":
+                self.consent = False
+
+    parser = PaymentConsent()
+    parser.feed(payment.read_text(encoding="utf-8"))
+    if parser.links != ([signed_route] if signed_route else []):
+        raise HostFailure("managed PDF link in the payment dialog differs from the admitted offer")
+
+
+def _admit_paired_managed_pdf_candidate(config: dict[str, Any], candidate: Path, digest: str, *, reconcile: bool = True):
+    if config.get("profile") not in ("staging194", "production-paired"):
+        return None, None
+    session = _static_main_managed_pdf_session(config)
+    try:
+        candidate_manifest = session.managed_pdf_manifest(str(candidate.resolve(strict=True)))
+        state = session.managed_pdf_state_value()
+        if candidate_manifest is None and (state is None or state["committed"]["generation"] == 0):
+            current = session.current_identity()
+            if current is None or session.managed_pdf_manifest(os.path.realpath(session.current)) is None:
+                return session, None
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+    _assert_paired_managed_pdf_release_protected(config, candidate, digest)
+    return _paired_managed_pdf_admission(config, candidate, reconcile=reconcile)
+
+
+def _assert_paired_automatic_rollback_pdf_compatible(config: dict[str, Any], candidate: Path,
+                                                     old: Path) -> None:
+    session, admission = _paired_managed_pdf_admission(config, candidate, reconcile=False)
+    if not admission or not admission.get("managed"):
+        state = session.managed_pdf_state_value()
+        old_manifest = session.managed_pdf_manifest(str(old))
+        if old_manifest is not None and (state is None or state["committed"]["generation"] == 0):
+            raise HostFailure("paired recovery refused because the previous release has managed PDFs but no committed history")
+        return
+    old_manifest = session.managed_pdf_manifest(str(old))
+    if old_manifest is None:
+        raise HostFailure("paired recovery refused because the previous release has no managed PDF proof")
+    old_routes = session.managed_pdf_route_set(old_manifest["active"])
+    incompatible = sorted(old_routes.intersection(admission["retired"]))
+    if incompatible:
+        raise HostFailure("paired recovery refused because it would restore retired managed PDF routes: "
+                          + ", ".join(incompatible))
+
+
+def _finish_paired_managed_pdf_commit(config: dict[str, Any], candidate: Path, digest: str):
+    if (config.get("profile") not in ("staging194", "production-paired")
+            or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
+        return None
+    session = _static_main_managed_pdf_session(config)
+    try:
+        manifest = session.managed_pdf_manifest(str(candidate))
+        state = session.managed_pdf_state_value()
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+    if manifest is None and (state is None or state["committed"]["generation"] == 0):
+        return None
+    return _finish_static_main_managed_pdf_commit(config, candidate, digest)
+
+
+def _reconcile_paired_managed_pdf_state(config: dict[str, Any]) -> None:
+    if (config.get("profile") not in ("staging194", "production-paired")
+            or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
+        return
+    session = _static_main_managed_pdf_session(config)
+    try:
+        state = session.reconcile_managed_pdf_state()
+        if state is not None and state["intent"] is not None:
+            raise HostFailure("managed PDF activation remains pending; recover it before paired CMS update")
+        current = session.current_identity()
+        if current is not None:
+            current_path = session.current_release_path()
+            manifest = session.managed_pdf_manifest(current_path)
+            if manifest is not None and (state is None or state["committed"]["generation"] == 0):
+                raise HostFailure("current managed PDF release has no committed history; repair it before paired CMS update")
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
 
 
 PAIRED_CMS_ENV_KEYS = ("IKPK_BUILD_WORKSPACE", "IKPK_INSTALLED_COMMIT", "INITIAL_PROD_PROFILE",
@@ -7387,6 +7551,8 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         provenance = json.loads(base64.b64decode(args.provenance_b64, validate=True))
     except (ValueError, TypeError) as error:
         raise HostFailure("source CI provenance is not valid base64 JSON") from error
+    if profile in ("staging194", "production-paired"):
+        _reconcile_paired_managed_pdf_state(config)
     expected_helper_identity = getattr(args, "expected_host_helper_identity", None)
     helper_artifact = None
     if expected_helper_identity is not None:
@@ -8887,8 +9053,35 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
     capture_root = source_root / ".staging193-rehearsal" / op / "capture"
     _production_migration_static_proof(config, state, op, sha, source_root / "web/.snapshot/snapshot.json",
                                        capture_root / "manifest.json", digest)
+    operation_rows = state._operation_rows(op)
+    prior_switch_intent = next((row for row in operation_rows
+                                if row.get("record") == "paired-static-switch-intent"
+                                and row.get("candidateStaticPath") == str(release.resolve(strict=True))
+                                and row.get("staticTreeSha256") == digest), None)
+    try:
+        already_switched = _current_target(Path(config["currentStatic"])) == release.resolve(strict=True)
+    except HostFailure:
+        already_switched = False
+    pdf_session, managed_admission = _admit_paired_managed_pdf_candidate(
+        config, release, digest, reconcile=not (already_switched and prior_switch_intent is not None))
+    if managed_admission and managed_admission.get("managed"):
+        if prior_switch_intent is None:
+            state._append({"version": 1, "record": "paired-static-switch-intent", "operationKind": "paired",
+                           "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
+                           "staticTreeSha256": digest,
+                           "retiredManagedPdfRoutes": managed_admission["retired"]})
     _switch_static_pointer(config, Path(config["currentStatic"]), release,
                            Path(config["staticReleaseRoot"]))
+    if _current_target(Path(config["currentStatic"])) != release.resolve(strict=True):
+        raise HostFailure("paired static candidate did not become currentStatic")
+    if managed_admission and managed_admission.get("managed"):
+        _finish_paired_managed_pdf_commit(config, release, digest)
+        pdf_state = pdf_session.managed_pdf_state_value()
+        _verify_managed_pdf_serving(config, pdf_state["committed"])
+        state._append({"version": 1, "record": "paired-static-switched", "operationKind": "paired",
+                       "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
+                       "staticTreeSha256": digest,
+                       "retiredManagedPdfRoutes": managed_admission["retired"]})
     _wait_health(config["cmsHealthUrl"], 1200)
     cms_proof = _database_process_proof(_service_pid(config["cmsUnit"]), Path(config["cmsDatabase"]))
     _wait_health(config["siteHealthUrl"], 1200)
@@ -9051,6 +9244,36 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
     if not start:
         raise HostFailure("operation has no journaled old pair")
     old_pair = _effective_old_pair(state, operation_id)
+    if (config.get("profile") in ("staging194", "production-paired")
+            and {"staticReleaseRoot", "currentStatic"}.issubset(config)
+            and isinstance(old_pair.get("staticPath"), str)):
+        current_static = _current_target(Path(config["currentStatic"]))
+        old_static = Path(old_pair["staticPath"]).resolve(strict=True)
+        if current_static != old_static:
+            try:
+                _assert_paired_automatic_rollback_pdf_compatible(config, current_static, old_static)
+            except HostFailure as rollback_refusal:
+                rows = state._operation_rows(operation_id)
+                switch_intent = next((row for row in rows
+                                      if row.get("record") == "paired-static-switch-intent"
+                                      and row.get("operationId") == operation_id
+                                      and row.get("sourceSha") == start.get("sourceSha")
+                                      and row.get("candidateStaticPath") == str(current_static)), None)
+                candidate = Path(config["staticReleaseRoot"]) / f"{start['sourceSha']}-{operation_id}"
+                phase = state.phase(operation_id)
+                if (switch_intent is None or candidate.resolve(strict=True) != current_static
+                        or _tree_sha256(current_static) != switch_intent.get("staticTreeSha256")
+                        or phase.get("phase") not in ("cms-activated", "new-pair-accepted")):
+                    raise rollback_refusal
+                try:
+                    # The accepted candidate already owns the public pointer. Finish B
+                    # through the ordinary paired checks; never restore an old release
+                    # whose managed routes have now been retired.
+                    return _static_publish(config, state, argparse.Namespace(
+                        operation_id=operation_id, source_sha=start["sourceSha"],
+                        browser_digest=switch_intent["staticTreeSha256"]))
+                except Exception as error:
+                    raise HostFailure(f"paired managed PDF rollback is incompatible and forward recovery of the switched candidate failed: {error}") from error
     live = Path(config["cmsDatabase"]).resolve(strict=True)
     already_recovered = state._is_recovered(operation_id)
     staging194_previous_environment = None
@@ -9088,8 +9311,11 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
             raise HostFailure("old CMS release is not selected during recovery reopen")
         if not old_pair_content_matches():
             raise HostFailure("restored CMS and media payload differs from the journaled old pair")
-        if _tree_sha256(_current_target(Path(config["currentStatic"]))) != old_pair["staticTreeSha256"]:
+        old_static = _current_target(Path(config["currentStatic"]))
+        if _tree_sha256(old_static) != old_pair["staticTreeSha256"]:
             raise HostFailure("restored static pointer does not identify the recorded old bytes")
+        if config.get("profile") in ("staging194", "production-paired"):
+            _finish_paired_managed_pdf_commit(config, old_static, old_pair["staticTreeSha256"])
         if config.get("profile") == "production-paired":
             previous_environment = old_pair.get("cmsSourceEnvironment")
             if not isinstance(previous_environment, dict) or set(previous_environment) != set(PAIRED_CMS_ENV_KEYS):
