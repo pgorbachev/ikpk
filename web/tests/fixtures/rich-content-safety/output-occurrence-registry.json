@@ -1,7 +1,7 @@
 {
   "status": "dist-reviewed",
   "generatedFrom": "source AST + built output; CI must not regenerate",
-  "generatedFromSha": "a27e6e2fc7903bf0fdf6e0db8cf23c8cce5d73ca",
+  "generatedFromSha": "e38215912e51b9c5d81ff3bdd77d7e621df76de0",
   "distRoots": [
     "web/dist",
     "web/dist-demo"
@@ -78,8 +78,8 @@
     "src:components/MaintenanceNotice.astro:L16:C1:style",
     "src:components/MotionScript.astro:L11:C1:script",
     "src:components/NewsletterSignup.astro:L44:C1:style",
-    "src:components/payment/PaymentForm.astro:L131:C1:script",
-    "src:components/payment/PaymentForm.astro:L135:C1:style",
+    "src:components/payment/PaymentForm.astro:L136:C1:script",
+    "src:components/payment/PaymentForm.astro:L140:C1:style",
     "src:components/schedule/ScheduleControlsScript.astro:L1:C1:script",
     "src:components/schedule/ScheduleEventCard.astro:L130:C1:style",
     "src:components/schedule/ScheduleFilters.astro:L105:C1:style",
@@ -119,17 +119,17 @@
     "src:pages/[institute]/[courseGroup].astro:L231:C1:style",
     "src:pages/[institute]/[courseGroup]/[seminar].astro:L231:C1:style",
     "src:pages/[institute]/prepodavatel/[id].astro:L72:C1:style",
-    "src:pages/[slug].astro:L75:C1:style",
+    "src:pages/[slug].astro:L76:C1:style",
     "src:pages/404.astro:L19:C1:style",
     "src:pages/aktsii-i-skidki.astro:L53:C1:style",
     "src:pages/demo-zayavka/[...rest].astro:L48:C1:style",
     "src:pages/instituty/[slug].astro:L66:C1:style",
     "src:pages/instituty/index.astro:L37:C1:style",
-    "src:pages/knigi-i-uchebnye-materialy.astro:L62:C1:style",
+    "src:pages/knigi-i-uchebnye-materialy.astro:L71:C1:style",
     "src:pages/kontakty.astro:L72:C1:style",
     "src:pages/oplata.astro:L52:C11:svg",
     "src:pages/oplata.astro:L83:C1:style",
-    "src:pages/politika-konfidencialnosti.astro:L212:C1:style",
+    "src:pages/politika-konfidencialnosti.astro:L240:C1:style",
     "src:pages/preview/[variant].astro:L118:C3:script",
     "src:pages/preview/[variant].astro:L133:C1:style",
     "src:pages/preview/[variant]/schedule.astro:L146:C1:style",
@@ -143,17 +143,18 @@
     "src:pages/seminary/[slug].astro:L83:C1:style",
     "src:pages/seminary/index.astro:L37:C1:style",
     "src:pages/sitemap.astro:L95:C1:style",
-    "src:pages/sotrudnichestvo-s-nami.astro:L35:C13:svg",
-    "src:pages/sotrudnichestvo-s-nami.astro:L39:C13:svg",
-    "src:pages/sotrudnichestvo-s-nami.astro:L43:C13:svg",
-    "src:pages/sotrudnichestvo-s-nami.astro:L53:C1:style",
+    "src:pages/sotrudnichestvo-s-nami.astro:L45:C13:svg",
+    "src:pages/sotrudnichestvo-s-nami.astro:L49:C13:svg",
+    "src:pages/sotrudnichestvo-s-nami.astro:L53:C13:svg",
+    "src:pages/sotrudnichestvo-s-nami.astro:L63:C1:style",
     "src:pages/specialisty/[slug].astro:L54:C1:style",
     "src:pages/specialisty/index.astro:L47:C1:style",
     "src:pages/statyi/[slug].astro:L178:C1:style",
     "src:pages/statyi/index.astro:L119:C17:template",
     "src:pages/statyi/index.astro:L139:C1:style",
     "src:pages/statyi/index.astro:L227:C1:script",
-    "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L49:C1:style",
+    "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L107:C1:script",
+    "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L126:C1:style",
     "src:pages/video/[slug].astro:L63:C1:style",
     "src:pages/video/index.astro:L39:C19:svg",
     "src:pages/video/index.astro:L60:C1:style"
@@ -289,7 +290,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/",
       "placement": "after:#header-search-close",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -355,7 +356,7 @@
       ]
     },
     {
-      "slotId": "src:components/payment/PaymentForm.astro:L131:C1:script",
+      "slotId": "src:components/payment/PaymentForm.astro:L136:C1:script",
       "route": "/",
       "placement": "after:#upcoming",
       "identity": "script|type=module|body:ac0ef609df54b089",
@@ -1565,7 +1566,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/dolgoletie",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -1826,7 +1827,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/dolgoletie/kraniosakralnaya-terapiya-dlya-omolozheniya-i-dolgoletiya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -2087,7 +2088,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/imunnyj-otvet",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -2348,7 +2349,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/imunnyj-otvet/kraniosakralnaya-terapiya-i-immunnyj-otvet",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -2609,7 +2610,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -2870,7 +2871,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya-specializirovannye",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -3131,7 +3132,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya-specializirovannye/csstr-kraniosakralnaya-terapiya-i-reakciya-na-stressovuyu-travmu",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -3392,7 +3393,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya-specializirovannye/kraniosakralnaya-terapiya-i-somato-emocionalnoe-osvobozhdenie",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -3653,7 +3654,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya-specializirovannye/kraniosakralnaya-terapiya-i-zhiznennyj-cikl",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -3914,7 +3915,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya-specializirovannye/kraniosakralnaya-terapiya-za-predelami-osnovaniya-cherepa",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -4175,7 +4176,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/kraniosakralnaya-terapiya-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -4436,7 +4437,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/kraniosakralnaya-terapiya-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -4697,7 +4698,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/kraniosakralnaya-terapiya-edvans-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -4958,7 +4959,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/kraniosakralnaya-terapiya-edvans-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -5219,7 +5220,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/somato-emocionalnoe-osvobozhdenie-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -5480,7 +5481,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/kraniosakralnaya-terapiya/somato-emocionalnoe-osvobozhdenie-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -5741,7 +5742,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/mozg",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -6002,7 +6003,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/mozg/mozg-govorit-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -6263,7 +6264,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/mozg/mozg-govorit-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -6524,7 +6525,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/pediatriya-akusherstvo-i-novorozhdennye",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -6785,7 +6786,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/pediatriya-akusherstvo-i-novorozhdennye/csp-2-kraniosakralnaya-terapiya-v-pediatrii-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -7046,7 +7047,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/pediatriya-akusherstvo-i-novorozhdennye/kraniosakralnaya-terapiya-v-pediatrii-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -7307,7 +7308,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/pediatriya-akusherstvo-i-novorozhdennye/kst-v-akusherstve-uroven-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -9818,7 +9819,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -10079,7 +10080,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/ispolzovanie-meridianov-v-kranio-sakralnoj-terapii-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -10340,7 +10341,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/ispolzovanie-meridianov-v-kranio-sakralnoj-terapii-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -10601,7 +10602,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/ispolzovanie-meridianov-v-kranio-sakralnoj-terapii-3",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -10862,7 +10863,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/ispolzovanie-meridianov-v-kranio-sakralnoj-terapii-4",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -11123,7 +11124,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/ispolzovanie-meridianov-v-kranio-sakralnoj-terapii-5",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -11384,7 +11385,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/raskruchivanie-meridianov-primenenie-principov-akupunktury-v-kraniosakralnoj-terapii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -11645,7 +11646,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/primenenie-principov-akupunktury/travma-i-energeticheskoe-telo",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -11906,7 +11907,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -12167,7 +12168,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/integraciya-protokolov-kst-energeticheskaya-kista-globalnaya-diagnostika-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -12428,7 +12429,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/kst-pogovorim-o-sluchayah-iz-praktiki-voprosy-i-otvety",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -12689,7 +12690,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/mezhseminarskaya-vstrecha-praktikum-dlya-specialistov-kst",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -12950,7 +12951,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/seminar-praktikum-dlya-specialistov-kraniosakralnoj-terapii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -13211,7 +13212,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/vebinar-kst-tehniki-lyogkogo-prikosnoveniya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -13472,7 +13473,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-apledzhera/vebinary-i-mezhseminarskie-vstrechi/vebinar-s-chego-nachinaetsya-kst",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -13994,7 +13995,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -14255,7 +14256,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki/centralnye-i-perifericheskie-svyazi",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -14516,7 +14517,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki/integrativnyj-podhod-k-travme",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -14777,7 +14778,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki/manipulyacii-na-kranialnyh-nervah",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -15038,7 +15039,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki/tehniki-raboty-na-perifericheskih-nervah-nizhnyaya-chast-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -15299,7 +15300,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/nevralnye-tehniki/tehniki-raboty-na-perifericheskih-nervah-verhnyaya-chast-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -15560,7 +15561,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/novyj-manualnyj-podhod-k-sustavam",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -15821,7 +15822,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/novyj-manualnyj-podhod-k-sustavam/nizhnie-konechnosti",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -16082,7 +16083,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/novyj-manualnyj-podhod-k-sustavam/pozvonochnik-i-taz",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -16343,7 +16344,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/novyj-manualnyj-podhod-k-sustavam/verhnie-konechnosti",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -17354,7 +17355,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/prodvinutye-visceralnye-tehniki",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -17615,7 +17616,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/prodvinutye-visceralnye-tehniki/visceralnye-komponenty-shei-i-grudnoj-kletki",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -17876,7 +17877,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/prodvinutye-visceralnye-tehniki/viscero-sosudistye-tehniki-nizhnyaya-chast-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -18137,7 +18138,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/specializirovannye-programmy",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -18398,7 +18399,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/specializirovannye-programmy/klinicheskij-razbor-pacientov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -18659,7 +18660,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/tehniki-vyslushivaniya",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -18920,7 +18921,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/tehniki-vyslushivaniya/integrativnyj-podhod-k-ocenke-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -19181,7 +19182,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -19442,7 +19443,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/bluzhdayushij-nerv-i-vegetativnaya-nervnaya-sistema",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -19703,7 +19704,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/bryushnaya-polost-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -19964,7 +19965,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/bryushnaya-polost-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -20225,7 +20226,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/grudnaya-kletka",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -20486,7 +20487,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/manualnaya-termoocenka-i-vvedenie-v-viscero-emocionalnuyu-sferu",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -20747,7 +20748,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/rasshirennye-visceralnye-manipulyacii-nejroendokrinnyj-podhod-k-bryushnoj-polosti",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -21008,7 +21009,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-barralya/visceralnye-tehniki/taz",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -21530,7 +21531,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -21791,7 +21792,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/bezopasnost-kak-bazovaya-potrebnost-cheloveka",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -22052,7 +22053,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/korrekciya-lozhnyh-ubezhdenij-dajmond-psihokineziologiya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -22313,7 +22314,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/korrekciya-patologicheskoj-aktivnosti-primitivnyh-refleksov-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -22574,7 +22575,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/korrekciya-patologicheskoj-aktivnosti-primitivnyh-refleksov-s-pozicii-prikladnoj-kineziologii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -22835,7 +22836,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/opredelenie-tipov-doshi-po-kristoferu-smitu",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -23096,7 +23097,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/sabotazh-eto-chashe-chem-vy-dumaete",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -23357,7 +23358,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/avtorskie-seminary-zharovoj-ls/strahi-i-fobii-fap",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -23618,7 +23619,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/korrekciya-strukturnyh-narushenij-osteoprakticheskimi-i-myshechno-energeticheskimi-tehnikami",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -23879,7 +23880,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/korrekciya-strukturnyh-narushenij-osteoprakticheskimi-i-myshechno-energeticheskimi-tehnikami/korrekciya-strukturnyh-narushenij-poyasnichnogo-grudnogo-otdelov-pozvonochnika-i-grudnoj-kletki",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -24140,7 +24141,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/korrekciya-strukturnyh-narushenij-osteoprakticheskimi-i-myshechno-energeticheskimi-tehnikami/korrekciya-strukturnyh-narushenij-shejnogo-otdela-pozvonochnika-pleche-lopatochnogo-regiona-i-verhnih-konechnostej",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -24401,7 +24402,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/korrekciya-strukturnyh-narushenij-osteoprakticheskimi-i-myshechno-energeticheskimi-tehnikami/korrekciya-strukturnyh-narushenij-tazovogo-regiona-i-nizhnih-konechnostej",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -24662,7 +24663,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/kurs-po-kitajskoj-medicine-s-pozicij-prikladnoj-kineziologii",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -24923,7 +24924,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/kurs-po-kitajskoj-medicine-s-pozicij-prikladnoj-kineziologii/meridiany-kitajskaya-klassicheskaya-medicina-s-pozicii-prikladnoj-kineziologii-i-nevrologii-nejro-tkm-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -25184,7 +25185,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/kurs-po-kitajskoj-medicine-s-pozicij-prikladnoj-kineziologii/meridiany-kitajskaya-klassicheskaya-medicina-s-pozicii-prikladnoj-kineziologii-i-nevrologii-nejro-tkm-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -25445,7 +25446,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/kurs-po-kitajskoj-medicine-s-pozicij-prikladnoj-kineziologii/meridiany-kitajskaya-klassicheskaya-medicina-s-pozicii-prikladnoj-kineziologii-i-nevrologii-nejro-tkm-3",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -25706,7 +25707,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -25967,7 +25968,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/karta-patologij",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -26228,7 +26229,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/kineziotejpirovanie-lica-i-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -26489,7 +26490,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/miofascialnyj-i-bukkalnyj-massazh-lica",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -26750,7 +26751,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/miofascialnyj-massazh-tela-armoplastika",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -27011,7 +27012,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/miofascialnyj-massazh-tela-zhenskij-massazh",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -27272,7 +27273,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/massazh/sistemnoe-primenenie-kineziologicheskogo-tejpirovaniya-lica-i-tela",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -27533,7 +27534,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/pereprogrammirovanie-nejroreceptornyh-zon-v-pk",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -27794,7 +27795,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/pereprogrammirovanie-nejroreceptornyh-zon-v-pk/seminar-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -28055,7 +28056,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/pereprogrammirovanie-nejroreceptornyh-zon-v-pk/seminar-1-prodvinutyj-uroven",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -28316,7 +28317,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/pereprogrammirovanie-nejroreceptornyh-zon-v-pk/seminar-2-srednij-uroven",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -28577,7 +28578,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/pereprogrammirovanie-nejroreceptornyh-zon-v-pk/seminar-4-nejropatii-s-pozicii-nejroreceptornyh-polej",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -28838,7 +28839,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -29099,7 +29100,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/disfunkciya-visochno-nizhnechelyustnogo-sustava-vnchs",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -29360,7 +29361,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/kineziologiya-uglevodnyj-obmen-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -29621,7 +29622,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/miofascialnye-cepi-i-ih-znachenie-v-rabote-kineziologa",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -29882,7 +29883,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/myshechnoe-testirovanie-vizualnoe-vyyavlenie-narushenij-oporno-dvigatelnoj-sistemy",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -30143,7 +30144,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/nejropsihokineziologiya-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -30404,7 +30405,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/nejropsihokineziologiya-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -30665,7 +30666,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/nejropsihokineziologiya-3",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -30926,7 +30927,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/postdiplomnye-programmy-po-prikladnoj-kineziologii/strukturnaya-sostavlyayushaya-treugolnika-zdorovya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -35437,7 +35438,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -35698,7 +35699,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya-dlya-fitnesa",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -35959,7 +35960,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya-dlya-fitnesa/bolevye-sindromy-i-rabota-s-nimi",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -36220,7 +36221,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya-dlya-fitnesa/diagnostika-prichin-oslableniya-myshc-i-algoritm-raboty-so-slabymi-myshcami",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -36481,7 +36482,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya-dlya-fitnesa/myshechnoe-testirovanie-mmt-podhody-k-diagnostike-i-algoritmy-raboty-s-myshcami",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -36742,7 +36743,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya-dlya-fitnesa/vnutrennie-organy-i-ih-vliyanie-na-myshcy",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -37003,7 +37004,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/funkcionalnye-narusheniya-biohimicheskih-processov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -37264,7 +37265,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/funkcionalnye-narusheniya-elektromagnitnyh-processov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -37525,7 +37526,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/funkcionalnye-narusheniya-emocionalnoj-sfery",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -37786,7 +37787,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/kraniosakralnaya-sistema",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -38047,7 +38048,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/osnovy-manualnogo-myshechnogo-testirovaniya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -38308,7 +38309,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/strukturnaya-sostavlyayushaya-treugolnika-zdorovya-obshie-diagnosticheskie-i-lechebnye-procedury",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -38569,7 +38570,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/strukturnaya-sostavlyayushaya-treugolnika-zdorovya-obshie-diagnosticheskie-i-lechebnye-procedury-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -38830,7 +38831,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/prikladnaya-kineziologiya/visceralnaya-terapiya-s-osnovami-prikladnoj-kineziologii-organov-grudnoj-i-bryushnoj-polostej-i-malogo-taza",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -39091,7 +39092,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -39352,7 +39353,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/antistressovaya-kineziologiya-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -39613,7 +39614,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/antistressovaya-kineziologiya-vvedenie-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -39874,7 +39875,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/energeticheskaya-sistema-cheloveka",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -40135,7 +40136,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/formirovanie-muzhskogo-i-zhenskogo-povedeniya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -40396,7 +40397,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/individualnye-osobennosti-cheloveka-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -40657,7 +40658,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/individualnye-osobennosti-cheloveka-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -40918,7 +40919,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/kak-dostich-izobiliya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -41179,7 +41180,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/kineziologiya-zdorovya-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -41440,7 +41441,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/kineziologiya-zdorovya-2",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -41701,7 +41702,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/proshenie",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -41962,7 +41963,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/revnost-zavist-otricanie-sebya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -42223,7 +42224,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/semejnye-otnosheniya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -42484,7 +42485,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/psihokineziologiya/slozhnye-formy-povedeniya",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -42745,7 +42746,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -43006,7 +43007,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/disfunkcii-yader-cherepno-mozgovyh-nervov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -43267,7 +43268,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/endokrinotoksichnost",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -43528,7 +43529,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/funkcionalnyj-podhod-ot-nejtralnosti-k-zdorovyu",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -43789,7 +43790,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/gelmintozy-nematodozy-cestodozy-trematodozy",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -44050,7 +44051,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/infekcii-i-psevdoinfekcii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -44311,7 +44312,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/infekcii-i-psevdoinfekcii-vvedenie-v-gelmintologiyu-nematody",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -44572,7 +44573,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/intensiv-dlya-prikladnyh-kineziologov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -44833,7 +44834,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/korrekciya-shramov",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -45094,7 +45095,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/osnovy-energeticheskoj-kineziologii-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -45355,7 +45356,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/rabota-s-chakrami-v-terapevticheskoj-telesnoj-praktike",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -45616,7 +45617,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/seminar-praktikum-znakomstvo-s-prikladnoj-kineziologiej",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -45877,7 +45878,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/telo-v-trevoge-put-k-vosstanovleniyu",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -46138,7 +46139,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/viscerotoksichnost-i-osnovy-detoksikacii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -46399,7 +46400,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/specializirovannye/voprosy-funkcionalnoj-biohimii-v-prikladnoj-kineziologii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -46660,7 +46661,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -46921,7 +46922,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk/pereprogrammirovanie-nejroreceptornyh-polej-p-dtr",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -47182,7 +47183,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk/tendinopatiya-zdorove-ruk-massazhista-i-ne-tolko",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -47443,7 +47444,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk/vebinar-endokrinotoksichnost-vneshnej-sredy",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -47704,7 +47705,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk/vebinar-nejro-tkm-diagnostika-meridianov-s-pozicii-sovremennoj-nevrologii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -47965,7 +47966,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vebinary-i-mezhseminarskie-vstrechi-ikpk/yadra-mozga-nevrologicheskij-podhod-k-diagnostike-i-funkcionalnoj-korrekcii",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -48226,7 +48227,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vibracionnaya-medicina",
       "placement": "after:#seminars",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -48487,7 +48488,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vibracionnaya-medicina/stimulyaciya-zhiznennoj-sily-kletki-1",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -48748,7 +48749,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/institut-klinicheskoy-prikladnoy-kineziologii/vibracionnaya-medicina/stimulyaciya-zhiznennoj-sily-kletki-prodvinutyj-uroven",
       "placement": "after:#seminar-schedule-title",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -50752,7 +50753,7 @@
       "slotId": "src:layouts/BaseLayout.astro:css-import:0:../styles/global.css",
       "route": "/oplata",
       "placement": "doc-order:7:link",
-      "identity": "link|href=/_astro/oplata.DzNJJDpt.css|rel=stylesheet",
+      "identity": "link|href=/_astro/global.lvKk-xWj.css|rel=stylesheet",
       "count": 1,
       "builds": [
         "production",
@@ -50763,7 +50764,7 @@
       "slotId": "src:layouts/TopNavLayout.astro:css-import:0:../styles/global.css",
       "route": "/oplata",
       "placement": "doc-order:8:link",
-      "identity": "link|href=/_astro/global.lvKk-xWj.css|rel=stylesheet",
+      "identity": "link|href=/_astro/oplata.DzNJJDpt.css|rel=stylesheet",
       "count": 1,
       "builds": [
         "production",
@@ -50784,7 +50785,7 @@
       "slotId": "src:components/ArticleCard.astro:L39:C1:style",
       "route": "/politika-konfidencialnosti",
       "placement": "doc-order:6:style",
-      "identity": "style|body:7a693cbce230f3a0",
+      "identity": "style|body:6848293766430a12",
       "count": 1,
       "builds": [
         "production",
@@ -51121,7 +51122,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/b",
       "placement": "after:#upcoming",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -51361,7 +51362,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/c",
       "placement": "after:#upcoming",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -51601,7 +51602,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/d",
       "placement": "after:#header-search-close",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -51881,7 +51882,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/editorial",
       "placement": "after:#header-search-close",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -52811,7 +52812,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/faculty",
       "placement": "after:#header-search-close",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -53941,7 +53942,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/preview/modular",
       "placement": "after:#upcoming",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -61650,7 +61651,7 @@
       ]
     },
     {
-      "slotId": "src:components/StartVisibility.astro:L1:C1:script",
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
       "route": "/raspisanie-i-tseny",
       "placement": "after:#header-search-close",
       "identity": "script|src=/_astro/StartVisibility.astro_astro_type_script_index_0_lang.BNXiiXit.js|type=module|body:e3b0c44298fc1c14",
@@ -119859,18 +119860,7 @@
       "slotId": "src:components/ArticleCard.astro:L39:C1:style",
       "route": "/svedeniya-ob-obrazovatelnoy-organizatsii",
       "placement": "doc-order:6:style",
-      "identity": "style|body:c1b194747cd0e7e0",
-      "count": 1,
-      "builds": [
-        "production",
-        "demo"
-      ]
-    },
-    {
-      "slotId": "src:components/articles/ArticleFilterBar.astro:L34:C1:style",
-      "route": "/svedeniya-ob-obrazovatelnoy-organizatsii",
-      "placement": "doc-order:8:style",
-      "identity": "style|body:b0b0a67a3cff9bcc",
+      "identity": "style|body:22a17fc539ca0226",
       "count": 1,
       "builds": [
         "production",
@@ -119979,6 +119969,28 @@
       "route": "/svedeniya-ob-obrazovatelnoy-organizatsii",
       "placement": "doc-order:4:link",
       "identity": "link|as=font|crossorigin=|href=/fonts/inter-cyrillic.woff2|rel=preload|type=font/woff2",
+      "count": 1,
+      "builds": [
+        "production",
+        "demo"
+      ]
+    },
+    {
+      "slotId": "src:components/home/sections/News.astro:L139:C1:script",
+      "route": "/svedeniya-ob-obrazovatelnoy-organizatsii",
+      "placement": "after:#clip0_519_2005",
+      "identity": "script|type=module|body:a3a39accb120afd5",
+      "count": 1,
+      "builds": [
+        "production",
+        "demo"
+      ]
+    },
+    {
+      "slotId": "src:components/institutes/InstituteProgramsSection.astro:L45:C1:style",
+      "route": "/svedeniya-ob-obrazovatelnoy-organizatsii",
+      "placement": "doc-order:8:style",
+      "identity": "style|body:79e72067e8d3aa53",
       "count": 1,
       "builds": [
         "production",
