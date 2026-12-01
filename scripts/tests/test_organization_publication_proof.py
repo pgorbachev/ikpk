@@ -209,7 +209,7 @@ class OrganizationOffhostProofTests(unittest.TestCase):
             "captureProof": capture_proof,
             "fingerprint": backup["snapshotFingerprint"],
             "content": {
-                "types": {"teachers": [{"id": 1, "name": "Teacher"}], "static_pages": [book]},
+                "types": {"teachers": [{"id": 1, "name": "Teacher", "hidden_from_listings": None}], "static_pages": [book]},
                 "media": [],
             },
         }
@@ -228,7 +228,7 @@ class OrganizationOffhostProofTests(unittest.TestCase):
         defaults = {
             "organization_sections": [],
             "privacy_previous_edition": None,
-            "show_privacy_previous_edition": True,
+            "show_privacy_previous_edition": None,
             "seller_name": None,
             "seller_inn": None,
             "seller_ogrnip": None,
