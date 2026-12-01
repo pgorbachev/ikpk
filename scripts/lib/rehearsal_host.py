@@ -76,7 +76,7 @@ SHA256_RE = re.compile(r"[a-f0-9]{64}\Z")
 MIGRATION_REVIEW_TRANSPORT_LIMIT = 64 * 1024 * 1024
 STAGING194_PAIRED_HELPER_IDENTITY_CAPABILITY = "paired-helper-identity-v1"
 HOST_HELPER_RUNTIME_MODULES = ("rehearsal_host.py", "rehearsal_state.py", "housekeeping_journal.py",
-                              "publication-remote.py")
+                              "publication-remote.py", "private_document_files.py")
 DESTINATION_LOCKED_ACTIONS = frozenset({
     "cms-update", "static-publish", "static-main", "static-main-recover",
     "recover", "restore", "finalize-recover", "cleanup-site",
