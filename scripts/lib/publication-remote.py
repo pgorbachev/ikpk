@@ -145,6 +145,79 @@ def valid_digest(value):
     return value
 
 
+def canonical_pdf_route(value):
+    require(isinstance(value, str) and value.startswith("/") and not value.startswith("//"),
+            "managed PDF route must be an absolute local path")
+    require("?" not in value and "#" not in value and "\\" not in value and "%" not in value,
+            "managed PDF route contains query, fragment, escape, or traversal syntax")
+    parts = value[1:].split("/")
+    require(parts and all(part not in ("", ".", "..") for part in parts),
+            "managed PDF route is not canonical")
+    require(all(re.fullmatch(r"[A-Za-z0-9._~-]+", part) for part in parts),
+            "managed PDF route contains unsupported path characters")
+    require(parts[-1].lower().endswith(".pdf"), "managed PDF route must name a PDF")
+    return value[1:]
+
+
+def managed_pdf_manifest(release):
+    path = os.path.join(release, ".ikpk-managed-pdfs.json")
+    if not os.path.lexists(path):
+        return None
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= 1024 * 1024,
+                "managed PDF manifest is not a bounded regular file")
+        raw = source.read(1024 * 1024 + 1)
+    require(len(raw) <= 1024 * 1024, "managed PDF manifest exceeds limit")
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise Refusal("invalid managed PDF manifest JSON") from error
+    require(isinstance(manifest, dict) and set(manifest) == {"version", "active", "offerUrl"}
+            and type(manifest["version"]) is int and manifest["version"] == 1
+            and isinstance(manifest["active"], list) and manifest["active"],
+            "invalid managed PDF manifest shape")
+    urls = set()
+    routes = set()
+    for item in manifest["active"]:
+        require(isinstance(item, dict) and set(item) == {"url", "sha256", "aliases"}
+                and isinstance(item["aliases"], list), "invalid managed PDF entry")
+        url = item["url"]
+        relative = canonical_pdf_route(url)
+        require(url not in urls and relative not in routes, "duplicate managed PDF URL")
+        urls.add(url)
+        routes.add(relative)
+        valid_digest(item["sha256"])
+        for alias in item["aliases"]:
+            alias_relative = canonical_pdf_route(alias)
+            require(alias not in urls and alias_relative not in routes,
+                    "duplicate managed PDF alias")
+            urls.add(alias)
+            routes.add(alias_relative)
+    require(isinstance(manifest["offerUrl"], str) and manifest["offerUrl"] in
+            {item["url"] for item in manifest["active"]},
+            "signed offer URL is not an active managed PDF")
+    for item in manifest["active"]:
+        relative = canonical_pdf_route(item["url"])
+        file_path = member_path(release, relative)
+        try:
+            file_fd = os.open(file_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as error:
+            raise Refusal("managed PDF route file is missing or unreadable") from error
+        with os.fdopen(file_fd, "rb") as source:
+            info = os.fstat(source.fileno())
+            require(stat.S_ISREG(info.st_mode), "managed PDF route is not a regular file")
+            digest = hashlib.sha256()
+            while True:
+                block = source.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+        require(digest.hexdigest() == item["sha256"], "managed PDF file digest mismatch")
+    return manifest
+
+
 def member_path(root, name):
     require(isinstance(name, str) and name and not name.startswith("/") and "\\" not in name and "\0" not in name,
             "invalid relative release path")
@@ -651,6 +724,21 @@ class PublicationSession:
         require(tree_digest(release) == operation["treeDigest"], "remote tree digest mismatch")
         return release
 
+    def validate_managed_pdf_admission(self, candidate):
+        manifest = managed_pdf_manifest(candidate)
+        if manifest is not None:
+            return
+        current = self.current_identity()
+        if current is None:
+            return
+        active_release = os.path.realpath(self.current)
+        require(os.path.dirname(active_release) == os.path.realpath(self.releases),
+                "current release is outside the retained release directory")
+        active_id = valid_id(os.path.basename(active_release))
+        require(active_release == self.release(active_id), "invalid active release path")
+        require(managed_pdf_manifest(active_release) is None,
+                "managed PDF manifest required after managed routes were activated")
+
     def active_is(self, operation):
         require(os.path.islink(self.current), "current release missing or invalid")
         require(os.path.realpath(self.current) == self.release(operation["releaseId"]), "current release mismatch")
@@ -717,6 +805,7 @@ class PublicationSession:
         expected = command.get("expectedDigest") if command.get("rollback") else self.staged.get(operation["releaseId"])
         require(expected == operation["treeDigest"], "release not staged or operation digest mismatch")
         release = self.verify_release(operation)
+        self.validate_managed_pdf_admission(release)
         redirects = None
         if "redirectsPath" in command:
             require(command["redirectsPath"] == "deploy/nginx-redirects.conf", "invalid redirect artifact path")
