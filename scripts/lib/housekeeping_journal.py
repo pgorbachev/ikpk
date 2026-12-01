@@ -208,7 +208,7 @@ def validate_journal_history(rows):
                             for item in directories)):
                     raise ValueError('invalid paired PDF directory protection')
                 state['pdf_directories'] = row
-            elif record == 'paired-static-switch-intent' and phase in ('start', 'bundle') and not state.get('switch_intent'):
+            elif record == 'paired-static-switch-intent' and phase == 'start' and not state.get('switch_intent'):
                 candidate = _path(row.get('candidateStaticPath'))
                 digest = row.get('staticTreeSha256')
                 routes = row.get('retiredManagedPdfRoutes')

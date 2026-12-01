@@ -185,6 +185,9 @@ class RehearsalStateTests(unittest.TestCase):
         unobserved_switch = rows[:4] + [rows[5], rows[7]]
         with self.assertRaisesRegex(ValueError, "switch|bundle"):
             validate_journal_history(unobserved_switch)
+        late_intent = [rows[0], rows[5], rows[3], rows[4], rows[7]]
+        with self.assertRaisesRegex(ValueError, "invalid paired sequence"):
+            validate_journal_history(late_intent)
 
     def test_paired_recovery_tail_after_switch_intent_and_switched_retry_is_valid(self):
         op = "paired-recovery-tail"
