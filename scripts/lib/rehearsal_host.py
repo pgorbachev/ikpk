@@ -4993,6 +4993,100 @@ def _migration_review_arguments(config: dict[str, Any], operation_root: Path, op
     return result
 
 
+def _store_organization_seed(operation_root: Path, user: Any, binding: dict[str, Any], operation_id: str) -> Path:
+    if (not isinstance(binding, dict) or set(binding) != {"seedSha256", "archiveSha256", "archiveBase64"}
+            or not SHA256_RE.fullmatch(str(binding["seedSha256"]))
+            or not SHA256_RE.fullmatch(str(binding["archiveSha256"]))):
+        raise HostFailure("organization seed archive binding is invalid")
+    if not operation_root.is_dir() or operation_root.resolve(strict=True) != operation_root:
+        raise HostFailure("organization seed operation directory is unsafe")
+    try:
+        data = base64.b64decode(binding["archiveBase64"], validate=True)
+        if sha256_file_bytes(data) != binding["archiveSha256"]:
+            raise HostFailure("organization seed archive differs from the admitted digest")
+        files = {}
+        total = 0
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            for member in archive:
+                name = member.name
+                pdf_match = re.fullmatch(r"pdfs/([a-f0-9]{64})\.pdf", name)
+                if (not member.isfile() or name in files or (name != "seed.json" and not pdf_match)
+                        or not 1 <= member.size <= (4 if name == "seed.json" else 10) * 1024 * 1024):
+                    raise HostFailure("organization seed archive has an invalid or repeated member")
+                total += member.size
+                if total > MIGRATION_REVIEW_TRANSPORT_LIMIT:
+                    raise HostFailure("organization seed archive is too large when expanded")
+                stream = archive.extractfile(member)
+                if stream is None:
+                    raise HostFailure("organization seed archive member is unreadable")
+                payload = stream.read(member.size + 1)
+                if (len(payload) != member.size or
+                        sha256_file_bytes(payload) != (pdf_match[1] if pdf_match else binding["seedSha256"]) or
+                        (pdf_match and not payload.startswith(b"%PDF-"))):
+                    raise HostFailure("organization seed archive member differs from the admitted bytes")
+                files[name] = payload
+        manifest = json.loads(files.get("seed.json", b""))
+        if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
+                or manifest.get("operationId") != operation_id or not isinstance(manifest.get("documents"), list)
+                or not manifest["documents"]):
+            raise HostFailure("organization seed manifest does not describe this operation and its PDFs")
+        reviewed = {"seed.json"}
+        for document in manifest["documents"]:
+            digest = document.get("sha256") if isinstance(document, dict) else None
+            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest) or document.get("file") != f"pdfs/{digest}.pdf":
+                raise HostFailure("organization seed archive has an invalid document member reference")
+            reviewed.add(document["file"])
+        if set(files) != reviewed:
+            raise HostFailure("organization seed archive members differ from the admitted inventory")
+    except (OSError, ValueError, tarfile.TarError, TypeError) as error:
+        raise HostFailure(f"organization seed archive is invalid: {error}") from error
+
+    selected = operation_root / "organization-seed"
+    if os.path.lexists(selected):
+        info = selected.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != user.pw_uid or stat.S_IMODE(info.st_mode) != 0o700
+                or selected.resolve(strict=True) != selected):
+            raise HostFailure("existing organization seed directory is unsafe")
+        for name, payload in files.items():
+            path = selected / name
+            info = path.lstat()
+            if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != user.pw_uid or path.read_bytes() != payload):
+                raise HostFailure("existing organization seed differs from the admitted bytes")
+        return selected
+
+    temporary = Path(tempfile.mkdtemp(prefix=".organization-seed-", dir=operation_root))
+    try:
+        (temporary / "pdfs").mkdir(mode=0o700)
+        for name, payload in files.items():
+            path = temporary / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                if os.geteuid() == 0:
+                    os.fchown(handle.fileno(), user.pw_uid, user.pw_gid)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+        for directory in (temporary / "pdfs", temporary):
+            if os.geteuid() == 0:
+                os.chown(directory, user.pw_uid, user.pw_gid)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        os.rename(temporary, selected)
+        fd = os.open(operation_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return selected
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+
+
 def _effective_migration_reviews(controls: list[dict], receipt_path: Path, current: Optional[dict] = None) -> list[dict]:
     """Submitted reviews may be corrected only before a runner binding exists."""
     receipt = json.loads(_cohort_file(receipt_path)) if receipt_path.exists() else {}
@@ -5475,7 +5569,8 @@ def _capture_migration_pause(root: Path, operation_id: str, source_sha: str, *, 
 def _install_migrated_database(config: dict[str, Any], source_root: Path, operation_id: str,
                                old_cms_root: Path, *, review_controls: Optional[list[dict]] = None,
                                provenance: Optional[dict] = None, current_review: Optional[dict] = None,
-                               inherited_cohort: Optional[dict] = None, inherited_result: Optional[dict] = None) -> tuple[Path, Path, str] | dict:
+                               inherited_cohort: Optional[dict] = None, inherited_result: Optional[dict] = None,
+                               organization_seed: Optional[dict] = None) -> tuple[Path, Path, str] | dict:
     live = Path(config["cmsDatabase"]).resolve(strict=True)
     _source, artifact_dir, dependencies = _validate_prepared_cms_candidate(config, source_root, operation_id, provenance)
     operation_root = artifact_dir.parent
@@ -5509,7 +5604,18 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
                        "--proof-artifact-sha256", proof["payloadSha256"]]
         if current_review is not None:
             common += _migration_review_arguments(config, operation_root, operation_id, proof["sourceSha"], current_review)
-    prepared = _run_as_cms(config, execution_artifact, [config.get("nodeBinary", "/usr/bin/node"), str(runner), "prepare", *common], timeout=3600, read_only_path=[execution_artifact, dependencies])
+    read_only_paths = [execution_artifact, dependencies]
+    extra = {}
+    if organization_seed:
+        seed_dir = operation_root / "organization-seed"
+        seed_sha = organization_seed["seedSha256"]
+        if (seed_dir.is_symlink() or not seed_dir.is_dir() or (seed_dir / "seed.json").is_symlink()
+                or sha256_file(seed_dir / "seed.json") != seed_sha):
+            raise HostFailure("stored organization seed differs from the admitted manifest")
+        common += ["--organization-seed-dir", str(seed_dir), "--organization-seed-sha256", seed_sha]
+        read_only_paths.append(seed_dir)
+        extra["environment"] = {"IKPK_PRIVATE_DOCUMENTS_ROOT": str(live.parent / LIVE_DIRECTORY)}
+    prepared = _run_as_cms(config, execution_artifact, [config.get("nodeBinary", "/usr/bin/node"), str(runner), "prepare", *common], timeout=3600, read_only_path=read_only_paths, **extra)
     try:
         preparation = json.loads(prepared)
     except ValueError as error:
@@ -5561,6 +5667,11 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
         raise HostFailure("migration runner returned malformed status JSON") from error
     if report.get("phase") != "prepared" or report.get("passed") is False:
         raise HostFailure("CMS migration prepare/audit did not pass")
+    if organization_seed:
+        recorded = json.loads(_cohort_file(receipt)).get("organizationSeed")
+        if (not isinstance(recorded, dict) or recorded.get("operationId") != operation_id
+                or recorded.get("seedSha256") != organization_seed["seedSha256"]):
+            raise HostFailure("CMS migration receipt did not bind the admitted organization seed")
     uploads_root = _configure_candidate_uploads(config, artifact_dir)
     import sqlite3
     _assert_no_database_handles(candidate)
@@ -7392,7 +7503,12 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
     if profile == "staging194":
         _preflight_staging194_source(config, source_root, sha, op)
     old_cms_root = Path(start["oldPair"]["cmsPath"])
-    receipt_path = _cms_artifact_path(source_root, op).parent / "receipt.json"
+    operation_root = _cms_artifact_path(source_root, op).parent
+    receipt_path = operation_root / "receipt.json"
+    organization_bindings = [row for row in state._operation_rows(op) if row.get("record") == "organization-seed-admitted"]
+    if len(organization_bindings) > 1 or any(row.get("sourceSha") != sha for row in organization_bindings):
+        raise HostFailure("organization seed journal binds a different or ambiguous source")
+    organization_seed = organization_bindings[0] if organization_bindings else None
     submissions = [row["control"] for row in state._operation_rows(op) if row.get("record") in ("migration-review-admitted", "migration-review-submitted")]
     review_controls = _effective_migration_reviews(submissions, receipt_path)
     inherited_cohort = _admit_inherited_seminar_cohort(config, old_cms_root) if "seminarProofArtifact" in provenance else None
@@ -7409,21 +7525,38 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
             control = json.loads(raw)
         except ValueError as error:
             raise HostFailure("migration review transport is not JSON") from error
-        _migration_review_arguments(config, _cms_artifact_path(source_root, op).parent, op, sha, control)
-        if inherited_cohort is not None:
-            raise HostFailure("inherited cohort cannot accept replacement migration reviews")
-        review_controls = _effective_migration_reviews(submissions, receipt_path, control)
-        if control not in submissions:
-            state._append({"version": 1, "record": "migration-review-submitted", "operationId": op, "sourceSha": sha, "control": control})
+        if not isinstance(control, dict) or control.get("operationId") != op or control.get("sourceSha") != sha:
+            raise HostFailure("migration review transport belongs to a different operation")
+        seed_binding = control.pop("organizationSeed", None)
+        if seed_binding is not None:
+            if profile not in ("staging194", "production-paired"):
+                raise HostFailure("organization seed is restricted to the approved paired publication profiles")
+            if organization_seed and organization_seed["seedSha256"] != seed_binding.get("seedSha256"):
+                raise HostFailure("cannot replace an admitted organization seed")
+            _store_organization_seed(operation_root, pwd.getpwnam(config["cmsUser"]), seed_binding, op)
+            if not organization_seed:
+                organization_seed = {"version": 1, "record": "organization-seed-admitted", "operationId": op,
+                                     "sourceSha": sha, "seedSha256": seed_binding["seedSha256"]}
+                state._append(organization_seed)
+        if set(control) != {"operationId", "sourceSha"}:
+            _migration_review_arguments(config, operation_root, op, sha, control)
+            if inherited_cohort is not None:
+                raise HostFailure("inherited cohort cannot accept replacement migration reviews")
+            review_controls = _effective_migration_reviews(submissions, receipt_path, control)
+            if control not in submissions:
+                state._append({"version": 1, "record": "migration-review-submitted", "operationId": op, "sourceSha": sha, "control": control})
+        else:
+            control = None
     attempt = None
     if "seminarProofArtifact" in provenance:
         attempt = uuid.uuid4().hex
         state._append({"version": 1, "record": "migration-attempt-started", "operationId": op,
                        "sourceSha": sha, "attempt": attempt})
+    migration_options = {"organization_seed": organization_seed} if organization_seed else {}
     if "seminarProofArtifact" in provenance:
-        migrated = _install_migrated_database(config, source_root, op, old_cms_root, review_controls=review_controls, provenance=provenance, current_review=control, inherited_cohort=inherited_cohort, inherited_result=inherited_result)
+        migrated = _install_migrated_database(config, source_root, op, old_cms_root, review_controls=review_controls, provenance=provenance, current_review=control, inherited_cohort=inherited_cohort, inherited_result=inherited_result, **migration_options)
     else:
-        migrated = _install_migrated_database(config, source_root, op, old_cms_root, provenance=provenance)
+        migrated = _install_migrated_database(config, source_root, op, old_cms_root, provenance=provenance, **migration_options)
     if isinstance(migrated, dict):
         if attempt is None:
             raise HostFailure("migration pause lacks an attempt")

@@ -733,6 +733,50 @@ def migration_review_payload(path: Optional[str], digest: Optional[str], sha: st
     return payload
 
 
+def organization_seed_payload(directory: Path, expected_digest: str, operation_id: str) -> dict:
+    if not directory.is_absolute() or directory.resolve(strict=True) != directory or not directory.is_dir():
+        raise Refusal("organization seed directory must be an absolute real directory")
+    seed = directory / "seed.json"
+    if seed.is_symlink() or not seed.is_file() or seed.stat().st_size > 4 * 1024 * 1024:
+        raise Refusal("organization seed manifest is missing or oversized")
+    raw = seed.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise Refusal("organization seed manifest differs from the independently supplied digest")
+    try:
+        manifest = json.loads(raw)
+    except ValueError as error:
+        raise Refusal("organization seed manifest is not JSON") from error
+    if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
+            or manifest.get("operationId") != operation_id or not isinstance(manifest.get("documents"), list)
+            or not manifest["documents"]):
+        raise Refusal("organization seed manifest has the wrong operation or document inventory")
+    files = {"seed.json": raw}
+    for document in manifest["documents"]:
+        digest = document.get("sha256") if isinstance(document, dict) else None
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise Refusal("organization seed has an invalid document digest")
+        name = f"pdfs/{digest}.pdf"
+        file = directory / name
+        if (document.get("file") != name or file.resolve(strict=True) != file or not file.is_file()
+                or not 5 <= file.stat().st_size <= 10 * 1024 * 1024):
+            raise Refusal("organization seed references an unsafe PDF file")
+        if name not in files:
+            pdf = file.read_bytes()
+            if not pdf.startswith(b"%PDF-") or hashlib.sha256(pdf).hexdigest() != digest:
+                raise Refusal("organization seed PDF differs from its manifest digest")
+            files[name] = pdf
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, payload in sorted(files.items()):
+            info = tarfile.TarInfo(name)
+            info.mode = 0o600
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+    payload = buffer.getvalue()
+    return {"seedSha256": expected_digest, "archiveSha256": hashlib.sha256(payload).hexdigest(),
+            "archiveBase64": base64.b64encode(payload).decode("ascii")}
+
+
 def make_archive(sha: str, provenance: dict, *, cms_artifact: Optional[bytes] = None, seminar_proof: Optional[bytes] = None) -> tuple[bytes, str]:
     source = capture_bytes(["git", "archive", "--format=tar", sha])
     tar_buffer = io.BytesIO(source)
@@ -2756,6 +2800,17 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
     if args.command == "cms-update":
         review_payload = migration_review_payload(getattr(args, "migration_review", None),
             getattr(args, "migration_review_sha256", None), getattr(args, "source_sha", None), args.operation_id)
+        seed_dir = getattr(args, "organization_seed_dir", None)
+        seed_sha = getattr(args, "organization_seed_sha256", None)
+        if seed_dir is not None or seed_sha is not None:
+            if (profile not in ("staging194", "production-paired") or not seed_dir
+                    or not re.fullmatch(r"[a-f0-9]{64}", seed_sha or "") or not SHA.fullmatch(args.source_sha or "")):
+                raise Refusal("organization seed requires the explicit paired operation, source SHA, directory and digest")
+            combined = json.loads(review_payload) if review_payload else {"operationId": args.operation_id, "sourceSha": args.source_sha}
+            combined["organizationSeed"] = organization_seed_payload(Path(seed_dir), seed_sha, args.operation_id)
+            review_payload = json.dumps(combined, sort_keys=True, separators=(",", ":")).encode()
+            if len(review_payload) > MIGRATION_REVIEW_TRANSPORT_LIMIT:
+                raise Refusal("organization seed exceeds the paired migration transport limit")
     automatic_static_capacity = profile == "production-static" and args.command == "static-main"
     helper_install_capacity = install_host_helper and profile == "staging194"
     if args.command == "space-preflight" or automatic_static_capacity or helper_install_capacity:
@@ -3159,6 +3214,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--seminar-proof-sha256")
             command.add_argument("--migration-review")
             command.add_argument("--migration-review-sha256")
+            command.add_argument("--organization-seed-dir")
+            command.add_argument("--organization-seed-sha256")
         if action == "space-preflight":
             command.add_argument("--for", dest="preflight_for", required=True,
                                  choices=("cms-update", "static-main"))
