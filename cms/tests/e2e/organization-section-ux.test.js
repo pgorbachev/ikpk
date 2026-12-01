@@ -11,6 +11,7 @@ const cmsRoot = path.join(import.meta.dirname, '../..');
 const require = createRequire(import.meta.url);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-section-ux-'));
 const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
+const organizationLabel = 'Сведения об образовательной организации';
 let app, browser, base;
 const email = 'org-section-super-admin@example.invalid';
 const password = 'Organization-section-super-admin-password-2026';
@@ -43,7 +44,10 @@ before(async () => {
     body: 'Вводный текст', seo: { seo_title: 'Сведения SEO', seo_description: 'Описание сведений' },
     organization_sections: [
       { anchor: 'about', title: 'Основные сведения', kind: 'basic', visible: true, body: '', details: [{ label: 'Адрес', value: 'Санкт-Петербург' }] },
-      { anchor: 'education', title: 'Образование', kind: 'education', visible: true, body: '', programs: [{ name: 'Психология', duration: '1 год', format: 'Очно' }] },
+      { anchor: 'education', title: 'Образование', kind: 'education', visible: true, body: '', programs: [
+        { name: 'Психология', duration: '1 год', format: 'Очно' },
+        { name: 'Психология', duration: '2 года', format: 'Заочно' },
+      ] },
     ],
   } });
   await pages.create({ status: 'published', data: {
@@ -75,7 +79,7 @@ async function login() {
 async function openOrganization(page) {
   await page.goto(`${base}/admin/content-manager/collection-types/site-organization-pages`);
   await page.getByRole('heading', { name: 'Сведения и политика' }).waitFor();
-  await choosePage(page, organizationSlug, 'Сведения об организации');
+  await choosePage(page, organizationSlug, organizationLabel);
   await page.getByText('Основные сведения', { exact: true }).first().waitFor();
 }
 
@@ -166,9 +170,82 @@ test('switching to policy confirms discarding edits, cancel keeps draft and publ
     assert.match(confirmation, /несохран|изменени|правк/i, 'switching pages asks before discarding unsaved edits');
     const selector = page.getByRole('combobox', { name: 'Страница' });
     const selected = await selector.evaluate((element) => element.tagName === 'SELECT' ? element.value : element.textContent);
-    assert.match(selected, /Сведения об организации/, 'cancel leaves the organization page selected');
+    assert.ok([organizationSlug, organizationLabel].includes(selected?.trim()), 'cancel leaves the organization page selected');
     assert.equal(await title.inputValue(), 'Несохранённое название', 'cancel leaves the section edit intact');
   } finally { await page.close(); }
+});
+
+test('program fields open individually and a filtered PDF can be attached', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await page.route('**/admin/organization-pages', async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.documents = [
+        { id: 11, name: 'Лицензия', purpose: 'general', activeVersionId: 21 },
+        { id: 12, name: 'Лицензия', purpose: 'general', activeVersionId: 22 },
+        { id: 13, name: 'Устав', purpose: 'general', activeVersionId: 23 },
+      ];
+      await route.fulfill({ response, json: data });
+    });
+    await openOrganization(page);
+    await page.getByRole('button', { name: 'Редактировать', exact: true }).nth(1).click();
+    const duration = page.getByRole('textbox', { name: 'Срок или объём обучения' });
+    assert.equal(await duration.count(), 0);
+    await page.getByRole('button', { name: /Редактировать программу: Психология.*2 года/ }).click();
+    assert.equal(await duration.inputValue(), '2 года');
+    await page.getByRole('button', { name: /Редактировать программу: Психология.*1 год/ }).click();
+    assert.equal(await duration.count(), 1);
+    assert.equal(await duration.inputValue(), '1 год');
+
+    await page.getByRole('textbox', { name: 'Фильтр документов' }).fill('лицензия');
+    const picker = page.getByRole('combobox', { name: 'Привязать PDF из документов' });
+    await picker.click();
+    assert.equal(await page.getByRole('option', { name: /Лицензия.*документ №/ }).count(), 2);
+    assert.equal(await page.getByRole('option', { name: /Устав/ }).count(), 0);
+    const selected = page.getByRole('option', { name: /Лицензия.*документ №12/ });
+    await selected.click();
+    await page.getByText('Лицензия · документ №12', { exact: true }).waitFor();
+    await picker.click();
+    assert.equal(await selected.count(), 0);
+  } finally { await page.close(); }
+});
+
+test('reloading after a conflict prevents further edits until the draft arrives', { timeout: 360_000 }, async () => {
+  const page = await login();
+  let releaseReload = () => {};
+  try {
+    await openOrganization(page);
+    const title = await inputByValue(page, 'Сведения об организации');
+    await title.fill('Несохранённые сведения');
+    await page.route(`**/admin/organization-pages/${organizationSlug}/draft`, (route) => route.fulfill({
+      status: 409,
+      json: { error: { message: 'Страница уже изменилась. Загрузите актуальные значения.' } },
+    }), { times: 1 });
+    await page.getByRole('button', { name: /сохранить черновик/i }).click();
+    const reload = page.getByRole('button', { name: 'Загрузить актуальные значения' });
+    await reload.waitFor();
+    const paused = new Promise((resolve) => { releaseReload = resolve; });
+    await page.route('**/admin/organization-pages', async (route) => {
+      await paused;
+      await route.continue();
+    }, { times: 1 });
+    page.once('dialog', (dialog) => dialog.accept());
+    const requested = page.waitForRequest((request) => request.url().endsWith('/admin/organization-pages'));
+    await reload.click();
+    await requested;
+    assert.equal(await title.isDisabled(), true);
+    assert.equal(await page.getByRole('combobox', { name: 'Страница' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /сохранить черновик/i }).isDisabled(), true);
+    releaseReload();
+    await page.waitForFunction(() => {
+      const field = document.getElementById('page-title');
+      return field?.value === 'Сведения об организации' && !field.disabled;
+    });
+  } finally {
+    releaseReload();
+    await page.close();
+  }
 });
 
 test('saving and publishing still use the organization page draft endpoints', { timeout: 360_000 }, async () => {
