@@ -42,7 +42,10 @@ def _migration(current: Path, template: Path) -> tuple[dict, bool]:
             and "cmsEnvironmentFile" in expected and "cmsEnvironmentFile" not in normalized):
         normalized["cmsEnvironmentFile"] = expected["cmsEnvironmentFile"]
         changed = True
-    if normalized != expected and not _preserves_existing_payment_probe(actual, expected, normalized):
+    comparable = normalized
+    if "profile" not in expected and normalized.get("profile") == "staging194":
+        comparable = {key: value for key, value in normalized.items() if key != "profile"}
+    if comparable != expected and not _preserves_existing_payment_probe(actual, expected, normalized):
         raise ValueError("existing rehearsal config has unrelated differences; refusing migration")
     return normalized, changed
 

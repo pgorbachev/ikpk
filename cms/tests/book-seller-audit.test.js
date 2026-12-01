@@ -197,10 +197,11 @@ test('independent audit accepts both exact historical book hashes on the exact o
   await assert.rejects(verify(sha('unlisted historical book helper')), /book Page migration history is not bound to the verified source lineage/);
 });
 
-test('a valid inherited book ledger preserves editorial text and SEO independently of documentId', async () => {
+test('a later release preserves the migrated organization schema, historical data steps, and editorial changes', async () => {
   const sourceDbPath = join(dir, 'inherited-source.db'), candidateDbPath = join(dir, 'inherited-candidate.db');
   fixture(sourceDbPath);
-  const step = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url), 'utf8')).steps.find(({ id }) => id === 'book-seller-page-v1');
+  const { steps } = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url), 'utf8'));
+  const step = steps.find(({ id }) => id === 'book-seller-page-v1');
   const manifestPath = join(dir, 'inherited-book-plan.json');
   writeFileSync(manifestPath, JSON.stringify({ version: 1, steps: [step] }) + '\n');
   const plan = { manifestPath, planSha256: sha(readFileSync(manifestPath)), steps: [step] };
@@ -215,6 +216,13 @@ test('a valid inherited book ledger preserves editorial text and SEO independent
   source.prepare('INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,1)')
     .run(binding.lineage, binding.operation, step.id, step.sha256,
       JSON.stringify({ createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 }));
+  for (const id of ['organization-content-seed-v1', 'book-seller-normalize-v1']) {
+    const optional = steps.find((entry) => entry.id === id);
+    source.prepare('INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,1)')
+      .run(binding.lineage, binding.operation, id, optional.sha256, JSON.stringify({ applied: true }));
+  }
+  addOrganizationFields(source);
+  source.exec('ALTER TABLE pages ADD COLUMN organization_seed_sha_256 varchar(255); ALTER TABLE pages ADD COLUMN privacy_seed_sha_256 varchar(255)');
   // Later releases inherit both Open Graph columns and the unchanged Strapi schema snapshot.
   source.exec('ALTER TABLE components_shared_seos ADD COLUMN og_title varchar(255); ALTER TABLE components_shared_seos ADD COLUMN og_description TEXT');
   source.exec('CREATE TABLE strapi_database_schema (id INTEGER PRIMARY KEY, schema TEXT, hash TEXT, time INTEGER)');
@@ -249,6 +257,13 @@ test('a valid inherited book ledger preserves editorial text and SEO independent
   const rejected = audit();
   assert.equal(rejected.passed, false);
   assert.ok(rejected.differences.some(({ table, kind }) => table === 'pages' && kind === 'row-content'));
+  const badLedger = new Database(candidateDbPath);
+  badLedger.prepare('UPDATE pages SET body=? WHERE id=72').run('Опубликовано редактором');
+  badLedger.prepare('DELETE FROM ikpk_data_migration_history WHERE step_id=?').run('organization-content-seed-v1');
+  badLedger.close();
+  const missingHistory = audit();
+  assert.equal(missingHistory.passed, false);
+  assert.ok(missingHistory.differences.some(({ table }) => table === 'ikpk_data_migration_history'));
 });
 
 test('independent audit rejects extra or missing Page columns even when both databases match', async () => {

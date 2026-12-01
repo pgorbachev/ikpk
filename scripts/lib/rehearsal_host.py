@@ -3022,7 +3022,7 @@ def _paired_pdf_directory_record(state: RehearsalState, operation_id: str) -> Op
 
 def _prepare_paired_pdf_directories(config: dict[str, Any], state: RehearsalState,
                                      operation_id: str, candidate: Path, digest: str) -> None:
-    if config.get("profile") not in ("staging194", "production-paired"):
+    if config.get("profile", "staging194") not in ("staging194", "production-paired"):
         return
     session = _static_main_managed_pdf_session(config)
     if session.managed_pdf_manifest(str(candidate)) is None:
@@ -3082,7 +3082,7 @@ def _paired_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, re
 
 
 def _admit_paired_managed_pdf_candidate(config: dict[str, Any], candidate: Path, digest: str, *, reconcile: bool = True):
-    if config.get("profile") not in ("staging194", "production-paired"):
+    if config.get("profile", "staging194") not in ("staging194", "production-paired"):
         return None, None
     session = _static_main_managed_pdf_session(config)
     try:
@@ -3118,7 +3118,7 @@ def _assert_paired_automatic_rollback_pdf_compatible(config: dict[str, Any], can
 
 
 def _finish_paired_managed_pdf_commit(config: dict[str, Any], candidate: Path, digest: str):
-    if (config.get("profile") not in ("staging194", "production-paired")
+    if (config.get("profile", "staging194") not in ("staging194", "production-paired")
             or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
         return None
     session = _static_main_managed_pdf_session(config)
@@ -3133,7 +3133,7 @@ def _finish_paired_managed_pdf_commit(config: dict[str, Any], candidate: Path, d
 
 
 def _reconcile_paired_managed_pdf_state(config: dict[str, Any]) -> None:
-    if (config.get("profile") not in ("staging194", "production-paired")
+    if (config.get("profile", "staging194") not in ("staging194", "production-paired")
             or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
         return
     session = _static_main_managed_pdf_session(config)
@@ -9541,7 +9541,7 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
     if not start:
         raise HostFailure("operation has no journaled old pair")
     old_pair = _effective_old_pair(state, operation_id)
-    if (config.get("profile") in ("staging194", "production-paired")
+    if (config.get("profile", "staging194") in ("staging194", "production-paired")
             and {"staticReleaseRoot", "currentStatic"}.issubset(config)
             and isinstance(old_pair.get("staticPath"), str)):
         current_static = _current_target(Path(config["currentStatic"]))
@@ -9614,7 +9614,7 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
         old_static = _current_target(Path(config["currentStatic"]))
         if _tree_sha256(old_static) != old_pair["staticTreeSha256"]:
             raise HostFailure("restored static pointer does not identify the recorded old bytes")
-        if config.get("profile") in ("staging194", "production-paired"):
+        if config.get("profile", "staging194") in ("staging194", "production-paired"):
             _finish_paired_managed_pdf_commit(config, old_static, old_pair["staticTreeSha256"])
             _restore_paired_pdf_directories(config, state, operation_id, old_static)
         if config.get("profile") == "production-paired":

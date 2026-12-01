@@ -19,6 +19,7 @@ function readOrganizationModelSchema(model) {
 }
 const HASH = /^[a-f0-9]{64}$/;
 const RUNNER_TABLES = new Set(['ikpk_migration_lineage', 'ikpk_migration_operations', 'ikpk_data_migration_history']);
+const OPTIONAL_INHERITED_DATA_STEPS = new Set(['organization-content-seed-v1', 'book-seller-normalize-v1']);
 const PERMISSION_CHANGE_TABLES = new Set(['admin_permissions', 'admin_permissions_role_lnk']);
 const PERMISSION_TIMESTAMP_COLUMNS = ['created_at', 'updated_at', 'published_at'];
 const CORE_STORE_TABLE = 'strapi_core_store_settings';
@@ -2202,7 +2203,11 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
     && row.source_snapshot_sha256 === receipt.source.snapshotSha256
     && row.source_schema_sha256 === receipt.source.schemaFingerprint)) differences.push({ table: 'ikpk_migration_operations', kind: 'operation-binding-mismatch' });
   const expectedDataSteps = plan.steps.filter(({ kind }) => kind === 'data');
-  if (ledger.length !== expectedDataSteps.length) differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-set-mismatch' });
+  const inheritedOptionalSteps = sourceLedger.filter((row) => OPTIONAL_INHERITED_DATA_STEPS.has(row.step_id)
+    && !expectedStepIds.has(row.step_id));
+  if (ledger.length !== expectedDataSteps.length + inheritedOptionalSteps.length) {
+    differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-set-mismatch' });
+  }
   for (const step of expectedDataSteps) {
     const row = ledger.find(({ step_id }) => step_id === step.id);
     const legacyBookSeller = step.id === 'book-seller-page-v1' && step.phase === 'after-sync' && step.kind === 'data'
@@ -2379,8 +2384,12 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
         if (table === 'pages') {
           const successor = [...expected, ...BOOK_PAGE_SUCCESSOR_ADDITIONS.map(({ name }) => name)];
           supportedSchemas.push(successor);
-          if (transforms.organizationSeed) {
-            supportedSchemas.push([...successor, ...ORGANIZATION_SEED_PAGE_COLUMNS.map(({ name }) => name)]);
+          const organizationSuccessor = [...successor, ...ORGANIZATION_SEED_PAGE_COLUMNS.map(({ name }) => name)];
+          const sourcePageColumns = source.prepare(`PRAGMA table_xinfo(${quote(table)})`).all();
+          const sourceHasExactOrganizationSuccessor = exactColumnSet(sourcePageColumns.map(({ name }) => name), organizationSuccessor)
+            && sourcePageColumns.every(({ hidden }) => Number(hidden) === 0);
+          if (transforms.organizationSeed || sourceHasExactOrganizationSuccessor) {
+            supportedSchemas.push(organizationSuccessor);
           }
         }
         if (!supportedSchemas.some((schemaColumns) => exactColumnSet(actual, schemaColumns))
