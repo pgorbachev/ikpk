@@ -87,6 +87,41 @@ test('refuses missing or extra page columns without inserting any book records',
   assert.equal(generated.prepare("SELECT count(*) AS n FROM pages WHERE slug='knigi-i-uchebnye-materialy'").get().n, 0);
 });
 
+test('initializes an unseeded legacy Page with the supported seller fields without changing other rows', async (t) => {
+  const apply = await applyMigration();
+  const db = database(t);
+  db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;`);
+  const before = read(db);
+
+  assert.deepEqual(apply(db, { onApplied() {} }), { createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 });
+
+  const post = read(db);
+  assert.deepEqual(post.pages[0], before.pages[0]);
+  assert.deepEqual(post.components_shared_seos[0], before.components_shared_seos[0]);
+  assert.deepEqual(post.pages_cmps[0], before.pages_cmps[0]);
+  const seeded = post.pages.filter((row) => row.slug === 'knigi-i-uchebnye-materialy');
+  assert.equal(seeded.length, 2);
+  assert.ok(seeded.every((row) => row.seller_name === null && row.seller_inn === null
+    && row.seller_ogrnip === null && row.show_privacy_previous_edition === null));
+});
+
+test('continues refusing unknown columns beyond the supported seller fields', async (t) => {
+  const apply = await applyMigration();
+  const db = database(t);
+  db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;
+    ALTER TABLE pages ADD COLUMN unexpected TEXT;`);
+  const before = read(db);
+
+  assert.throws(() => apply(db, { onApplied() {} }), /unsupported Strapi postimage schema for pages/);
+  assert.deepEqual(read(db), before);
+});
+
 test('first run accepts only the current-site pair regardless of documentId', async (t) => {
   const apply = await applyMigration();
   const db = database(t);
