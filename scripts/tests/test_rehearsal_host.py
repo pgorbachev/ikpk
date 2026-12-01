@@ -1838,7 +1838,7 @@ class RehearsalHostFilesystemTests(unittest.TestCase):
             static_media.mkdir(parents=True)
             (static_media / "legacy.jpg").write_bytes(shared_photo)
             (root / "backups").mkdir()
-            config = {"cmsDatabase": str(database), "backupRoot": str(root / "backups"),
+            config = {"cmsDatabase": str(database), "backupRoot": str(root / "backups"), "cmsUser": getpass.getuser(),
                       "mediaRoots": [{"path": str(uploads), "prefix": "/uploads/"},
                                      {"path": str(static_media), "prefix": "/media/"}]}
             # /proc handle inspection is Linux-specific; exercise the real SQLite backup,
@@ -2386,7 +2386,7 @@ class RehearsalHostFilesystemTests(unittest.TestCase):
             (uploads / "photo.jpg").write_bytes(b"upload bytes")
             (static_media / "legacy.jpg").write_bytes(b"static media bytes")
             capture_root = source / ".staging193-rehearsal" / "capture-op"
-            config = {"cmsUser": getpass.getuser(), "mediaRoots": [
+            config = {"cmsUser": getpass.getuser(), "cmsDatabase": str(database), "mediaRoots": [
                 {"path": str(uploads), "prefix": "/uploads/"},
                 {"path": str(static_media), "prefix": "/media/"},
             ]}

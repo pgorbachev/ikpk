@@ -35,8 +35,10 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
 
 try:
+    from .private_document_files import LIVE_DIRECTORY, copy_private_pdfs, restore_private_pdfs, verify_private_pdf_backup
     from .rehearsal_state import RehearsalRefusal, RehearsalState, durable_json
 except ImportError:  # Installed wrapper places both files in one private module directory.
+    from private_document_files import LIVE_DIRECTORY, copy_private_pdfs, restore_private_pdfs, verify_private_pdf_backup
     from rehearsal_state import RehearsalRefusal, RehearsalState, durable_json
 
 
@@ -2384,6 +2386,9 @@ def _backup(config: dict[str, Any], operation_id: str) -> dict[str, Any]:
                 "postCheckpointLiveSha256": post_checkpoint_live_sha,
                 "databaseSha256": sha256_file(database_copy), "mediaManifestSha256": sha256_file(backup_dir / "media-manifest.json"),
                 "media": media}
+    private_documents = _capture_private_documents(config, database_copy, backup_dir)
+    if private_documents:
+        manifest["privateDocuments"] = private_documents
     if config.get("profile") == "production-paired":
         prior = _current_historical_manifest(config)
         if prior is not None:
@@ -4285,6 +4290,7 @@ def _create_capture_bundle(config: dict[str, Any], operation_id: str, source_sha
     shutil.copy2(database, capture / "database.sqlite")
     media = _capture_media(config, capture)
     durable_json(capture / "media-manifest.json", {"media": media})
+    _capture_private_documents(config, capture / "database.sqlite", capture, active_only=True)
     user = pwd.getpwnam(config["cmsUser"])
     if operation_root.stat().st_uid != user.pw_uid or stat.S_IMODE(operation_root.stat().st_mode) & 0o077:
         raise HostFailure("rehearsal work directory must be private and owned by the CMS service user")
@@ -6838,6 +6844,8 @@ def _backup_manifest(config: dict[str, Any], operation_id: str, directory: Optio
         raise HostFailure("backup manifest is not bound to the operation")
     if sha256_file(archive) != expected_archive_sha:
         raise HostFailure("server backup archive changed after capture")
+    if (directory / "database.sqlite").exists() or "privateDocuments" in manifest:
+        _verify_private_pdf_backup(directory, manifest)
     return {**manifest, "archiveSha256": expected_archive_sha}
 
 
@@ -6897,6 +6905,7 @@ def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: b
             raise HostFailure("off-host database bytes do not match the operation backup manifest")
         if sha256_file(temporary / "media-manifest.json") != manifest.get("mediaManifestSha256"):
             raise HostFailure("off-host media manifest bytes do not match the operation backup manifest")
+        _verify_private_pdf_backup(temporary, manifest)
         registry = temporary / "historical-registry.json"
         registry_digest = manifest.get("historicalRegistrySha256")
         if registry_digest is not None or os.path.lexists(registry):
@@ -8516,6 +8525,34 @@ def _restore_media(config: dict[str, Any], backup_dir: Path, manifest: dict[str,
         os.chown(destination, int(item["uid"]), int(item["gid"]))
 
 
+def _capture_private_documents(config: dict[str, Any], database: Path, destination: Path,
+                               *, active_only: bool = False) -> list[dict]:
+    try:
+        vault = Path(config["cmsDatabase"]).resolve(strict=True).parent / LIVE_DIRECTORY
+        return copy_private_pdfs(database, vault, destination, expected_uid=pwd.getpwnam(config["cmsUser"]).pw_uid,
+                                 active_only=active_only)
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF capture failed: {error}") from error
+
+
+def _verify_private_pdf_backup(directory: Path, manifest: dict[str, Any]) -> None:
+    try:
+        verify_private_pdf_backup(directory, manifest.get("privateDocuments", []))
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF backup verification failed: {error}") from error
+
+
+def _restore_private_documents(config: dict[str, Any], backup_dir: Path, manifest: dict[str, Any]) -> None:
+    if not manifest.get("privateDocuments"):
+        return
+    try:
+        vault = Path(config["cmsDatabase"]).resolve(strict=True).parent / LIVE_DIRECTORY
+        user = pwd.getpwnam(config["cmsUser"])
+        restore_private_pdfs(backup_dir, manifest.get("privateDocuments", []), vault, user.pw_uid, user.pw_gid)
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF restore failed: {error}") from error
+
+
 def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
              *, stage_only: bool = False, expected_fingerprint: str | None = None,
              finalize_restore_fingerprint: str | None = None) -> dict[str, Any]:
@@ -8716,6 +8753,7 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
             _copy_atomic(database, live)
         elif sha256_file(live) != manifest['databaseSha256']:
             raise HostFailure('sealed restored historical cohort changed before staging')
+        _restore_private_documents(config, backup_dir, manifest)
         _restore_media(config, backup_dir, manifest)
         _switch_pointer(Path(config["currentCms"]), Path(old_pair["cmsPath"]), Path(config["releaseRoot"]))
         _switch_static_pointer(config, Path(config["currentStatic"]), Path(old_pair["staticPath"]),

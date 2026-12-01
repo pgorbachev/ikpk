@@ -137,6 +137,7 @@ install -m 0644 "$ROOT/scripts/lib/rehearsal_state.py" "$LIB/rehearsal_state.py"
 install -m 0644 "$ROOT/scripts/lib/housekeeping_journal.py" "$LIB/housekeeping_journal.py"
 install -m 0644 "$ROOT/scripts/lib/rehearsal_host.py" "$LIB/rehearsal_host.py"
 install -m 0644 "$ROOT/scripts/lib/publication-remote.py" "$LIB/publication-remote.py"
+install -m 0644 "$ROOT/scripts/lib/private_document_files.py" "$LIB/private_document_files.py"
 cat >"$SBIN/ikpk-rehearsal" <<EOF
 #!/usr/bin/env python3
 import fcntl, json, os, pwd, stat, sys

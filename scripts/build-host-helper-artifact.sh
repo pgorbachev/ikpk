@@ -17,6 +17,7 @@ git archive --format=tar HEAD -- \
   scripts/lib/housekeeping_journal.py \
   scripts/lib/rehearsal_host.py \
   scripts/lib/publication-remote.py \
+  scripts/lib/private_document_files.py \
   scripts/lib/rehearsal_config.py \
   scripts/staging193-rehearsal.json \
   scripts/initial-prod-rehearsal.json \

@@ -426,6 +426,7 @@ HOST_HELPER_ARTIFACT_FILES = frozenset({
     "scripts/lib/housekeeping_journal.py",
     "scripts/lib/rehearsal_host.py",
     "scripts/lib/publication-remote.py",
+    "scripts/lib/private_document_files.py",
     "scripts/lib/rehearsal_config.py",
     "scripts/staging193-rehearsal.json",
     "scripts/initial-prod-rehearsal.json",
@@ -437,6 +438,7 @@ HOST_HELPER_RUNTIME_FILES = (
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
     "scripts/lib/publication-remote.py",
+    "scripts/lib/private_document_files.py",
 )
 
 
@@ -1036,6 +1038,22 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
             raise Refusal("host backup media bytes do not match the captured inventory")
         if len(files[name]) != item.get("size"):
             raise Refusal("host backup media size does not match the captured inventory")
+    private = manifest.get("privateDocuments", [])
+    if not isinstance(private, list):
+        raise Refusal("host backup private PDF inventory is malformed")
+    expected = set()
+    for version in private:
+        key = version.get("storageKey") if isinstance(version, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", key):
+            raise Refusal("host backup private PDF key is malformed")
+        name = f"private-pdfs/{key}"
+        data = files.get(name, b"")
+        if (name in expected or not data.startswith(b"%PDF-") or len(data) != version.get("size")
+                or hashlib.sha256(data).hexdigest() != version.get("sha256")):
+            raise Refusal("host backup private PDF bytes do not match the captured inventory")
+        expected.add(name)
+    if {name for name in files if name.startswith("private-pdfs/")} != expected:
+        raise Refusal("host backup includes unexpected private PDF bytes")
 
 
 CMS_CAPTURE_SCHEMA_PATHS = tuple(
