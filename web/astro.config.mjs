@@ -15,7 +15,15 @@ const demoSite = process.env.DEMO_SITE_URL ?? 'https://194.226.99.10';
 const initialProdProfile = process.env.INITIAL_PROD_PROFILE === '1';
 const initialProdChatLoader = 'https://cdn-ru.bitrix24.ru/b35315886/crm/site_button/loader_2_siutnh.js';
 const staging194StaticMainChat = process.env.CHAT_LOADER_PROFILE === 'staging194-static-main';
+const staging194ManagedPdfReceiver = process.env.STAGING194_MANAGED_PDF_RECEIVER;
 const registrationLinks = process.env.STAGING194_REGISTRATION_LINKS;
+if (staging194ManagedPdfReceiver !== undefined &&
+    (staging194ManagedPdfReceiver !== '1' || demoProfile !== 'demo193' ||
+     demoSite !== 'https://194.226.99.10' || process.env.DEMO_OUTPUT || initialProdProfile ||
+     process.env.PAYMENT_ROLE !== 'ci' || process.env.DEPLOY_MODE !== 'stand' ||
+     process.env.DEMO_FORMS !== 'stub' || process.env.CHAT_OFFLINE_MESSAGE !== 'absent')) {
+  throw new Error('payment-disabled managed PDF receiver is restricted to the approved staging194 CI build');
+}
 if (registrationLinks !== undefined &&
     (registrationLinks !== '1' || demoProfile !== 'demo193' || demoSite !== DEMO193_ORIGIN ||
      process.env.DEMO_OUTPUT || initialProdProfile || process.env.PAYMENT_ROLE !== 'ci' ||

@@ -4247,6 +4247,7 @@ class StaticMainAdmissionTests(unittest.TestCase):
             config, committed_state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
                 Path(temporary), old_pdf_url=retired_url, candidate_pdf_url=active_url,
                 old_html=f'<a href="{retired_url}">Старая оферта</a>')
+            config.update({"siteHealthUrl": "https://site.test/health", "siteReleaseUrl": "https://site.test/release.json"})
             recovery_dir = Path(temporary) / "interrupted-state"
             recovery_dir.mkdir()
             state = RehearsalState(recovery_dir)
@@ -4254,12 +4255,194 @@ class StaticMainAdmissionTests(unittest.TestCase):
             for record in ("static-main-start", "static-main-prepared", "static-main-switch-intent",
                            "static-main-switched"):
                 state._append(next(row for row in rows if row.get("record") == record))
-            with self.assertRaisesRegex(rehearsal_host.HostFailure, retired_url):
-                rehearsal_host._static_main_recover(config, state, "main-op")
+            with patch.object(rehearsal_host, "_wait_health", side_effect=rehearsal_host.HostFailure("site unhealthy")), \
+                 patch.object(rehearsal_host, "_served_release_matches"):
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "site unhealthy"):
+                    rehearsal_host._static_main_recover(config, state, "main-op")
             self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
             self.assertTrue(old.is_dir())
             self.assertFalse(any(row.get("record") == "static-main-recovered"
                                  for row in state._operation_rows("main-op")))
+
+    def test_static_main_recovery_keeps_incompatible_candidate_only_after_healthy_proof(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-healthy-recovery-") as temporary:
+            root = Path(temporary)
+            config, committed_state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
+                root, old_pdf_url="/media/offer-old.pdf", candidate_pdf_url="/media/offer-new.pdf",
+                old_html='<a href="/media/offer-old.pdf">offer</a>')
+            config.update({"siteHealthUrl": "https://site.test/health", "siteReleaseUrl": "https://site.test/release.json"})
+            (root / "recovery-state").mkdir()
+            state = RehearsalState(root / "recovery-state")
+            for row in committed_state._operation_rows("main-op"):
+                if row.get("record") == "static-main-committed":
+                    continue
+                if row.get("record") == "static-main-start":
+                    row["oldStaticTreeSha256"] = rehearsal_host._tree_sha256(old)
+                state._append(row)
+            with patch.object(rehearsal_host, "_wait_health", side_effect=rehearsal_host.HostFailure("unhealthy")), \
+                 patch.object(rehearsal_host, "_served_release_matches"):
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "unhealthy"):
+                    rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+            self.assertFalse(any(row.get("record") == "static-main-recovered"
+                                 for row in state._operation_rows("main-op")))
+
+            with patch.object(rehearsal_host, "_wait_health"), \
+                 patch.object(rehearsal_host, "_served_release_matches", return_value={"commit": "a" * 40}):
+                result = rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(result["phase"], "recovered")
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+            self.assertTrue(any(row.get("record") == "static-main-recovered"
+                                for row in state._operation_rows("main-op")))
+
+    def test_static_main_recovery_rebinds_pdf_state_after_rollback_switch_crash(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-rebind-recovery-") as temporary:
+            root = Path(temporary)
+            route = "/media/offer.pdf"
+            config, committed_state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
+                root, old_pdf_url=route, candidate_pdf_url=route)
+            (root / "recovery-state").mkdir()
+            state = RehearsalState(root / "recovery-state")
+            for row in committed_state._operation_rows("main-op"):
+                if row.get("record") == "static-main-committed":
+                    continue
+                if row.get("record") == "static-main-start":
+                    row["oldStaticTreeSha256"] = rehearsal_host._tree_sha256(old)
+                state._append(row)
+            finish = rehearsal_host._finish_static_main_managed_pdf_commit
+            calls = 0
+
+            def finish_candidate_then_crash(cfg, target, digest):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return finish(cfg, target, digest)
+                if calls == 2:
+                    raise rehearsal_host.HostFailure("crash before managed PDF rebinding")
+                return finish(cfg, target, digest)
+
+            with patch.object(rehearsal_host, "_finish_static_main_managed_pdf_commit",
+                              side_effect=finish_candidate_then_crash):
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "crash before"):
+                    rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
+            with patch.object(rehearsal_host, "_finish_static_main_managed_pdf_commit", wraps=finish) as rebind:
+                result = rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(result["phase"], "recovered")
+            self.assertTrue(any(call.args[1] == old for call in rebind.call_args_list),
+                            "terminal recovery must attest and bind the actual restored release")
+
+    def test_static_main_recovery_refuses_mutated_active_tree_before_pdf_binding(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-mutated-active-") as temporary:
+            root = Path(temporary)
+            config, committed_state, pointer, _old, candidate, _foreign = self._committed_static_main_fixture(root)
+            (root / "recovery-state").mkdir()
+            state = RehearsalState(root / "recovery-state")
+            for row in committed_state._operation_rows("main-op"):
+                if row.get("record") == "static-main-committed":
+                    continue
+                state._append(row)
+            (candidate / "index.html").write_text("mutated", encoding="utf-8")
+            with patch.object(rehearsal_host, "_finish_static_main_managed_pdf_commit") as finish:
+                with self.assertRaisesRegex(rehearsal_host.HostFailure, "exact switch-intent tree"):
+                    rehearsal_host._static_main_recover(config, state, "main-op")
+            finish.assert_not_called()
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+
+    def test_static_main_recovery_does_not_restore_unmanifested_old_release_after_managed_activation(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-unmanifested-old-") as temporary:
+            root = Path(temporary)
+            releases = root / "releases"
+            releases.mkdir()
+            old = releases / "old"
+            candidate = releases / ("a" * 40 + "-main-op")
+            old.mkdir()
+            candidate.mkdir()
+            (old / "index.html").write_text("legacy", encoding="utf-8")
+            (candidate / "index.html").write_text("managed", encoding="utf-8")
+            route = "/media/offer.pdf"
+            pdf_bytes = b"%PDF-1.7\\nmanaged offer\\n%%EOF\\n"
+            pdf_path = candidate / route.lstrip("/")
+            pdf_path.parent.mkdir()
+            pdf_path.write_bytes(pdf_bytes)
+            (candidate / ".ikpk-managed-pdfs.json").write_text(json.dumps({
+                "version": 1,
+                "active": [{"url": route, "sha256": hashlib.sha256(pdf_bytes).hexdigest(), "aliases": []}],
+                "offerUrl": route,
+            }), encoding="utf-8")
+            pointer = root / "current"
+            pointer.symlink_to(candidate)
+            state_dir = root / "state"
+            state_dir.mkdir()
+            state = RehearsalState(state_dir)
+            config = {"profile": "staging194", "staticReleaseRoot": str(releases),
+                      "currentStatic": str(pointer), "siteHealthUrl": "https://site.test/health",
+                      "siteReleaseUrl": "https://site.test/release.json", "cmsUser": getpass.getuser()}
+            session = rehearsal_host._static_main_managed_pdf_session(config)
+            session.write_managed_pdf_state({"version": 1, "committed": {
+                "generation": 0, "digest": None, "active": [], "retired": []}, "intent": None})
+            old_digest = rehearsal_host._tree_sha256(old)
+            candidate_digest = rehearsal_host._tree_sha256(candidate)
+            state._append({"version": 1, "record": "static-main-start", "operationKind": "static-main",
+                "operationId": "main-op", "sourceSha": "a" * 40, "oldStaticPath": str(old),
+                "oldStaticTreeSha256": old_digest})
+            state._append({"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
+                "operationId": "main-op", "sourceSha": "a" * 40, "staticTreeSha256": candidate_digest})
+            state._append({"version": 1, "record": "static-main-switch-intent", "operationKind": "static-main",
+                "operationId": "main-op", "sourceSha": "a" * 40, "oldStaticPath": str(old),
+                "candidateStaticPath": str(candidate), "staticTreeSha256": candidate_digest})
+            with patch.object(rehearsal_host, "_wait_health"), \
+                 patch.object(rehearsal_host, "_served_release_matches", return_value={"commit": "a" * 40}):
+                result = rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(result["phase"], "recovered")
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+            self.assertTrue(any(row.get("record") == "static-main-recovered"
+                                for row in state._operation_rows("main-op")))
+
+    def test_retained_host_release_identity_allows_only_full_sha_prefixed_long_ids(self):
+        remote_spec = importlib.util.spec_from_file_location(
+            "publication_remote_identity_test", ROOT / "scripts/lib/publication-remote.py")
+        module = importlib.util.module_from_spec(remote_spec)
+        remote_spec.loader.exec_module(module)
+        long_operation_id = "a" * 128
+        release_id = "b" * 40 + "-" + long_operation_id
+        self.assertEqual(module.valid_id(release_id), release_id)
+        for invalid in ("a" * 129, "b" * 40 + "-" + "a" * 129,
+                        "b" * 40 + "-../escape", "b" * 40 + "-" + "a" * 127 + "/x"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    module.Refusal, "release ID"):
+                module.valid_id(invalid)
+
+    def test_null_signed_offer_manifest_requires_staging194_receiver_authority(self):
+        remote_spec = importlib.util.spec_from_file_location(
+            "publication_remote_null_offer_test", ROOT / "scripts/lib/publication-remote.py")
+        module = importlib.util.module_from_spec(remote_spec)
+        remote_spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-null-offer-") as temporary:
+            release = Path(temporary)
+            route = "/media/unsigned.pdf"
+            payload = b"%PDF-1.7\\nunsigned\\n%%EOF\\n"
+            (release / "media").mkdir()
+            (release / route.lstrip("/")).write_bytes(payload)
+            (release / ".ikpk-managed-pdfs.json").write_text(json.dumps({
+                "version": 1,
+                "active": [{"url": route, "sha256": hashlib.sha256(payload).hexdigest(), "aliases": []}],
+                "offerUrl": None,
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(module.Refusal, "signed offer URL"):
+                module.managed_pdf_manifest(str(release))
+            manifest = module.managed_pdf_manifest(str(release), allow_payment_disabled_offer=True)
+            self.assertIsNone(manifest["offerUrl"])
+
+        with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-receiver-") as temporary:
+            root = Path(temporary)
+            releases = root / "releases"
+            releases.mkdir()
+            config = {"profile": "staging194", "staticReleaseRoot": str(releases),
+                      "siteBaseUrl": "https://194.226.99.10", "staticMainReleasePolicy": "ci-only-approved"}
+            self.assertTrue(rehearsal_host._static_main_managed_pdf_session(config).allow_payment_disabled_offer)
+            config["siteBaseUrl"] = "https://ikpk.su"
+            self.assertFalse(rehearsal_host._static_main_managed_pdf_session(config).allow_payment_disabled_offer)
 
     def test_static_main_explicit_rollback_allows_same_active_managed_pdf(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-rollback-compatible-") as temporary:

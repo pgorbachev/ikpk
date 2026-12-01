@@ -2471,8 +2471,13 @@ def _static_main_managed_pdf_session(config: dict[str, Any]):
     profile = config.get("profile", "staging194")
     destination = "prod" if profile in ("production-static", "production-paired") else "stand"
     root = Path(config["staticReleaseRoot"]).parent
+    allow_payment_disabled_offer = (
+        profile == "staging194"
+        and config.get("siteBaseUrl") == "https://194.226.99.10"
+        and config.get("staticMainReleasePolicy") == "ci-only-approved")
     try:
-        return _PUBLICATION_REMOTE_MODULE.PublicationSession(str(root), destination)
+        return _PUBLICATION_REMOTE_MODULE.PublicationSession(
+            str(root), destination, allow_payment_disabled_offer=allow_payment_disabled_offer)
     except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
         raise HostFailure(f"shared managed-PDF journal is unavailable: {error}") from error
 
@@ -2686,9 +2691,9 @@ def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any]
     session, admission = _static_main_managed_pdf_admission(config, candidate, reconcile=False)
     if not admission or not admission.get("managed"):
         return
-    old_manifest = _PUBLICATION_REMOTE_MODULE.managed_pdf_manifest(str(old))
+    old_manifest = session.managed_pdf_manifest(str(old))
     if old_manifest is None:
-        return
+        raise HostFailure("static-main rollback refused because the previous release has no managed PDF proof")
     old_routes = session.managed_pdf_route_set(old_manifest["active"])
     incompatible = sorted(old_routes.intersection(admission["retired"]))
     if incompatible:
@@ -6934,6 +6939,10 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
             str(web / "scripts/capture-content-snapshot.ts"), *capture_args], timeout=1800,
             environment=capture_environment, read_only_path=read_only_paths)
     build_environment = dict(capture_environment, MAINTENANCE_BANNER=maintenance_banner)
+    if (config.get("profile", "staging194") == "staging194"
+            and config.get("siteBaseUrl") == "https://194.226.99.10"
+            and config.get("staticMainReleasePolicy") == "ci-only-approved"):
+        build_environment["STAGING194_MANAGED_PDF_RECEIVER"] = "1"
     if chat_loader_src is not None and config.get("profile", "staging194") == "staging194":
         build_environment["CHAT_LOADER_PROFILE"] = "staging194-static-main"
     build_command = ["/usr/bin/npm", "run", build_script]
@@ -8318,8 +8327,12 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
         old_target = old_path.resolve(strict=True) if old_path.exists() else None
         if rollback_started and current == old_target:
             old = Path(start["oldStaticPath"]).resolve(strict=True)
+            if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
+                raise HostFailure("static-main rollback target differs from the exact old static tree")
             _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
         elif current == candidate_target:
+            if _tree_sha256(candidate_target) != committed.get("staticTreeSha256"):
+                raise HostFailure("committed static recovery candidate differs from the exact journal tree")
             if rollback_committed:
                 old = Path(start["oldStaticPath"]).resolve(strict=True)
                 _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old)
@@ -8355,12 +8368,31 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
     if intent:
         candidate = Path(intent["candidateStaticPath"]).resolve(strict=True)
         if current == candidate:
+            expected_digest = intent.get("staticTreeSha256")
+            if not isinstance(expected_digest, str) or _tree_sha256(candidate) != expected_digest:
+                raise HostFailure("static-main recovery candidate differs from the exact switch-intent tree")
             _finish_static_main_managed_pdf_commit(config, candidate, intent["staticTreeSha256"])
-            _static_main_rollback(config, state, start, candidate, automatic=True,
-                                  after_switch=lambda: _finish_static_main_managed_pdf_commit(
-                                      config, old, start["oldStaticTreeSha256"]))
+            try:
+                _static_main_rollback(config, state, start, candidate, automatic=True,
+                                      after_switch=lambda: _finish_static_main_managed_pdf_commit(
+                                          config, old, start["oldStaticTreeSha256"]))
+            except HostFailure as error:
+                if "rollback refused because it would restore retired managed PDF routes" not in str(error) \
+                        and "previous release has no managed PDF proof" not in str(error):
+                    raise
+                _wait_health(config["siteHealthUrl"], 120)
+                _served_release_matches(config, start["sourceSha"], operation_id, expected_digest)
+                state._append({"version": 1, "record": "static-main-recovered", "operationKind": "static-main",
+                               "operationId": operation_id, "sourceSha": start["sourceSha"],
+                               "restoredStaticPath": str(candidate), "staticTreeSha256": expected_digest,
+                               "recovery": "kept-activated-release-after-rollback-refusal"})
+                return {"operationId": operation_id, "phase": "recovered", "currentStaticPath": str(candidate)}
         elif current != old:
             raise HostFailure("static-main recovery refused to replace a newer foreign static pointer")
+        else:
+            if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
+                raise HostFailure("static-main recovery target differs from the exact old static tree")
+            _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
     elif current != old:
         raise HostFailure("static-main recovery found an unjournaled currentStatic change")
     state._append({"version": 1, "record": "static-main-recovered", "operationKind": "static-main",

@@ -138,7 +138,12 @@ def limit_nginx_output():
 
 
 def valid_id(value):
-    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value), "invalid release ID")
+    # Host static-main release directories are exactly <full source SHA>-<operation ID>.
+    # Keep bare IDs capped at 128 characters; only this derived host identity may be longer.
+    host_release_id = (isinstance(value, str) and re.fullmatch(
+        r"[a-f0-9]{40}-[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value))
+    require(isinstance(value, str) and (host_release_id or re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value)), "invalid release ID")
     return value
 
 
@@ -164,7 +169,7 @@ def canonical_pdf_route(value):
     return value[1:]
 
 
-def managed_pdf_manifest(release):
+def managed_pdf_manifest(release, *, allow_payment_disabled_offer=False):
     path = os.path.join(release, ".ikpk-managed-pdfs.json")
     if not os.path.lexists(path):
         return None
@@ -196,9 +201,12 @@ def managed_pdf_manifest(release):
             alias_relative = canonical_pdf_route(alias)
             require(alias_relative not in routes, "duplicate managed PDF alias")
             routes.add(alias_relative)
-    require(isinstance(manifest["offerUrl"], str) and manifest["offerUrl"] in
-            {item["url"] for item in manifest["active"]},
-            "signed offer URL is not an active managed PDF")
+    if manifest["offerUrl"] is None and allow_payment_disabled_offer:
+        pass
+    else:
+        require(isinstance(manifest["offerUrl"], str) and manifest["offerUrl"] in
+                {item["url"] for item in manifest["active"]},
+                "signed offer URL is not an active managed PDF")
     for item in manifest["active"]:
         relative = canonical_pdf_route(item["url"])
         file_path = member_path(release, relative)
@@ -270,11 +278,12 @@ def tree_digest(root):
 
 
 class PublicationSession:
-    def __init__(self, root, destination):
+    def __init__(self, root, destination, *, allow_payment_disabled_offer=False):
         require(os.path.isabs(root) and root != "/", "invalid destination root")
         regular_directory(root)
         self.root = os.path.realpath(root)
         self.destination = destination
+        self.allow_payment_disabled_offer = allow_payment_disabled_offer
         self.releases = os.path.join(self.root, "releases")
         if os.path.lexists(self.releases):
             regular_directory(self.releases)
@@ -288,6 +297,10 @@ class PublicationSession:
         self.previous_current = None
         self.retained = {}
         self.active_operation = None
+
+    def managed_pdf_manifest(self, release):
+        return managed_pdf_manifest(release,
+                                    allow_payment_disabled_offer=self.allow_payment_disabled_offer)
     def assert_site_refresh_idle(self):
         self.assert_host_publication_idle()
         state = site_refresh_state_path(self.root, self.destination)
@@ -963,7 +976,7 @@ class PublicationSession:
             current_path = self.current_release_path()
             require(tree_digest(current_path) == committed["digest"],
                     "current release does not match committed managed PDF state")
-            current_manifest = managed_pdf_manifest(current_path)
+            current_manifest = self.managed_pdf_manifest(current_path)
             require(current_manifest is not None and current_manifest["active"] == committed["active"],
                     "current managed PDF manifest does not match committed state")
         return state
@@ -1124,7 +1137,7 @@ class PublicationSession:
         self.remove_pending_seal(operation["releaseId"])
 
     def validate_managed_pdf_admission(self, candidate, *, reconcile=True):
-        manifest = managed_pdf_manifest(candidate)
+        manifest = self.managed_pdf_manifest(candidate)
         state = self.reconcile_managed_pdf_state() if reconcile else self.managed_pdf_state_value()
         if manifest is None:
             require(state is None or state["committed"]["generation"] == 0,
@@ -1133,7 +1146,7 @@ class PublicationSession:
             if current is None:
                 return None
             active_release = self.current_release_path()
-            require(managed_pdf_manifest(active_release) is None,
+            require(self.managed_pdf_manifest(active_release) is None,
                     "managed PDF manifest required after managed routes were activated")
             return None
 
@@ -1142,7 +1155,7 @@ class PublicationSession:
             current = self.current_identity()
             if current is not None:
                 active_path = self.current_release_path()
-                active_manifest = managed_pdf_manifest(active_path)
+                active_manifest = self.managed_pdf_manifest(active_path)
                 require(active_manifest is None,
                         "managed PDF history is missing for the current release; restore its state before publication")
             state = {"version": 1, "committed": committed, "intent": None}
@@ -1170,14 +1183,14 @@ class PublicationSession:
 
     def validate_static_main_managed_pdf_admission(self, candidate, *, reconcile=True):
         """Use shared PDF history while allowing the rehearsal host's prehistory pointer layout."""
-        manifest = managed_pdf_manifest(candidate)
+        manifest = self.managed_pdf_manifest(candidate)
         state = self.reconcile_managed_pdf_state() if reconcile else self.managed_pdf_state_value()
         if manifest is None and state is None:
             identity = self.current_identity()
             if identity is not None:
                 active_path = os.path.realpath(self.current)
                 require(os.path.isdir(active_path), "current static release is unavailable")
-                require(managed_pdf_manifest(active_path) is None,
+                require(self.managed_pdf_manifest(active_path) is None,
                         "managed PDF history is missing for the current release; restore its state before publication")
             return None
         return self.validate_managed_pdf_admission(candidate, reconcile=reconcile)
@@ -1190,7 +1203,7 @@ class PublicationSession:
         require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest),
                 "static-main release digest is invalid")
         managed_digest = tree_digest(candidate)
-        manifest = managed_pdf_manifest(candidate)
+        manifest = self.managed_pdf_manifest(candidate)
         state = self.managed_pdf_state_value()
         if manifest is None:
             require(state is None or state["committed"]["generation"] == 0,
