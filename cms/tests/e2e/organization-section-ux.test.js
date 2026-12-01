@@ -14,6 +14,7 @@ const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
 const organizationLabel = 'Сведения об образовательной организации';
 let app, browser, base;
 const email = 'org-section-super-admin@example.invalid';
+const documentsEmail = 'site-documents-super-admin@example.invalid';
 const password = 'Organization-section-super-admin-password-2026';
 
 before(async () => {
@@ -36,7 +37,9 @@ before(async () => {
   base = `http://127.0.0.1:${app.server.httpServer.address().port}`;
 
   const role = await app.service('admin::role').findOne({ code: 'strapi-super-admin' });
-  await app.service('admin::user').create({ email, password, firstname: 'Org', lastname: 'Editor', isActive: true, preferedLanguage: 'ru', roles: [role.id] });
+  for (const accountEmail of [email, documentsEmail]) {
+    await app.service('admin::user').create({ email: accountEmail, password, firstname: 'Org', lastname: 'Editor', isActive: true, preferedLanguage: 'ru', roles: [role.id] });
+  }
 
   const pages = app.documents('api::page.page');
   await pages.create({ status: 'published', data: {
@@ -65,11 +68,11 @@ after(async () => {
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-async function login() {
+async function login(accountEmail = email) {
   const page = await browser.newPage({ locale: 'ru-RU', colorScheme: 'dark' });
   page.setDefaultTimeout(10_000);
   await page.goto(`${base}/admin/auth/login`);
-  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="email"]').fill(accountEmail);
   await page.locator('input[name="password"]').fill(password);
   await page.getByRole('button', { name: /войти|login/i }).click();
   await page.waitForURL(/\/admin(?!\/auth)/);
@@ -283,7 +286,7 @@ test('saving and publishing still use the organization page draft endpoints', { 
 });
 
 test('selecting a PDF for a document enables upload without crashing the editor', { timeout: 360_000 }, async () => {
-  const page = await login();
+  const page = await login(documentsEmail);
   try {
     await page.goto(`${base}/admin/content-manager/collection-types/site-documents`);
     const heading = page.getByRole('heading', { name: 'Документы организации' });
@@ -308,5 +311,7 @@ test('selecting a PDF for a document enables upload without crashing the editor'
     }
     assert.equal(await heading.isVisible(), true);
     assert.equal(await upload.isEnabled(), true);
+    await file.setInputFiles([]);
+    assert.equal(await upload.isDisabled(), true);
   } finally { await page.close(); }
 });
