@@ -30,6 +30,13 @@ async function call(method, route, token, body, headers = {}) {
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null, text };
 }
+async function callMultipart(route, token, fields) {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  const response = await fetch(`${base}${route}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null, text };
+}
 
 before(async () => {
   execFileSync(path.join(cmsRoot, 'node_modules/.bin/tsc'), ['--pretty', 'false', '--incremental', 'false'], { cwd: cmsRoot, stdio: 'inherit' });
@@ -39,7 +46,10 @@ before(async () => {
     JWT_SECRET: 'book-editor-users-jwt', API_TOKEN_SALT: 'book-editor-api-token',
     TRANSFER_TOKEN_SALT: 'book-editor-transfer-token', ENCRYPTION_KEY: 'book-editor-encryption',
     DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'data.db'),
+    IKPK_PRIVATE_DOCUMENTS_ROOT: path.join(work, 'private-documents'),
   });
+  fs.mkdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, { mode: 0o700 });
+  fs.chmodSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, 0o700);
   for (const key of ['CMS_TOKEN', 'CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
   const { createStrapi } = require('@strapi/strapi');
   app = createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
@@ -181,6 +191,53 @@ test('Pages-menu server capability permits the three editor roles and rejects an
   }
   const refused = await call('GET', '/admin/site-books', outsideRoleJwt);
   assert.equal(refused.status, 403);
+});
+
+test('private site documents are role-gated, versioned, and absent from the public API', async () => {
+  const anonymous = await fetch(`${base}/admin/site-documents`);
+  assert.equal(anonymous.status, 401);
+  const refused = await call('GET', '/admin/site-documents', outsideRoleJwt);
+  assert.equal(refused.status, 403);
+
+  for (const token of [editorJwt, contentAdminJwt, superAdminJwt]) {
+    const listed = await call('GET', '/admin/site-documents', token);
+    assert.equal(listed.status, 200, listed.text);
+    assert.ok(Array.isArray(listed.body.documents), 'admin response uses the flat documents list');
+  }
+
+  const created = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Synthetic offer for route test', purpose: 'general', description: 'Local test fixture only',
+  });
+  assert.ok([200, 201].includes(created.status), created.text);
+  assert.ok(['string', 'number'].includes(typeof created.body.document.id));
+  assert.equal(created.body.document.activeVersion, null);
+  const documentId = created.body.document.id;
+  const pdf = new Blob([Buffer.from('%PDF-1.4\n% synthetic local fixture\n%%EOF\n')], { type: 'application/pdf' });
+  const upload = (name) => callMultipart(`/admin/site-documents/${documentId}/versions`, editorJwt, {
+    file: new File([pdf], name, { type: 'application/pdf' }),
+  });
+
+  const first = await upload('offer-v1.pdf');
+  assert.ok([200, 201].includes(first.status), first.text);
+  assert.ok(['string', 'number'].includes(typeof first.body.version.id));
+  assert.doesNotMatch(JSON.stringify(first.body), /storage_key/);
+  const publishFirst = await call('POST', `/admin/site-documents/${documentId}/versions/${first.body.version.id}/publish`, editorJwt, {});
+  assert.equal(publishFirst.status, 200, publishFirst.text);
+  assert.equal(publishFirst.body.document.activeVersion, first.body.version.id);
+
+  const second = await upload('offer-v2.pdf');
+  assert.ok([200, 201].includes(second.status), second.text);
+  const pending = await call('GET', '/admin/site-documents', editorJwt);
+  const listedDocument = pending.body.documents.find(({ id }) => id === documentId);
+  assert.ok(listedDocument, 'created document remains in the admin list');
+  assert.equal(listedDocument.activeVersion, first.body.version.id, 'upload leaves the current version active until explicit publication');
+  assert.doesNotMatch(JSON.stringify(pending.body), /storage_key/);
+
+  const publishSecond = await call('POST', `/admin/site-documents/${documentId}/versions/${second.body.version.id}/publish`, editorJwt, {});
+  assert.equal(publishSecond.status, 200, publishSecond.text);
+  assert.equal(publishSecond.body.document.activeVersion, second.body.version.id);
+  const publicRoute = await fetch(`${base}/api/site-documents`);
+  assert.equal(publicRoute.status, 404, 'private records have no generic public API route');
 });
 
 test('real Strapi protects organization section keys across reordering, renaming, removal and reuse', async () => {
