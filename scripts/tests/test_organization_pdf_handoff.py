@@ -7,6 +7,7 @@ import socket
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.lib import rehearsal_host
@@ -202,6 +203,19 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         (self.current / file).write_bytes(b'%PDF-1.7 modified')
         with self.assertRaisesRegex(rehearsal_host.HostFailure, 'protected|digest'):
             rehearsal_host._activate_cms_pdf_release(config, request)
+
+    def test_forward_verification_refuses_stale_public_release_even_when_pdf_checks_pass(self):
+        candidate, _, _ = self.candidate(120)
+        selected, session = self.switch(candidate, 'releases/legacy-static')
+        request = {'verifyActiveReleaseId': candidate.name, 'expectedCurrent': 'releases/' + candidate.name}
+        config = {**self.config, 'siteBaseUrl': 'https://ikpk.su', 'siteReleaseUrl': 'https://ikpk.su/release.json'}
+        stale = json.dumps({**selected, 'snapshotId': 'snap:' + 'c' * 64})
+        with (patch.object(rehearsal_host, '_verify_managed_pdf_serving'),
+              patch.object(rehearsal_host, 'run', return_value=SimpleNamespace(stdout=stale))):
+            with self.assertRaisesRegex(rehearsal_host.HostFailure, 'served /release.json'):
+                rehearsal_host._activate_cms_pdf_release(config, request)
+        self.assertEqual(self.current.resolve(), self.release_root / candidate.name)
+        self.assertIsNone(session.managed_pdf_state_value()['intent'])
 
     def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
         committed = {
