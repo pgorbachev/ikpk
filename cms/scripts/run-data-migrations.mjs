@@ -1428,21 +1428,23 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         atomicJson(receiptPath, receipt);
       }
       if (existing) {
-        await snapshotStage(step.id, { allowCapture: receipt.pendingSnapshotStep === step.id });
-        if (receipt.pendingSnapshotStep === step.id) { receipt.pendingSnapshotStep = null; atomicJson(receiptPath, receipt); }
-        if (stopAfterStage === step.id) return { ...publicStatus(receipt, readCandidateState(candidateDbPath, receipt)), pausedAfterStage: step.id };
         if (step.handler === 'organization-content-seed') {
           if (!organizationSeed || existing.operation_id !== operationId) fail('organization seed ledger row is not bound to this admitted operation');
           const reservation = receipt.organizationSeed?.tokenReservation;
           const effects = organizationSeedEffectsFromLedger(existing, { operationId, step, organizationSeed, reservation });
-          await cleanupOrganizationSeedToken(adapter, candidateDbPath, reservation, stepCheckpoint);
-          if (receipt.organizationSeed.effects
-              && JSON.stringify(receipt.organizationSeed.effects) !== JSON.stringify(effects)) {
-            fail('organization seed receipt effects differ from the committed ledger result');
+          if (receipt.organizationSeed.effects) {
+            if (JSON.stringify(receipt.organizationSeed.effects) !== JSON.stringify(effects)) {
+              fail('organization seed receipt effects differ from the committed ledger result');
+            }
+          } else {
+            await cleanupOrganizationSeedToken(adapter, candidateDbPath, reservation, stepCheckpoint);
+            receipt.organizationSeed.effects = effects;
+            atomicJson(receiptPath, receipt);
           }
-          receipt.organizationSeed.effects = effects;
-          atomicJson(receiptPath, receipt);
         }
+        await snapshotStage(step.id, { allowCapture: receipt.pendingSnapshotStep === step.id });
+        if (receipt.pendingSnapshotStep === step.id) { receipt.pendingSnapshotStep = null; atomicJson(receiptPath, receipt); }
+        if (stopAfterStage === step.id) return { ...publicStatus(receipt, readCandidateState(candidateDbPath, receipt)), pausedAfterStage: step.id };
         continue;
       }
       if (step.handler === 'content-admin-permissions') {
@@ -1471,8 +1473,8 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
                 atomicJson(receiptPath, receipt);
               }
             }
-            let initializedTeachers = 0;
-            const result = await adapter.runOrganizationSeed({
+            let committed;
+            await adapter.runOrganizationSeed({
               candidateDbPath, operationId, seed: organizationSeed.seed, privateDirectory: privateDocumentsDirectory,
               manifestSha256: organizationSeed.seedSha256, seedSha256,
               onTokenIntent: async (identity) => {
@@ -1490,28 +1492,28 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
               onCheckpoint: stepCheckpoint,
               recordCompletion: async (trx, applied) => {
                 const reservation = receipt.organizationSeed?.tokenReservation;
-                if (applied?.operationId !== operationId
-                    || applied?.seedManifestSha256 !== organizationSeed.seedSha256
-                    || applied?.seedSha256 !== seedSha256
-                    || applied?.temporaryTokenId !== reservation?.tokenId
-                    || JSON.stringify(applied?.evidence) !== JSON.stringify(organizationSeed.evidence)
-                    || JSON.stringify(applied?.documents) !== JSON.stringify(organizationSeed.documentDigests)) {
-                  fail('organization seed completion differs from its admitted manifest, fingerprint, token and operation');
+                const expectedDigests = organizationSeed.seed.documents.map(({ key, sha256 }) => ({ key, sha256 }));
+                if (!['applied', 'already-applied'].includes(applied?.status)
+                    || applied.seedSha256 !== seedSha256
+                    || applied.temporaryTokenId !== reservation?.tokenId
+                    || applied.documentCount !== expectedDigests.length
+                    || JSON.stringify(applied.documentDigests) !== JSON.stringify(expectedDigests)) {
+                  fail('organization seed completion differs from its admitted fingerprint, token and documents');
                 }
                 const nullTeacherRows = await trx('teachers').whereNull('hidden_from_listings').count({ count: '*' });
-                initializedTeachers = Number(nullTeacherRows[0]?.count ?? 0);
+                const initializedTeachers = Number(nullTeacherRows[0]?.count ?? 0);
                 await trx('teachers').whereNull('hidden_from_listings').update({ hidden_from_listings: false });
-                return recordStepInKnex(trx, { operationId, lineageId, step, result: {
-                ...applied,
-                operationId,
-                seedManifestSha256: organizationSeed.seedSha256,
-                evidence: organizationSeed.evidence,
-                documents: organizationSeed.documentDigests,
-                initializedTeachers,
-              } });
+                committed = await recordStepInKnex(trx, { operationId, lineageId, step, result: {
+                  ...applied, initializedTeachers, operationId,
+                  seedManifestSha256: organizationSeed.seedSha256,
+                  evidence: organizationSeed.evidence,
+                  documents: organizationSeed.documentDigests,
+                } });
               },
             });
-            receipt.organizationSeed.effects = { ...result, initializedTeachers };
+            receipt.organizationSeed.effects = organizationSeedEffectsFromLedger(committed, {
+              operationId, step, organizationSeed, reservation: receipt.organizationSeed.tokenReservation,
+            });
             atomicJson(receiptPath, receipt);
           } else {
             const runDataStep = adapter.runDataStep ?? defaultRunDataStep;

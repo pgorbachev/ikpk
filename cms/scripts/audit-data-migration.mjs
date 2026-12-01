@@ -1825,7 +1825,7 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
       : step.handler === 'normalize-documents-state'
         ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.logicalDocuments) && result.logicalDocuments >= 0
         : step.handler === 'organization-content-seed'
-          ? json(result) === json(expectedResult)
+          ? canonicalJson(result) === canonicalJson(expectedResult)
       : step.handler === 'book-seller-normalize'
         ? json(result) === json(expectedResult)
       : step.handler === 'book-seller'
