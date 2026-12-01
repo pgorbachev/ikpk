@@ -105,7 +105,10 @@ export default function SiteDocuments() {
         <Typography>{purposeLabels[document.purpose] ?? document.purpose} · {document.activeVersion ? 'Есть опубликованная версия' : 'Пока не опубликован'}</Typography>
         <Flex gap={2} alignItems="end">
           <input type="file" accept="application/pdf,.pdf" aria-label={`PDF для ${document.name}`} disabled={busy}
-            onChange={event => setFiles(current => ({ ...current, [document.id]: event.currentTarget.files?.[0] }))} />
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              setFiles(current => ({ ...current, [document.id]: file }));
+            }} />
           <Button variant="secondary" onClick={() => void upload(document)} disabled={busy || !files[document.id]}>Загрузить новую версию</Button>
         </Flex>
         {document.versions.map(version => <Flex key={version.id} justifyContent="space-between" gap={3}>
