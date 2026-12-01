@@ -2494,6 +2494,9 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
     keys = set(request) if isinstance(request, dict) else set()
     if keys == {"recoverPending"} and request["recoverPending"] is True:
         return _recover_cms_pdf_release(config, session, publisher)
+    verifying = keys == {"verifyActiveReleaseId", "expectedCurrent"}
+    if verifying:
+        return _verify_active_cms_pdf_release(config, session, publisher, request)
     restoring = keys == {"restoreReleaseId", "expectedCurrent"}
     if not restoring and keys != {"releaseId", "expectedCurrent", "treeDigest"}:
         raise HostFailure("invalid CMS managed PDF activation request")
@@ -2566,6 +2569,42 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
         return {"releaseId": release_id, "commit": operation["commit"], "snapshotId": operation["snapshotId"]}
     except (OSError, ValueError, publisher.Refusal) as error:
         raise HostFailure(f"CMS managed PDF activation refused: {error}") from error
+
+
+def _verify_active_cms_pdf_release(config, session, publisher, request):
+    release_id = request["verifyActiveReleaseId"]
+    try:
+        session.no_pending()
+        proof = session.current_release_proof()
+        if (proof is None or proof["identity"]["target"] != request["expectedCurrent"]
+                or proof["releaseId"] != release_id
+                or Path(config["currentStatic"]) != Path(session.current)):
+            raise HostFailure("current release changed before CMS managed PDF verification")
+        release = Path(session.release(release_id))
+        state = session.managed_pdf_state_value()
+        committed = state["committed"] if state and state["intent"] is None else None
+        if not committed or not committed["generation"]:
+            raise HostFailure("current release is missing a protected, committed managed PDF state")
+        for directory in (Path(session.root), Path(session.releases), release):
+            info = directory.lstat()
+            if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022):
+                raise HostFailure("current release directory is not protected")
+        if publisher.tree_digest(str(release)) != committed["digest"]:
+            raise HostFailure("current release digest differs from the committed managed PDF state")
+        _validate_managed_payment_tree(session, release)
+        if session.managed_pdf_manifest(str(release))["active"] != committed["active"]:
+            raise HostFailure("current release changes the active managed PDF inventory")
+        if not config.get("siteBaseUrl"):
+            raise HostFailure("current release cannot be verified without a site URL")
+        _verify_managed_pdf_serving(config, committed)
+        meta = publisher.read_json(str(release / "release.json"))
+        if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
+                or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
+            raise HostFailure("current release identity is invalid")
+        return {"releaseId": release_id, "commit": meta["commit"], "snapshotId": meta["snapshotId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF verification refused: {error}") from error
 
 
 def _validate_managed_payment_tree(session, release: Path) -> None:
