@@ -1,12 +1,12 @@
 // @ts-check
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
-import { getTeachers, teacherPageHref } from './src/lib/data.ts';
+import { teacherPageHref } from './src/lib/teacher-page-href.ts';
 import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
@@ -72,9 +72,14 @@ if (initialProdProfile) {
 }
 
 const webRoot = dirname(fileURLToPath(import.meta.url));
-const hiddenCanonicalTeacherPaths = new Set(getTeachers()
+const snapshotPath = [process.env.CONTENT_SNAPSHOT_DIR, join(webRoot, '.snapshot'), join(webRoot, '..', 'fixtures', 'content-snapshot')]
+  .map((directory) => directory && join(directory, 'snapshot.json'))
+  .find((file) => file && existsSync(file));
+/** @type {{hidden_from_listings?: boolean, slug?: string, institute_legacy_id?: string}[]} */
+const teachers = snapshotPath ? JSON.parse(readFileSync(snapshotPath, 'utf8')).content?.types?.teachers ?? [] : [];
+const hiddenCanonicalTeacherPaths = new Set(teachers
   .filter((teacher) => teacher.hidden_from_listings === true)
-  .map((teacher) => teacherPageHref(teacher))
+  .map(teacherPageHref)
   .filter((path) => path !== null));
 /** @param {string} page */
 const isHiddenCanonicalTeacher = (page) => {
@@ -91,9 +96,6 @@ function preparePdfRelease(options) {
   const role = String(process.env.PAYMENT_ROLE ?? '').trim();
   const paymentEnabled = role !== '' && role !== 'ci';
   const dist = fileURLToPath(options.dir);
-  const snapshotPath = [process.env.CONTENT_SNAPSHOT_DIR, join(webRoot, '.snapshot'), join(webRoot, '..', 'fixtures', 'content-snapshot')]
-    .map((directory) => directory && join(directory, 'snapshot.json'))
-    .find((file) => file && existsSync(file));
   if (!snapshotPath) throw new Error('PDF release requires a content snapshot');
   if (publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, siteUrl: new URL(demoProfile || demoOutput ? demoSite : 'https://ikpk.su') })) return;
   if (!paymentEnabled) rmSync(join(dist, 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });

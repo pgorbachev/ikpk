@@ -51,6 +51,16 @@ describe('one declared local publication entrypoint plus hosted inventory', () =
   it('the actual repository has exactly that one approved publication path', async () => {
     expect(await inventory(repository)).toEqual([approved]);
   });
+  it('allows hosted archive packaging and still rejects executing the packaged remote', async () => {
+    const root = fixture();
+    const pack = 'git archive --format=tar HEAD -- \\\n  scripts/lib/publication-remote.py | gzip -n > helper.tar.gz\n';
+    put(root, 'scripts/pack.sh', pack);
+    put(root, '.github/workflows/maintenance.yml', 'name: Maintenance\non: push\njobs:\n  pack:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/pack.sh\n');
+    expect(await inventory(root)).toEqual([approved]);
+    put(root, 'scripts/pack.sh', pack + 'python3 scripts/lib/publication-remote.py\n');
+    await expect(inventory(root)).rejects.toThrow('private entrypoint');
+  });
+
   it('refuses zero when the launcher is missing', async () => {
     const root = fixture();
     rmSync(join(root, approved));

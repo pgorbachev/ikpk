@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { PUBLIC_OFFER_STAMPED_HREF } from '../../src/lib/public-offer';
+import { PUBLIC_OFFER_STAMPED_HREF } from '../../src/lib/public-offer.ts';
 
 const STAMPED_PURPOSE = 'payment_offer_signed';
 const MANAGED_PATH = /^\/documents\/site\/[a-f0-9]{64}\.pdf$/u;

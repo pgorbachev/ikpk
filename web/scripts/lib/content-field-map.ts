@@ -260,6 +260,8 @@ export const UNMAPPED_SCHEMA_FIELDS: Readonly<Record<string, Readonly<Record<str
   teachers: { seminars: REVERSE },
   static_pages: {
     organization_anchor_history: 'private server-maintained anchor history; used only as an in-memory capture readiness witness',
+    organization_seed_sha256: 'служебная контрольная сумма переноса страницы сведений',
+    privacy_seed_sha256: 'служебная контрольная сумма переноса политики',
   },
   articles: { categories: NOT_YET },
   schedule_entries: { admin_label: 'служебная подпись для редактора, на сайт не выводится' },

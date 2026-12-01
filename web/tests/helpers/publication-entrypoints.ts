@@ -88,8 +88,11 @@ export function inventoryPublicationEntrypoints(root: string): string[] {
       for (const command of [`pre${match[1]}`, match[1], `post${match[1]}`])
         if (typeof scripts[command] === 'string') inspect(scripts[command], `${relative(root, path)}#${command}`, cwd, true, seen);
     }
+    // Git archive consumes its literal paths as input files. Keep any later shell
+    // command, including a command after the pipe or semicolon, in the scan.
+    const calls = text.replace(/(?:^|\n)[ \t]*git archive --format=tar HEAD --(?:[ \t]+[\w./-]+|[ \t]+\\\r?\n[ \t]+[\w./-]+)+/g, '\n');
     // Follow literal script invocations, including non-executable npm wrappers.
-    for (const match of text.matchAll(/(?:^|[\s;&|])(?:bash\s+|sh\s+|node\s+|tsx\s+|python3?\s+)?([.\w/-]+\.(?:sh|[cm]?[jt]s|py))\b/g)) {
+    for (const match of calls.matchAll(/(?:^|[\s;&|])(?:bash\s+|sh\s+|node\s+|tsx\s+|python3?\s+)?([.\w/-]+\.(?:sh|[cm]?[jt]s|py))\b/g)) {
       const path = resolve(cwd, match[1]), rel = relative(root, path);
       if (rel.startsWith('..') || !existsSync(path) || !lstatSync(path).isFile() || seen.has(path)) continue;
       seen.add(path);

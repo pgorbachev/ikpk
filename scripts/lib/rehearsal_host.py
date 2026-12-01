@@ -5897,7 +5897,8 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
     if report.get("phase") != "prepared" or report.get("passed") is False:
         raise HostFailure("CMS migration prepare/audit did not pass")
     if organization_seed:
-        recorded = json.loads(_cohort_file(receipt)).get("organizationSeed")
+        organization = json.loads(_cohort_file(receipt)).get("organizationSeed")
+        recorded = organization.get("binding") if isinstance(organization, dict) else None
         if (not isinstance(recorded, dict) or recorded.get("operationId") != operation_id
                 or recorded.get("seedSha256") != organization_seed["seedSha256"]):
             raise HostFailure("CMS migration receipt did not bind the admitted organization seed")
