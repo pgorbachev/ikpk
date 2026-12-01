@@ -63,7 +63,7 @@ test('изображение расписания доступно редакт�
 test('редактор меняет разрешённые поля программ, преподавателей и институтов', () => {
   const expected = {
     'api::course-group.course-group': ['name', 'description', 'image', 'order', 'is_article_category', 'seo.seo_title', 'seo.seo_description', 'seo.og_title', 'seo.og_description'],
-    'api::teacher.teacher': ['name', 'trait', 'order', 'photo', 'bio'],
+    'api::teacher.teacher': ['name', 'trait', 'order', 'photo', 'bio', 'hidden_from_listings'],
     'api::institute.institute': ['name', 'shortName', 'description', 'image', 'order', 'seo.seo_title', 'seo.seo_description'],
   };
   for (const [subject, fields] of Object.entries(expected)) {
@@ -74,7 +74,7 @@ test('редактор меняет разрешённые поля програ
   assert.deepEqual(find('api::course-group.course-group', 'read')?.properties?.fields,
     ['name', 'slug', 'editor_label', 'description', 'image', 'order', 'is_article_category', 'institute', 'seo.seo_title', 'seo.seo_description', 'seo.og_title', 'seo.og_description']);
   assert.deepEqual(find('api::teacher.teacher', 'read')?.properties?.fields,
-    ['name', 'slug', 'trait', 'order', 'institute', 'photo', 'bio']);
+    ['name', 'slug', 'trait', 'order', 'institute', 'photo', 'bio', 'hidden_from_listings']);
   assert.deepEqual(find('api::institute.institute', 'read')?.properties?.fields,
     ['name', 'slug', 'shortName', 'description', 'image', 'order', 'seo.seo_title', 'seo.seo_description']);
   for (const subject of Object.keys(expected)) {

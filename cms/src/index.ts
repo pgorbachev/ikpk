@@ -82,6 +82,7 @@ export default {
       additions: {
         'api::course-group.course-group': ['editor_label'],
         'api::seminar.seminar': ['seo.og_title', 'seo.og_description'],
+        'api::teacher.teacher': ['hidden_from_listings'],
       },
     });
     await bootstrapCaptureTokenForRehearsal(

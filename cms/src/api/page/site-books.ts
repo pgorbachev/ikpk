@@ -8,6 +8,9 @@ type PageRow = {
   slug: string;
   legacy_id: string;
   body: string | null;
+  seller_name?: string | null;
+  seller_inn?: string | null;
+  seller_ogrnip?: string | null;
   title?: string | null;
   published_at: string | null;
   updated_at: string | number | Date | null;
@@ -20,15 +23,22 @@ function version(draft: PageRow, published: PageRow) {
   const time = (value: PageRow['updated_at']) => value instanceof Date ? value.getTime()
     : Number.isFinite(Number(value)) ? Number(value) : new Date(value ?? 0).getTime();
   const revision = createHash('sha256').update(JSON.stringify([
-    draft.id, time(draft.updated_at), draft.body, published.id, time(published.updated_at), published.body,
+    draft.id, time(draft.updated_at), draft.body, draft.seller_name, draft.seller_inn, draft.seller_ogrnip,
+    published.id, time(published.updated_at), published.body, published.seller_name, published.seller_inn, published.seller_ogrnip,
   ])).digest('hex');
-  return { draft: draft.body ?? '', published: published.body ?? '', revision };
+  return {
+    draft: draft.body ?? '',
+    published: published.body ?? '',
+    draftSeller: { name: draft.seller_name ?? '', inn: draft.seller_inn ?? '', ogrnip: draft.seller_ogrnip ?? '' },
+    publishedSeller: { name: published.seller_name ?? '', inn: published.seller_inn ?? '', ogrnip: published.seller_ogrnip ?? '' },
+    revision,
+  };
 }
 
 async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow) {
   const rows = await strapi.db.query('api::page.page').findMany({
     where: { id: { $in: [draft.id, published.id] } },
-    select: ['title', 'slug', 'legacy_id', 'center_phone', 'manager_phone'],
+    select: ['title', 'slug', 'legacy_id', 'center_phone', 'manager_phone', 'seller_name', 'seller_inn', 'seller_ogrnip'],
     populate: { seo: { populate: { og_image: { select: ['id'] } } } },
   });
   const [first, second] = rows.map((row) => ({
@@ -37,6 +47,9 @@ async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow) 
     legacy_id: row.legacy_id,
     center_phone: row.center_phone,
     manager_phone: row.manager_phone,
+    seller_name: row.seller_name,
+    seller_inn: row.seller_inn,
+    seller_ogrnip: row.seller_ogrnip,
     seo: row.seo ? {
       seo_title: row.seo.seo_title,
       seo_description: row.seo.seo_description,
@@ -71,16 +84,24 @@ export function registerSiteBooks(strapi) {
         if (!(await actorMayEdit(strapi, ctx.state.user))) return ctx.forbidden('Недостаточно прав для изменения вводного текста книг.');
         if (Object.keys(ctx.query ?? {}).length) return ctx.badRequest('Страницу книг выбирает сервер.');
         const body = action === 'read' ? {} : ctx.request.body;
+        const allowed = new Set(['body', 'seller_name', 'seller_inn', 'seller_ogrnip']);
         if (!body || typeof body !== 'object' || Array.isArray(body)
-            || Object.keys(body).some((key) => key !== 'body')
-            || (action !== 'read' && Object.keys(body).length !== 1)) {
-          return ctx.badRequest('Можно передать только поле body страницы книг.');
+            || Object.keys(body).some((key) => !allowed.has(key))
+            || (action !== 'read' && Object.keys(body).length === 0)) {
+          return ctx.badRequest('Можно передать только вводный текст и реквизиты продавца страницы книг.');
         }
-        const error = action === 'read' ? null : checkBookIntroduction(body.body);
+        const owns = (field: string) => Object.prototype.hasOwnProperty.call(body, field);
+        const error = action === 'read' ? null : owns('body') ? checkBookIntroduction(body.body) : null;
         if (error) return ctx.badRequest(error);
+        const sellerFields = ['seller_name', 'seller_inn', 'seller_ogrnip'];
+        if (action !== 'read' && sellerFields.some(owns)) {
+          if (sellerFields.some((field) => typeof body[field] !== 'string' || !body[field].trim())) {
+            return ctx.badRequest('Заполните имя продавца, ИНН и ОГРНИП.');
+          }
+        }
         try {
           await strapi.db.transaction(async ({ trx }) => {
-            const query = trx('pages').select('id', 'document_id', 'slug', 'legacy_id', 'body', 'published_at', 'updated_at')
+            const query = trx('pages').select('id', 'document_id', 'slug', 'legacy_id', 'body', 'seller_name', 'seller_inn', 'seller_ogrnip', 'published_at', 'updated_at')
               .where('slug', BOOK_PAGE_SLUG).orWhere('legacy_id', BOOK_PAGE_SLUG).orderBy('id');
             const rows: PageRow[] = await (action === 'read' ? query : query.forUpdate());
             const draft = rows.find((row) => row.published_at === null);
@@ -98,7 +119,9 @@ export function registerSiteBooks(strapi) {
             if (ctx.get('If-Match') !== `"${current.revision}"`) {
               return ctx.conflict('Текст уже изменился. Загрузите актуальные значения и повторите правку.');
             }
-            const text = body.body as string;
+            const changes = Object.fromEntries(['body', ...sellerFields]
+              .filter(owns)
+              .map((field) => [field, body[field]]));
             const pending = await hasOtherDraftChanges(strapi, draft, published);
             const previousPublication = new Date(published.updated_at ?? 0).getTime();
             const now = Math.max(Date.now(), previousPublication + 1);
@@ -106,10 +129,10 @@ export function registerSiteBooks(strapi) {
             const draftTime = action === 'publish'
               ? new Date(pending ? Math.max(now, new Date(publishedTime).getTime() + 1) : now)
               : new Date(Math.max(now, new Date(draft.updated_at ?? 0).getTime() + 1));
-            if (action === 'publish') await trx('pages').where({ id: published.id }).update({ body: text, updated_at: publishedTime, updated_by_id: ctx.state.user.id });
-            await trx('pages').where({ id: draft.id }).update({ body: text, updated_at: draftTime, updated_by_id: ctx.state.user.id });
-            ctx.body = version({ ...draft, body: text, updated_at: draftTime }, {
-              ...published, ...(action === 'publish' ? { body: text, updated_at: publishedTime } : {}),
+            if (action === 'publish') await trx('pages').where({ id: published.id }).update({ ...changes, updated_at: publishedTime, updated_by_id: ctx.state.user.id });
+            await trx('pages').where({ id: draft.id }).update({ ...changes, updated_at: draftTime, updated_by_id: ctx.state.user.id });
+            ctx.body = version({ ...draft, ...changes, updated_at: draftTime }, {
+              ...published, ...(action === 'publish' ? { ...changes, updated_at: publishedTime } : {}),
             });
           });
         } catch (cause) {

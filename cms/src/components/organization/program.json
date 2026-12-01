@@ -1,0 +1,18 @@
+{
+  "collectionName": "components_organization_programs",
+  "info": {
+    "displayName": "Образовательная программа"
+  },
+  "attributes": {
+    "name": { "type": "string", "required": true },
+    "normative_term": { "type": "string" },
+    "education_form": { "type": "string" }
+  },
+  "config": {
+    "metadatas": {
+      "name": { "edit": { "label": "Название программы" } },
+      "normative_term": { "edit": { "label": "Нормативный срок или объём обучения" } },
+      "education_form": { "edit": { "label": "Форма обучения" } }
+    }
+  }
+}

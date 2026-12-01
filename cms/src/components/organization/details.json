@@ -1,0 +1,29 @@
+{
+  "collectionName": "components_organization_details",
+  "info": {
+    "displayName": "Основные сведения",
+    "description": "Именованные сведения об образовательной организации"
+  },
+  "attributes": {
+    "full_name": { "type": "string" },
+    "short_name": { "type": "string" },
+    "founder": { "type": "text" },
+    "location": { "type": "text" },
+    "work_schedule": { "type": "text" },
+    "phone": { "type": "string" },
+    "email": { "type": "email" },
+    "website": { "type": "string" }
+  },
+  "config": {
+    "metadatas": {
+      "full_name": { "edit": { "label": "Полное наименование" } },
+      "short_name": { "edit": { "label": "Сокращённое наименование" } },
+      "founder": { "edit": { "label": "Учредитель" } },
+      "location": { "edit": { "label": "Место нахождения" } },
+      "work_schedule": { "edit": { "label": "Режим работы" } },
+      "phone": { "edit": { "label": "Телефон" } },
+      "email": { "edit": { "label": "Электронная почта" } },
+      "website": { "edit": { "label": "Сайт" } }
+    }
+  }
+}
