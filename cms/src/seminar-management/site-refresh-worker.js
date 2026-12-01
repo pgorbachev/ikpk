@@ -12,6 +12,7 @@ import {
   publicationLockPath,
   publishTree,
   redact,
+  refreshCaptureSource,
   refreshStatePath,
   releaseIdentity,
   reuseDerivatives,
@@ -159,45 +160,45 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
         historicalRegistry = registryReader({ required: historyRequired, requireCohort: historyRequired });
         const historyEnv = { CONTENT_HISTORICAL_EXCEPTIONS_FILE: '', CONTENT_HISTORICAL_EXCEPTIONS_SHA256: '', ...historicalRegistry };
         mkdirSync(snapshotDir, { recursive: true });
-        if (process.env.IKPK_CAPTURE_PROFILE === 'staging194') {
-          if (process.env.IKPK_VERIFY_URL !== 'https://194.226.99.10/release.json'
-              || !process.env.IKPK_CAPTURE_DATABASE || !process.env.IKPK_CAPTURE_MEDIA
-              || process.env.IKPK_MEDIA_CACHE !== '/var/www/ikpk/current/media'
-              || !process.env.IKPK_CAPTURE_ROOT || !/^[0-9a-f]{40}$/.test(process.env.IKPK_INSTALLED_COMMIT || '')) {
-            return { ok: false, detail: 'staging194 server capture is not safely configured' };
-          }
+        let source;
+        try {
+          source = refreshCaptureSource(process.env);
+        } catch (error) {
+          return { ok: false, detail: error.message };
+        }
+        if (source) {
           const operationId = `content-${Date.now()}-${process.pid}`;
-          const bundle = join(process.env.IKPK_CAPTURE_ROOT, operationId);
-          const helper = join(process.env.IKPK_BUILD_WORKSPACE, 'cms', 'scripts', 'capture-staging194.py');
-          const sealer = join(process.env.IKPK_BUILD_WORKSPACE, 'scripts', 'lib', 'seal-staging193-capture.mjs');
+          const captureRoot = source.captureRoot ?? mkdtempSync(join(tmpdir(), 'ikpk-refresh-capture-'));
+          const bundle = join(captureRoot, operationId);
+          const helper = join(workspace, 'cms', 'scripts', 'capture-staging194.py');
+          const sealer = join(workspace, 'scripts', 'lib', 'seal-staging193-capture.mjs');
           const captureEnv = {
-            IKPK_CAPTURE_PROFILE: 'staging194',
-            IKPK_VERIFY_URL: 'https://194.226.99.10/release.json',
-            IKPK_CAPTURE_DATABASE: process.env.IKPK_CAPTURE_DATABASE,
-            IKPK_CAPTURE_MEDIA: process.env.IKPK_CAPTURE_MEDIA,
-            IKPK_CAPTURE_ROOT: process.env.IKPK_CAPTURE_ROOT,
-            IKPK_MEDIA_CACHE: process.env.IKPK_MEDIA_CACHE,
+            IKPK_CAPTURE_PROFILE: source.profile,
+            IKPK_VERIFY_URL: source.verifyUrl,
+            IKPK_CAPTURE_DATABASE: source.database,
+            IKPK_CAPTURE_MEDIA: source.media,
+            IKPK_CAPTURE_ROOT: captureRoot,
+            IKPK_MEDIA_CACHE: source.staticMedia,
           };
-          let result;
+          const captureArgs = source.profile === 'staging194' ? [bundle] : ['--profile', source.profile, bundle];
           try {
-            result = runStep('python3', [helper, operationId], workspace, captureEnv, true);
-            if (!result.ok) return result;
-            result = runStep(process.execPath, [sealer, bundle, operationId, process.env.IKPK_INSTALLED_COMMIT,
-              join(workspace, 'cms', 'src'), 'staging194'], workspace, {}, true);
-            if (!result.ok) return result;
+            const captured = runStep('python3', [helper, operationId], workspace, captureEnv, true);
+            if (!captured.ok) return captured;
+            const sealed = runStep(process.execPath, [sealer, bundle, operationId, source.sourceSha,
+              join(workspace, 'cms', 'src'), source.profile, ...source.ciArgs], workspace, {}, true);
+            if (!sealed.ok) return sealed;
             return runSnapshotStep(
               process.execPath,
               [join(workspace, 'web', 'node_modules', 'tsx', 'dist', 'cli.mjs'),
-                'scripts/capture-content-snapshot.ts', '--server-capture', bundle],
+                'scripts/capture-content-snapshot.ts', '--server-capture', ...captureArgs],
               join(workspace, 'web'),
               { CONTENT_SNAPSHOT_DIR: snapshotDir, CMS_URL: '', CMS_TOKEN: '', STRAPI_URL: '', STRAPI_API_TOKEN: '', ...historyEnv },
               true,
             );
           } finally {
-            removeCaptureBundle(bundle);
+            removeCaptureBundle(source.captureRoot ? bundle : captureRoot);
           }
         }
-        if (process.env.IKPK_CAPTURE_PROFILE) return { ok: false, detail: 'unsupported server capture profile' };
         return runSnapshotStep(
           process.execPath,
           [join(workspace, 'web', 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/capture-content-snapshot.ts'],

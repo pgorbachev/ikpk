@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the staging194 SQLite database and uploads under a brief writer barrier."""
+"""Capture the configured SQLite database and uploads under a brief writer barrier."""
 
 import hashlib
 import json
@@ -74,13 +74,19 @@ def main():
     operation = sys.argv[1]
     if not SAFE_OPERATION.fullmatch(operation):
         raise ValueError("invalid capture operation id")
-    if (os.environ.get("IKPK_CAPTURE_PROFILE") != "staging194"
-            or os.environ.get("IKPK_VERIFY_URL") != "https://194.226.99.10/release.json"):
-        raise ValueError("capture is restricted to the configured staging194 target")
-
+    profile = os.environ.get("IKPK_CAPTURE_PROFILE")
+    verify_url = os.environ.get("IKPK_VERIFY_URL")
     database_arg = Path(os.environ["IKPK_CAPTURE_DATABASE"])
     media_arg = Path(os.environ["IKPK_CAPTURE_MEDIA"])
     static_media_arg = Path(os.environ["IKPK_MEDIA_CACHE"])
+    if profile == "production-static":
+        if (verify_url != "https://ikpk.su/release.json"
+                or database_arg != Path("/var/lib/ikpk-cms/trial/data/data.db")
+                or media_arg != Path("/opt/ikpk-cms/shared/uploads")
+                or static_media_arg != Path("/var/www/ikpk/current/media")):
+            raise ValueError("capture is restricted to the configured production target")
+    elif profile != "staging194" or verify_url != "https://194.226.99.10/release.json":
+        raise ValueError("capture is restricted to the configured staging194 target")
     if database_arg.is_symlink() or media_arg.is_symlink() or static_media_arg.is_symlink():
         raise ValueError("configured source paths cannot be symlinks")
     database = database_arg.resolve(strict=True)
@@ -89,7 +95,7 @@ def main():
     capture_root = Path(os.environ["IKPK_CAPTURE_ROOT"]).resolve()
     if (not database.is_file() or database.is_symlink() or not media.is_dir() or media.is_symlink()
             or not static_media.is_dir() or static_media.is_symlink()):
-        raise ValueError("configured source paths are not regular staging inputs")
+        raise ValueError("configured source paths are not regular capture inputs")
     bundle = capture_root / operation
     capture_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     capture_root.chmod(0o700)
@@ -155,5 +161,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(f"staging capture failed: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"server capture failed: {type(error).__name__}: {error}", file=sys.stderr)
         raise SystemExit(1)

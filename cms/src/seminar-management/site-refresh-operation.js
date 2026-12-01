@@ -395,10 +395,51 @@ export function workspaceReady(workspace) {
   );
 }
 
+function productionManagedCapture(env) {
+  return env.INITIAL_PROD_PROFILE === '1' && Boolean(env.IKPK_WEB_ROOT)
+    && existsSync(join(env.IKPK_WEB_ROOT, 'current', '.ikpk-managed-pdfs.json'));
+}
+
+export function refreshCaptureSource(env) {
+  const stage = env.IKPK_CAPTURE_PROFILE === 'staging194';
+  if (!stage && env.IKPK_CAPTURE_PROFILE) throw new Error('unsupported server capture profile');
+  if (!stage && !productionManagedCapture(env)) return null;
+  const profile = stage ? 'staging194' : 'production-static';
+  const verifyUrl = stage ? 'https://194.226.99.10/release.json' : 'https://ikpk.su/release.json';
+  const staticMedia = '/var/www/ikpk/current/media';
+  const sourceSha = env.IKPK_INSTALLED_COMMIT;
+  if (env.IKPK_VERIFY_URL !== verifyUrl || env.IKPK_MEDIA_CACHE !== staticMedia
+      || !/^[0-9a-f]{40}$/.test(sourceSha ?? '')) {
+    throw new Error(`${profile} server capture is not safely configured`);
+  }
+  if (stage) {
+    const { IKPK_CAPTURE_DATABASE: database, IKPK_CAPTURE_MEDIA: media, IKPK_CAPTURE_ROOT: captureRoot } = env;
+    if (!database || !media || !captureRoot) throw new Error('staging194 server capture is not safely configured');
+    return { profile, sourceSha, verifyUrl, staticMedia, database, media, captureRoot, ciArgs: [] };
+  }
+  let ci;
+  try {
+    ci = JSON.parse(readFileSync(join(env.IKPK_BUILD_WORKSPACE, '.ikpk-rehearsal-ci.json'), 'utf8'));
+  } catch {
+    throw new Error('production server capture lacks CI provenance');
+  }
+  if (ci?.sourceSha !== sourceSha || ci.repository !== 'pgorbachev/ikpk' || ci.workflow !== 'Tests'
+      || ci.ref !== 'refs/heads/main' || ci.event !== 'push'
+      || ![ci.runId, ci.attempt].every((value) => Number.isSafeInteger(value) && value > 0)) {
+    throw new Error('production server capture CI provenance does not match the installed source');
+  }
+  return {
+    profile, sourceSha, verifyUrl, staticMedia,
+    database: '/var/lib/ikpk-cms/trial/data/data.db',
+    media: '/opt/ikpk-cms/shared/uploads',
+    ciArgs: [String(ci.runId), String(ci.attempt)],
+  };
+}
+
 /** Путь system unit: и дерево, и адрес проверки. Иначе сборка не стартует. */
 export function refreshReady(env) {
   if (!workspaceReady(env?.IKPK_BUILD_WORKSPACE) || !env?.IKPK_VERIFY_URL) return false;
-  if (env.IKPK_CAPTURE_PROFILE !== 'staging194') return true;
+  if (env.IKPK_CAPTURE_PROFILE !== 'staging194' && !productionManagedCapture(env)) return true;
   return [
     'cms/scripts/capture-staging194.py',
     'scripts/lib/seal-staging193-capture.mjs',
@@ -406,7 +447,6 @@ export function refreshReady(env) {
     'scripts/lib/server-capture-sqlite.mjs',
     'scripts/lib/private_document_files.py',
   ].every((path) => existsSync(join(env.IKPK_BUILD_WORKSPACE, path)));
-
 }
 
 export function reuseDerivatives(workspace, cacheDir) {
