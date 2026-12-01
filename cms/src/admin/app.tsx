@@ -66,6 +66,10 @@ export default {
             path: 'collection-types/site-student-document-form',
             lazy: async () => ({ Component: (await import('./pages/SiteStudentDocumentForm')).default }),
           },
+          {
+            path: 'collection-types/site-documents',
+            lazy: async () => ({ Component: (await import('./pages/SiteDocuments')).default }),
+          },
         ],
       };
     }));

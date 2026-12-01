@@ -55,6 +55,15 @@ async function writeAll(file: Awaited<ReturnType<typeof fs.open>>, bytes: Buffer
   }
 }
 
+async function syncDirectory(directory: string): Promise<void> {
+  const handle = await fs.open(directory, fsConstants.O_RDONLY);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Store one PDF version in an already provisioned, private vault. */
 export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePdfInput): Promise<PrivatePdfResult> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < PDF_SIGNATURE.length) {
@@ -87,7 +96,9 @@ export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePd
         throw new RangeError(`Private PDF exceeds the ${maxBytes}-byte size limit`);
       }
 
-      const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+      // Detach from caller-owned memory so the hash and persisted bytes describe the
+      // same immutable snapshot even if a producer reuses its backing buffer.
+      const bytes = Buffer.from(chunk);
       if (signatureBytes.length < PDF_SIGNATURE.length) {
         const remaining = PDF_SIGNATURE.length - signatureBytes.length;
         signatureBytes = Buffer.concat([signatureBytes, bytes.subarray(0, remaining)]);
@@ -112,12 +123,28 @@ export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePd
     await fs.link(temporaryPath, destinationPath);
     published = true;
     await fs.unlink(temporaryPath);
+    await syncDirectory(vault);
 
     return { storageKey, sha256: digest.digest('hex'), fileSize };
   } catch (error) {
     if (file) await file.close().catch(() => undefined);
     await fs.unlink(temporaryPath).catch(() => undefined);
-    if (published) await fs.unlink(destinationPath).catch(() => undefined);
+    if (published) {
+      await fs.unlink(destinationPath).catch(() => undefined);
+      await syncDirectory(vault).catch(() => undefined);
+    }
     throw error;
   }
+}
+
+/** Remove an uncommitted private PDF after its database metadata write fails. */
+export async function removePrivatePdf(directory: string, storageKey: string): Promise<void> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(storageKey)) {
+    throw new TypeError('Invalid private PDF storage key');
+  }
+  const vault = await validatePrivateDirectory(directory);
+  const filePath = resolve(vault, storageKey);
+  if (!filePath.startsWith(`${vault}${sep}`)) throw new TypeError('Private PDF storage path escaped the vault');
+  await fs.unlink(filePath);
+  await syncDirectory(vault);
 }

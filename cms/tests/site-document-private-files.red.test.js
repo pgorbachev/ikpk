@@ -51,6 +51,20 @@ test('private PDF storage ingress exposes the approved helper contract', async (
     }
   });
 
+  await t.test('hashes the same detached bytes that it stores when a source reuses its buffer', async (st) => {
+    const { directory } = await fixture(st);
+    const reusable = Buffer.alloc(pdf.length);
+    async function* chunks() {
+      reusable.set(pdf);
+      yield reusable;
+      reusable.fill(0x61);
+    }
+    const result = await storePrivatePdf({ directory, source: chunks(), maxBytes: 1024 });
+    const stored = await readFile(resolve(directory, result.storageKey));
+    assert.deepEqual(stored, pdf);
+    assert.equal(result.sha256, createHash('sha256').update(stored).digest('hex'));
+  });
+
   await t.test('rejects empty and non-PDF streams without leaving committed bytes', async (st) => {
     const { directory } = await fixture(st);
     await assert.rejects(upload(storePrivatePdf, directory, []), /empty|PDF|file/i);

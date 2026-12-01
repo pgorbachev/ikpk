@@ -3,7 +3,7 @@ import { Box, Button, Flex, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useNavigate } from 'react-router-dom';
 
-type Capabilities = { contacts: boolean; books: boolean; studentDocumentForm: boolean };
+type Capabilities = { contacts: boolean; books: boolean; studentDocumentForm: boolean; documents: boolean };
 
 export default function SitePages() {
   const client = useFetchClient();
@@ -16,8 +16,9 @@ export default function SitePages() {
       client.get('/admin/site-phones').then(() => true, (error) => error?.status !== 403),
       client.get('/admin/site-books').then(() => true, () => false),
       client.get('/admin/site-student-document-form').then(() => true, () => false),
-    ]).then(([contacts, books, studentDocumentForm]) => {
-      if (active) setCapabilities({ contacts, books, studentDocumentForm });
+      client.get('/admin/site-documents').then(() => true, () => false),
+    ]).then(([contacts, books, studentDocumentForm, documents]) => {
+      if (active) setCapabilities({ contacts, books, studentDocumentForm, documents });
     });
     return () => { active = false; };
   }, [client]);
@@ -35,7 +36,10 @@ export default function SitePages() {
     {capabilities?.studentDocumentForm && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-student-document-form')}>
       Оплата
     </Button>}
-    {capabilities && !capabilities.contacts && !capabilities.books && !capabilities.studentDocumentForm &&
+    {capabilities?.documents && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-documents')}>
+      Документы организации
+    </Button>}
+    {capabilities && !capabilities.contacts && !capabilities.books && !capabilities.studentDocumentForm && !capabilities.documents &&
       <Typography textColor="danger600">Для этой роли нет разрешённых страниц.</Typography>}
   </Flex></Box>;
 }

@@ -13,6 +13,7 @@ import { applyEditorForms } from './seminar-management/forms';
 import { registerSitePhones } from './api/page/site-phones';
 import { registerSiteBooks } from './api/page/site-books';
 import { registerSiteStudentDocumentForm } from './api/page/site-student-document-form';
+import { registerSiteDocumentsAdmin } from './api/site-document/admin';
 import { registerOrganizationPageDocuments } from './api/page/organization-page';
 import { registerSiteRefresh } from './seminar-management/site-refresh';
 
@@ -33,6 +34,7 @@ export default {
     registerSitePhones(strapi);
     registerSiteBooks(strapi);
     registerSiteStudentDocumentForm(strapi);
+    registerSiteDocumentsAdmin(strapi);
     registerOrganizationPageDocuments(strapi);
   },
 

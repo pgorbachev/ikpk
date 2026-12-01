@@ -46,9 +46,10 @@ before(async () => {
     JWT_SECRET: 'book-editor-users-jwt', API_TOKEN_SALT: 'book-editor-api-token',
     TRANSFER_TOKEN_SALT: 'book-editor-transfer-token', ENCRYPTION_KEY: 'book-editor-encryption',
     DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'data.db'),
-    IKPK_PRIVATE_DOCUMENTS_ROOT: path.join(work, 'private-documents'),
+    IKPK_PRIVATE_DOCUMENTS_ROOT: path.resolve(path.join(work, 'private-documents')),
   });
   fs.mkdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, { mode: 0o700 });
+  process.env.IKPK_PRIVATE_DOCUMENTS_ROOT = fs.realpathSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT);
   fs.chmodSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, 0o700);
   for (const key of ['CMS_TOKEN', 'CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
   const { createStrapi } = require('@strapi/strapi');
@@ -198,6 +199,10 @@ test('private site documents are role-gated, versioned, and absent from the publ
   assert.equal(anonymous.status, 401);
   const refused = await call('GET', '/admin/site-documents', outsideRoleJwt);
   assert.equal(refused.status, 403);
+  const refusedWrite = await call('POST', '/admin/site-documents', outsideRoleJwt, {
+    name: 'Must not be created', purpose: 'general',
+  });
+  assert.equal(refusedWrite.status, 403);
 
   for (const token of [editorJwt, contentAdminJwt, superAdminJwt]) {
     const listed = await call('GET', '/admin/site-documents', token);
@@ -238,6 +243,49 @@ test('private site documents are role-gated, versioned, and absent from the publ
   assert.equal(publishSecond.body.document.activeVersion, second.body.version.id);
   const publicRoute = await fetch(`${base}/api/site-documents`);
   assert.equal(publicRoute.status, 404, 'private records have no generic public API route');
+
+  const missingConfirmation = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Synthetic signed offer', purpose: 'payment_offer_signed',
+  });
+  assert.equal(missingConfirmation.status, 400);
+  const signed = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Synthetic signed offer', purpose: 'payment_offer_signed', confirmPurpose: true,
+  });
+  assert.equal(signed.status, 201, signed.text);
+  const signedUpload = await callMultipart(`/admin/site-documents/${signed.body.document.id}/versions`, editorJwt, {
+    file: new File([pdf], 'signed.pdf', { type: 'application/pdf' }),
+  });
+  assert.equal(signedUpload.status, 201, signedUpload.text);
+  const signedPublish = await call('POST', `/admin/site-documents/${signed.body.document.id}/versions/${signedUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true });
+  assert.equal(signedPublish.status, 200, signedPublish.text);
+
+  const unsigned = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Synthetic unsigned offer', purpose: 'organization_offer_unsigned', confirmPurpose: true,
+  });
+  assert.equal(unsigned.status, 201, unsigned.text);
+  const unsignedUpload = await callMultipart(`/admin/site-documents/${unsigned.body.document.id}/versions`, editorJwt, {
+    file: new File([pdf], 'unsigned.pdf', { type: 'application/pdf' }),
+  });
+  assert.equal(unsignedUpload.status, 201, unsignedUpload.text);
+  const duplicateActive = await call('POST', `/admin/site-documents/${unsigned.body.document.id}/versions/${unsignedUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true });
+  assert.equal(duplicateActive.status, 400, 'signed and unsigned active documents cannot reuse identical bytes');
+
+  const invalidMime = await callMultipart(`/admin/site-documents/${documentId}/versions`, editorJwt, {
+    file: new File([pdf], 'not-really-a-pdf.pdf', { type: 'text/plain' }),
+  });
+  assert.equal(invalidMime.status, 400);
+  const privateFilesBeforeFailure = fs.readdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT).sort();
+  await app.db.connection.raw("CREATE TRIGGER fail_private_document_insert BEFORE INSERT ON site_document_versions BEGIN SELECT RAISE(ABORT, 'synthetic local write failure'); END");
+  try {
+    const failedWrite = await callMultipart(`/admin/site-documents/${documentId}/versions`, editorJwt, {
+      file: new File([pdf], 'must-be-cleaned-up.pdf', { type: 'application/pdf' }),
+    });
+    assert.equal(failedWrite.status, 500);
+  } finally {
+    await app.db.connection.raw('DROP TRIGGER fail_private_document_insert');
+  }
+  assert.deepEqual(fs.readdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT).sort(), privateFilesBeforeFailure,
+    'a failed metadata insert removes the durable PDF bytes');
 });
 
 test('real Strapi protects organization section keys across reordering, renaming, removal and reuse', async () => {
