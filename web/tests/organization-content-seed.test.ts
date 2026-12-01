@@ -15,6 +15,7 @@ describe('нормализация исходного публичного со�
             <table><tbody>
               <tr><td>Полное наименование</td><td>Учебный институт</td></tr>
               <tr><td>Лицензия</td><td>Тестовая запись в <a href="https://example.org/licenses">реестре лицензий</a></td></tr>
+              <tr><td>Контактный телефон</td><td>+7 (812) 123-45-67, +7 900 234-56-78</td></tr>
             </tbody></table>
             <p>Проверить <a href="/registry">реестр</a>.</p>
           </details>
@@ -67,12 +68,14 @@ describe('нормализация исходного публичного со�
       { anchor: 'section-1', legacy_anchor: '1', kind: 'basic' },
       { anchor: 'section-4', legacy_anchor: '14', kind: 'content' },
       { anchor: 'section-6', legacy_anchor: '16', kind: 'education' },
+      { anchor: 'section-7', legacy_anchor: undefined, kind: 'content' },
       { anchor: 'pedagogical-staff-heading', legacy_anchor: undefined, kind: 'pedagogical_staff' },
     ]);
 
     expect(seed.sections[0]?.details).toMatchObject([
       { label: 'Полное наименование', value: 'Учебный институт' },
       { label: 'Лицензия', value: expect.stringContaining('https://example.org/licenses') },
+      { label: 'Контактный телефон', phone_source: 'center_and_manager' },
     ]);
     expect(seed.sections[0]?.body_html).toContain('/registry');
     expect(seed.sections[1]?.documents).toEqual([
@@ -85,7 +88,9 @@ describe('нормализация исходного публичного со�
       { name: 'Одинаковая программа', duration: '72 часа', format: 'Очно-заочная' },
       { name: 'Одинаковая программа', duration: '144 часа', format: 'Дистанционная' },
     ]);
-    expect(seed.sections[3]?.title).toBe('Педагогический состав');
+    expect(seed.sections[3]?.body_html).toContain('Текст управления');
+    expect(seed.sections[4]?.title).toBe('Педагогический состав');
+    expect(seed.sections[4]?.body_html).not.toContain('Преподаватель примера');
 
     expect(seed.privacy.body_html).toContain('Редакция от 1 января 2026 года');
     expect(seed.privacy.body_html).not.toContain('<h1>');
