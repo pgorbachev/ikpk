@@ -95,7 +95,7 @@ before(async () => {
   activeGeneralId = await addDocument('Действующая политика архив.pdf', 'general', true);
   activeUnsignedId = await addDocument('Оферта организации без печати.pdf', 'organization_offer_unsigned', true);
   const signedStorageKey = 'cc4a1bf7-3828-40cc-b7a5-65a9c8626019';
-  signedUrl = `/terms/${createHash('sha256').update(signedStorageKey).digest('hex')}.pdf`;
+  signedUrl = `/documents/site/${createHash('sha256').update(signedStorageKey).digest('hex')}.pdf`;
   signedAlias = '/old/signed-offer.pdf';
   signedOfferId = await addDocument('Оферта для оплаты с печатью.pdf', 'payment_offer_signed', true,
     { storageKey: signedStorageKey, aliases: [signedAlias] });
@@ -230,7 +230,7 @@ test('ordinary signed-offer URLs and the hidden privacy relation are rejected on
   assert.equal(refused.status, 400, 'a normal Markdown link cannot expose the stamped offer');
 
   const aliasLinkedBody = sections.map((section, index) => index === 0
-    ? { ...section, details: [{ label: 'Документ', valueText: `[Старая ссылка](https://ikpk.su${signedAlias})`, phoneSource: '' }] }
+    ? { ...section, details: [{ label: 'Документ', valueText: `[Старая ссылка](https://www.ikpk.su${signedAlias})`, phoneSource: '' }] }
     : section);
   const refusedAlias = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
     { sections: aliasLinkedBody }, { 'if-match': `"${organization.revision}"` });
@@ -239,6 +239,10 @@ test('ordinary signed-offer URLs and the hidden privacy relation are rejected on
   await assert.rejects(() => app.documents('api::page.page').update({ documentId: organizationDocumentId, status: 'draft', data: {
     body: `<p><a href="${signedUrl}">Оферта с печатью</a></p>`,
   } }), /подписанн|оферт/i, 'native page editing must enforce the same link restriction');
+
+  await assert.rejects(() => app.documents('api::page.page').update({ documentId: organizationDocumentId, status: 'draft', data: {
+    body: `<p><a href=${signedUrl}>Оферта с печатью</a></p>`,
+  } }), /подписанн|оферт/i, 'HTML with an unquoted canonical URL must obey the same restriction');
 
   const privacy = read.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
   const hiddenSigned = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
