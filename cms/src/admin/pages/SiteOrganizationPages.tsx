@@ -134,10 +134,6 @@ export default function SiteOrganizationPages() {
     else blocker.reset();
   }, [blocker]);
 
-  useEffect(() => {
-    if (isOrganization) sectionViewRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, [activeSectionAnchor, isOrganization]);
-
   const editableDocuments = useMemo(() => documents.filter((document) => document.purpose !== 'payment_offer_signed'), [documents]);
   const filteredDocuments = useMemo(() => {
     const query = documentFilter.trim().toLocaleLowerCase('ru');
@@ -219,12 +215,18 @@ export default function SiteOrganizationPages() {
     setFeedback('');
   };
 
+  const showSection = (anchor: string | null) => {
+    setActiveSectionAnchor(anchor);
+    setOpenProgramIndex(null);
+    setDocumentFilter('');
+    sectionViewRef.current?.scrollIntoView({ block: 'start' });
+  };
+
   const addSection = () => {
     if (!draft) return;
     const section = newSection(draft.sections, draft.reservedAnchors);
     update({ sections: [...draft.sections, section] });
-    setActiveSectionAnchor(section.anchor);
-    setOpenProgramIndex(null);
+    showSection(section.anchor);
   };
 
   if (!draft) return <Box padding={8} background="neutral0"><Flex direction="column" alignItems="stretch" gap={4} maxWidth="900px">
@@ -288,7 +290,7 @@ export default function SiteOrganizationPages() {
           <Textarea id="organization-intro" value={draft.bodyText} disabled={busy} rows={4} onChange={(event) => update({ bodyText: event.currentTarget.value })} />
         </Field.Root>
 
-        <div ref={sectionViewRef} style={{ scrollMarginTop: '8rem' }}>
+        <Flex ref={sectionViewRef} direction="column" alignItems="stretch" gap={3} style={{ scrollMarginTop: '8rem' }}>
         {!activeSection ? <>
           <Typography variant="beta" tag="h3">Разделы страницы</Typography>
           <Button variant="secondary" disabled={busy} onClick={addSection}>Добавить раздел</Button>
@@ -311,7 +313,7 @@ export default function SiteOrganizationPages() {
                       <Field.Label>Показывать</Field.Label>
                     </Flex>
                   </Field.Root>
-                  <Button size="S" variant="secondary" disabled={busy} onClick={() => { setActiveSectionAnchor(section.anchor); setOpenProgramIndex(null); }}>Редактировать</Button>
+                  <Button size="S" variant="secondary" disabled={busy} onClick={() => showSection(section.anchor)}>Редактировать</Button>
                   <Button size="S" variant="tertiary" disabled={busy} onClick={() => {
                     if (knownLinkedSection(section) && !window.confirm(`Раздел связан со старым адресом ${section.legacyAnchor || section.anchor}. После удаления этот адрес откроет страницу без перехода к чужому разделу. Удалить раздел?`)) return;
                     update({ sections: draft.sections.filter((item) => item.anchor !== section.anchor) });
@@ -323,7 +325,7 @@ export default function SiteOrganizationPages() {
         </> : <>
           <Flex justifyContent="space-between" alignItems="center" gap={2} wrap="wrap">
             <Typography variant="beta" tag="h3">{activeSection.title || 'Новый раздел'}</Typography>
-            <Button variant="tertiary" disabled={busy} onClick={() => { setActiveSectionAnchor(null); setOpenProgramIndex(null); }}>К разделам</Button>
+            <Button variant="tertiary" disabled={busy} onClick={() => showSection(null)}>К разделам</Button>
           </Flex>
           <Typography>Постоянный адрес: #{activeSection.anchor}{activeSection.legacyAnchor ? ` · старый адрес #${activeSection.legacyAnchor}` : ''}</Typography>
           <LabeledTextInput id={`section-title-${activeSection.anchor}`} label="Заголовок раздела" value={activeSection.title} disabled={busy} onChange={(event) => updateSection(activeSection.anchor, { title: event.currentTarget.value })} />
@@ -425,11 +427,11 @@ export default function SiteOrganizationPages() {
             <Button variant="tertiary" disabled={busy} onClick={() => {
               if (knownLinkedSection(activeSection) && !window.confirm(`Раздел связан со старым адресом ${activeSection.legacyAnchor || activeSection.anchor}. После удаления этот адрес откроет страницу без перехода к чужому разделу. Удалить раздел?`)) return;
               update({ sections: draft.sections.filter((section) => section.anchor !== activeSection.anchor) });
-              setActiveSectionAnchor(null);
+              showSection(null);
             }}>Удалить раздел</Button>
           </Flex>
         </>}
-        </div>
+        </Flex>
       </>}
     </Flex></Box>
 
