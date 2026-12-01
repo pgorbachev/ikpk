@@ -723,7 +723,7 @@
       },
       {
         "path": "scripts/organization-content-seed-manifest.mjs",
-        "sha256": "4d09e02ca513834b678750f1c47cc507248ecddf98db7fddc051fb93dfac8e99"
+        "sha256": "0ca1149cd3a3447a16f955e9e98c1abdd2a543e7ddac20b826dbb58193546b4b"
       },
       {
         "path": "scripts/organization-content-seed-strapi.mjs",

@@ -190,6 +190,8 @@ class RehearsalState:
             "static-main-rollback-completed", "static-main-rollback-expired",
             "restore-prepared", "historical-cohort-intent", "historical-cohort-selected",
             "historical-cohort-baseline", "historical-cohort-restored",
+            "organization-seed-admitted", "paired-pdf-directory-protection",
+            "paired-static-switch-intent", "paired-static-switched",
         }
         try:
             for line in raw.splitlines():
@@ -203,7 +205,12 @@ class RehearsalState:
                     raise ValueError("operation identity is missing or malformed")
                 if record.startswith("static-main-") and value.get("operationKind") != "static-main":
                     raise ValueError("static-main phase has no matching operation kind")
-                if value.get("operationKind") not in (None, "static-main"):
+                if record.startswith("paired-") and value.get("operationKind") != "paired":
+                    raise ValueError("paired phase has no matching operation kind")
+                if (record == "organization-seed-admitted"
+                        and value.get("operationKind") not in (None, "paired")):
+                    raise ValueError("organization seed has an invalid operation kind")
+                if value.get("operationKind") not in (None, "static-main", "paired"):
                     raise ValueError("unknown operation kind")
                 rows.append(value)
         except (UnicodeDecodeError, ValueError) as error:

@@ -73,6 +73,11 @@ def validate_journal_history(rows):
         if not isinstance(row, dict) or type(row.get('version')) is not int or row['version'] != 1:
             raise ValueError('invalid row')
         op, sha, record = row.get('operationId'), row.get('sourceSha'), row.get('record')
+        if (record == 'paired-pdf-directory-protection' and sha is None
+                and isinstance(op, str) and op in states and states[op]['kind'] == 'paired'):
+            # This host record predates sourceSha. Its operation identity is bound
+            # by the preceding start row; do not rewrite the append-only evidence.
+            sha = states[op]['sha']
         if (not isinstance(op, str) or not _OP.fullmatch(op) or not isinstance(sha, str)
                 or not _SHA.fullmatch(sha) or not isinstance(record, str)):
             raise ValueError('invalid operation identity')
@@ -100,6 +105,12 @@ def validate_journal_history(rows):
             raise ValueError('missing or conflicting start')
         phase = state['phase']
         if state['kind'] == 'paired':
+            if record in ('paired-pdf-directory-protection', 'paired-static-switch-intent',
+                          'paired-static-switched') and row.get('operationKind') != 'paired':
+                raise ValueError('invalid paired operation kind')
+            if (record == 'organization-seed-admitted'
+                    and row.get('operationKind') not in (None, 'paired')):
+                raise ValueError('invalid organization seed operation kind')
             if record == 'fenced-baseline' and phase == 'start' and not state.get('baseline'):
                 old = _pair(row)
                 if old[0] != state['cms']:
@@ -116,6 +127,10 @@ def validate_journal_history(rows):
                     control = row.get('control')
                     if not isinstance(control, dict) or control.get('operationId') != op or control.get('sourceSha') != sha:
                         raise ValueError('invalid migration review admission')
+            elif record == 'organization-seed-admitted' and phase in ('start', 'bundle', 'restoring') and not state.get('organization_seed'):
+                if not _digest(row.get('seedSha256')):
+                    raise ValueError('invalid organization seed admission')
+                state['organization_seed'] = row['seedSha256']
             elif record == 'migration-attempt-started' and phase == 'start':
                 if not isinstance(row.get('attempt'), str) or not re.fullmatch(r'[a-f0-9]{32}', row['attempt']):
                     raise ValueError('invalid migration attempt')
@@ -175,8 +190,43 @@ def validate_journal_history(rows):
             elif record == 'new-bundle' and phase == 'start':
                 if state.get('cohort_intent') and not state.get('cohort_selected'):
                     raise ValueError('historical cohort was not selected before bundle acceptance')
-                _validate_bundle(row.get('newPair'), sha)
+                new_pair = row.get('newPair')
+                _validate_bundle(new_pair, sha)
+                if state.get('switch_intent'):
+                    if not state.get('switch_observed'):
+                        raise ValueError('paired switch observation is missing before bundle acceptance')
+                    if new_pair['staticTreeSha256'] != state['switch_digest']:
+                        raise ValueError('new bundle static digest differs from paired switch intent')
                 state['phase'] = 'bundle'
+            elif record == 'paired-pdf-directory-protection' and phase in ('start', 'bundle', 'restoring') and not state.get('pdf_directories'):
+                directories = row.get('directories')
+                if (not _digest(row.get('candidateDigest')) or not isinstance(directories, list)
+                        or len(directories) != 2 or any(
+                            not isinstance(item, dict) or type(item.get('device')) is not int or item['device'] < 0
+                            or type(item.get('inode')) is not int or item['inode'] <= 0
+                            or type(item.get('mode')) is not int or item['mode'] < 0 or item['mode'] > 0o7777
+                            for item in directories)):
+                    raise ValueError('invalid paired PDF directory protection')
+                state['pdf_directories'] = row
+            elif record == 'paired-static-switch-intent' and phase == 'start' and not state.get('switch_intent'):
+                candidate = _path(row.get('candidateStaticPath'))
+                digest = row.get('staticTreeSha256')
+                routes = row.get('retiredManagedPdfRoutes')
+                if (not _digest(digest) or not isinstance(routes, list)
+                        or any(not isinstance(route, str) or _path(route) != route for route in routes)
+                        or len(set(routes)) != len(routes)
+                        or state.get('pdf_directories') and state['pdf_directories']['candidateDigest'] != digest):
+                    raise ValueError('invalid paired static switch intent')
+                state.update(switch_intent=row, candidate=candidate,
+                             switch_digest=digest, retired_routes=routes)
+            elif record == 'paired-static-switched' and phase in ('start', 'bundle') and state.get('switch_intent'):
+                intent = state['switch_intent']
+                if (row.get('candidateStaticPath') != state['candidate']
+                        or row.get('staticTreeSha256') != state['switch_digest']
+                        or row.get('retiredManagedPdfRoutes') != state['retired_routes']
+                        or row.get('candidateStaticPath') != intent.get('candidateStaticPath')):
+                    raise ValueError('paired static switch differs from intent')
+                state['switch_observed'] = True
             elif record == 'restore-prepared' and phase in ('start', 'bundle', 'restoring'):
                 evidence = _validate_restore(row)
                 if (not _digest(state.get('old_static_digest'))

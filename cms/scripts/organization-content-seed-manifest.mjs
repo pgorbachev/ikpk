@@ -87,5 +87,5 @@ export function readOrganizationSeedManifest({ directory: rawDirectory, expected
   const actualPdfEntries = readdirSync(pdfDirectory).sort().map(file => `pdfs/${file}`);
   const expectedPdfEntries = [...expectedFiles].filter(file => file.startsWith('pdfs/')).sort();
   if (JSON.stringify(actualPdfEntries) !== JSON.stringify(expectedPdfEntries)) fail('pdfs directory contains unbound or missing files');
-  return { directory, manifestPath, seedSha256: expectedSeedSha256, seed, evidence: manifest.evidence, documentDigests };
+  return { directory, manifestPath, operationId: manifest.operationId, seedSha256: expectedSeedSha256, seed, evidence: manifest.evidence, documentDigests };
 }
