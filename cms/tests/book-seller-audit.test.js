@@ -24,7 +24,7 @@ function addOrganizationFields(db) {
   db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
     ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
     ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
-    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;
     ALTER TABLE pages ADD COLUMN organization_anchor_history json;`);
 }
 function fixture(path, withOrganizationFields = false) {

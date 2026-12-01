@@ -84,7 +84,7 @@ const BOOK_PAGE_SUCCESSOR_ADDITIONS = [
   { name: 'seller_name', type: 'varchar(255)' },
   { name: 'seller_inn', type: 'varchar(255)' },
   { name: 'seller_ogrnip', type: 'varchar(255)' },
-  { name: 'show_privacy_previous_edition', type: 'boolean', defaultValue: "'1'", rowValue: { integer: '1' } },
+  { name: 'show_privacy_previous_edition', type: 'boolean' },
   { name: 'organization_anchor_history', type: 'json' },
 ];
 const BOOK_SEED_SEO_ADDITIONS = ['og_title', 'og_description'];
@@ -291,8 +291,7 @@ function normalizeAddedTableDefinition(definition, table, column) {
   if (definition.type !== 'table') return definition;
   const quoted = `(?:"${column.name}"|\`${column.name}\`|\\[${column.name}\\]|${column.name})`;
   const columnType = column.type.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const defaultValue = column.defaultValue == null ? '' : `\\s+default\\s+${column.defaultValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
-  const normalized = definition.sql.replace(new RegExp(`,\\s*${quoted}\\s+${columnType}(?:\\s+null)?${defaultValue}(?=\\s*,|\\s*\\)$)`, 'i'), '');
+  const normalized = definition.sql.replace(new RegExp(`,\\s*${quoted}\\s+${columnType}(?:\\s+null)?(?=\\s*,|\\s*\\)$)`, 'i'), '');
   return { ...definition, sql: normalized };
 }
 function deriveKnownTransforms(sourceDb, plan, receipt) {
@@ -470,7 +469,6 @@ function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidate
         body: BOOK_PAGE.body, legacy_id: BOOK_PAGE.slug, created_at: int(BOOK_PAGE.createdAt),
         updated_at: int(published ? BOOK_PAGE.publishedAt : BOOK_PAGE.createdAt),
         published_at: published ? int(BOOK_PAGE.publishedAt) : null,
-        show_privacy_previous_edition: int(1),
       }, candidateColumns));
     } else if (sourceTable === 'components_shared_seos') {
       const id = next('components_shared_seos');

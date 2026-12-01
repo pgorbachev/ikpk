@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 
 const Database = createRequire(import.meta.url)('better-sqlite3');
+const strapiSchema = createRequire(import.meta.url)('@strapi/database/dist/schema/schema.js');
 
 function database(t) {
   const db = new Database(':memory:');
@@ -28,6 +29,15 @@ async function applyMigration() {
 
 const read = (db) => Object.fromEntries(['pages', 'components_shared_seos', 'pages_cmps'].map((table) =>
   [table, db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all()]));
+
+test('Strapi keeps the privacy model default out of the nullable SQL column definition', () => {
+  const column = strapiSchema.metadataToSchema([{ tableName: 'pages', attributes: {
+    show_privacy_previous_edition: { type: 'boolean', default: true },
+  } }]).tables[0].columns[0];
+  assert.equal(column.defaultTo, null);
+  assert.equal(column.notNullable, false);
+  assert.equal(column.type, 'boolean');
+});
 
 test('creates the observed Strapi 5 published/draft Page pair, SEO components and links; replay preserves edits', async (t) => {
   const apply = await applyMigration();
@@ -101,7 +111,7 @@ test('initializes an unseeded legacy Page with the supported seller fields witho
   db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
     ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
     ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
-    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;
     ALTER TABLE pages ADD COLUMN organization_anchor_history json;`);
   const before = read(db);
 
@@ -114,7 +124,7 @@ test('initializes an unseeded legacy Page with the supported seller fields witho
   const seeded = post.pages.filter((row) => row.slug === 'knigi-i-uchebnye-materialy');
   assert.equal(seeded.length, 2);
   assert.ok(seeded.every((row) => row.seller_name === null && row.seller_inn === null
-    && row.seller_ogrnip === null && row.show_privacy_previous_edition === 1 && row.organization_anchor_history === null));
+    && row.seller_ogrnip === null && row.show_privacy_previous_edition === null && row.organization_anchor_history === null));
 });
 
 test('continues refusing unknown columns beyond the supported seller fields', async (t) => {
@@ -123,7 +133,7 @@ test('continues refusing unknown columns beyond the supported seller fields', as
   db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
     ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
     ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
-    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;
     ALTER TABLE pages ADD COLUMN organization_anchor_history json;
     ALTER TABLE pages ADD COLUMN unexpected TEXT;`);
   const before = read(db);

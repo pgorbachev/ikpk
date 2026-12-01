@@ -463,7 +463,7 @@
         "identity": "No matching Page exists, or one exact published/draft seed pair exists with current-site published text and SEO."
       },
       "postconditions": {
-        "data": "Create only the confirmed Page pair and its SEO components and links; preserve a confirmed existing pair. The Page postimage allows either the exact prior columns or those columns plus exactly seller_name, seller_inn, seller_ogrnip, show_privacy_previous_edition, and organization_anchor_history."
+        "data": "Create only the confirmed Page pair and its SEO components and links; preserve a confirmed existing pair. The Page postimage allows either the exact prior columns or those columns plus exactly seller_name, seller_inn, seller_ogrnip, show_privacy_previous_edition, and organization_anchor_history. The privacy field remains nullable with no SQL default; its CMS model default applies to authored privacy content."
       },
       "readback": {
         "kind": "independent-page-component-link-and-ledger-audit"
@@ -561,7 +561,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "0f015adbccd19741487f23d4ea78265427912de331e4b4b4589230ce955a228f"
+        "sha256": "0eef1c7b94a5c10e8907e73579e90e3b325623d2012b58c430c998ab67f449be"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
