@@ -3961,82 +3961,132 @@ class StaticMainAdmissionTests(unittest.TestCase):
                                 for row in state._operation_rows("main-op")))
 
     def test_static_main_commit_probes_encoded_media_before_durable_commit(self):
-        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-media-commit-") as temporary:
-            root = Path(temporary)
-            source_sha = "a" * 40
-            releases = root / "releases"
-            releases.mkdir()
-            candidate = releases / f"{source_sha}-main-op"
-            (candidate / "_astro").mkdir(parents=True)
-            (candidate / "index.html").write_text("candidate", encoding="utf-8")
-            (candidate / "_astro/app.abcdef123456.js").write_text("asset", encoding="utf-8")
-            old = releases / "old"
-            old.mkdir()
-            (old / "index.html").write_text("old", encoding="utf-8")
-            pointer = root / "current"
-            pointer.symlink_to(old)
-            candidate_digest = rehearsal_host._tree_sha256(candidate)
+        media_url = "/uploads/проба media.jpg"
+        (result, pointer, _old, candidate, state, curl_commands, _capture, failure,
+         _media_responses, _source_roots) = self._static_main_commit_with_media_statuses([media_url], {})
+        self.assertIsNone(failure)
+        self.assertEqual(result["phase"], "committed")
+        self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+        self.assertTrue(any(row.get("record") == "static-main-committed"
+                            for row in state._operation_rows("main-op")))
+        encoded_media_url = "https://site.test/uploads/%D0%BF%D1%80%D0%BE%D0%B1%D0%B0%20media.jpg"
+        self.assertIn(encoded_media_url, [argv[-1] for argv in curl_commands])
 
-            capture = root / "source" / f"{source_sha}-main-op/.staging193-rehearsal/main-op/capture"
-            capture.mkdir(parents=True)
-            media_url = "/uploads/проба media.jpg"
-            (capture / "media-manifest.json").write_text(
-                json.dumps({"media": [{"url": media_url}]}), encoding="utf-8")
+    def _static_main_commit_with_media_statuses(self, media_urls, status_by_url):
+        temporary = tempfile.TemporaryDirectory(prefix="ikpk-static-main-media-status-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        source_sha = "a" * 40
+        releases = root / "releases"
+        releases.mkdir()
+        candidate = releases / f"{source_sha}-main-op"
+        (candidate / "_astro").mkdir(parents=True)
+        (candidate / "index.html").write_text("candidate", encoding="utf-8")
+        (candidate / "_astro/app.abcdef123456.js").write_text("asset", encoding="utf-8")
+        old = releases / "old"
+        old.mkdir()
+        (old / "index.html").write_text("old", encoding="utf-8")
+        pointer = root / "current"
+        pointer.symlink_to(old)
+        candidate_digest = rehearsal_host._tree_sha256(candidate)
 
-            state_dir = root / "state"
-            state_dir.mkdir()
-            state = RehearsalState(state_dir)
-            provenance = {"repository": "pgorbachev/ikpk", "ref": "refs/heads/main",
-                "sourceSha": source_sha, "workflow": "Tests", "workflowName": "Tests",
-                "event": "push", "headBranch": "main", "runId": 39670066783, "attempt": 2,
-                "status": "completed", "conclusion": "success",
-                "requiredJobs": sorted(rehearsal_host.STATIC_MAIN_REQUIRED_JOBS),
-                "runUrl": "https://github.com/pgorbachev/ikpk/actions/runs/39670066783",
-                "additionalWorkflows": [{"workflow": workflow, "headSha": source_sha,
-                    "event": "push", "headBranch": "main", "runId": index + 100,
-                    "attempt": 1, "status": "completed", "conclusion": "success",
-                    "requiredJobs": ["required job"],
-                    "runUrl": f"https://github.com/pgorbachev/ikpk/actions/runs/{index + 100}"}
-                    for index, workflow in enumerate(rehearsal_host.STATIC_MAIN_ADDITIONAL_WORKFLOWS)]}
-            config = {"profile": "staging194", "staticMainReleasePolicy": "ci-only-approved",
-                      "staticReleaseRoot": str(releases), "currentStatic": str(pointer),
-                      "cmsUser": getpass.getuser(),
-                      "releaseRoot": str(root / "source"), "siteHealthUrl": "https://site.test/health",
-                      "siteBaseUrl": "https://site.test", "siteReleaseUrl": "https://site.test/release.json",
-                      "siteProbeUrls": ["https://site.test/"]}
-            fingerprint = {"cms": "unchanged"}
-            state._append({"version": 1, "record": "static-main-start", "operationKind": "static-main",
-                           "operationId": "main-op", "sourceSha": source_sha, "provenance": provenance,
-                           "oldStaticPath": str(old.resolve()),
-                           "oldStaticTreeSha256": rehearsal_host._tree_sha256(old),
-                           "configSha256": rehearsal_host._config_sha256(config),
-                           "cmsFingerprint": fingerprint})
-            state._append({"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
-                           "operationId": "main-op", "sourceSha": source_sha,
-                           "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"})
-            curl_commands = []
+        capture = root / "source" / f"{source_sha}-main-op/.staging193-rehearsal/main-op/capture"
+        capture.mkdir(parents=True)
+        (capture / "media-manifest.json").write_text(
+            json.dumps({"media": [{"url": url} for url in media_urls]}), encoding="utf-8")
+        source_roots = [root / "raw-cms/uploads", root / "sealed/content.media",
+                        root / "repo/media-originals/uploads"]
+        for path in source_roots:
+            path.mkdir(parents=True)
 
-            def curl(argv, **_kwargs):
-                curl_commands.append(argv)
-                if argv[-1] == config["siteReleaseUrl"]:
-                    release = {"commit": source_sha, "operationId": "main-op",
-                               "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"}
-                    return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
-                if "--write-out" in argv:
-                    return subprocess.CompletedProcess(argv, 0, "200", "")
-                return subprocess.CompletedProcess(argv, 0, "", "")
+        state_dir = root / "state"
+        state_dir.mkdir()
+        state = RehearsalState(state_dir)
+        provenance = {"repository": "pgorbachev/ikpk", "ref": "refs/heads/main",
+            "sourceSha": source_sha, "workflow": "Tests", "workflowName": "Tests",
+            "event": "push", "headBranch": "main", "runId": 39670066783, "attempt": 2,
+            "status": "completed", "conclusion": "success",
+            "requiredJobs": sorted(rehearsal_host.STATIC_MAIN_REQUIRED_JOBS),
+            "runUrl": "https://github.com/pgorbachev/ikpk/actions/runs/39670066783",
+            "additionalWorkflows": [{"workflow": workflow, "headSha": source_sha,
+                "event": "push", "headBranch": "main", "runId": index + 100,
+                "attempt": 1, "status": "completed", "conclusion": "success",
+                "requiredJobs": ["required job"],
+                "runUrl": f"https://github.com/pgorbachev/ikpk/actions/runs/{index + 100}"}
+                for index, workflow in enumerate(rehearsal_host.STATIC_MAIN_ADDITIONAL_WORKFLOWS)]}
+        config = {"profile": "staging194", "staticMainReleasePolicy": "ci-only-approved",
+                  "staticReleaseRoot": str(releases), "currentStatic": str(pointer),
+                  "cmsUser": getpass.getuser(),
+                  "releaseRoot": str(root / "source"), "siteHealthUrl": "https://site.test/health",
+                  "siteBaseUrl": "https://site.test", "siteReleaseUrl": "https://site.test/release.json",
+                  "siteProbeUrls": ["https://site.test/"]}
+        fingerprint = {"cms": "unchanged"}
+        state._append({"version": 1, "record": "static-main-start", "operationKind": "static-main",
+                       "operationId": "main-op", "sourceSha": source_sha, "provenance": provenance,
+                       "oldStaticPath": str(old.resolve()),
+                       "oldStaticTreeSha256": rehearsal_host._tree_sha256(old),
+                       "configSha256": rehearsal_host._config_sha256(config), "cmsFingerprint": fingerprint})
+        state._append({"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
+                       "operationId": "main-op", "sourceSha": source_sha,
+                       "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"})
+        curl_commands = []
+        media_responses = {}
 
-            with patch.object(rehearsal_host, "_static_main_cms_fingerprint", return_value=fingerprint), \
-                 patch.object(rehearsal_host, "run", side_effect=curl):
+        def curl(argv, **_kwargs):
+            curl_commands.append(argv)
+            if argv[-1] == config["siteReleaseUrl"]:
+                release = {"commit": source_sha, "operationId": "main-op",
+                           "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"}
+                return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
+            if "--write-out" in argv:
+                return subprocess.CompletedProcess(argv, 0, "200", "")
+            status = status_by_url.get(argv[-1].removeprefix("https://site.test"), 200)
+            media_responses[argv[-1].removeprefix("https://site.test")] = status
+            return subprocess.CompletedProcess(argv, 0 if status == 200 else 22, "", "")
+
+        failure = None
+        with patch.object(rehearsal_host, "_static_main_cms_fingerprint", return_value=fingerprint), \
+             patch.object(rehearsal_host, "run", side_effect=curl):
+            try:
                 result = rehearsal_host._static_main_commit(
                     config, state, "main-op", source_sha, provenance, candidate_digest)
+            except rehearsal_host.HostFailure as error:
+                result, failure = None, error
+        return result, pointer, old, candidate, state, curl_commands, capture, failure, media_responses, source_roots
 
-            self.assertEqual(result["phase"], "committed")
-            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
-            self.assertTrue(any(row.get("record") == "static-main-committed"
-                                for row in state._operation_rows("main-op")))
-            encoded_media_url = "https://site.test/uploads/%D0%BF%D1%80%D0%BE%D0%B1%D0%B0%20media.jpg"
-            self.assertIn(encoded_media_url, [argv[-1] for argv in curl_commands])
+    def test_static_main_commit_allows_missing_old_cms_generated_media_only(self):
+        asset = "removed-cms-raster.png"
+        stale_base = f"/media/uploads/{asset}"
+        stale_variant = f"/media/_w/1/uploads/{asset}"
+        required_urls = ["/media/uploads/current-cms-image.webp", "/uploads/current-cms-image.webp",
+                         "/media/legacy-existing.jpg", "/uploads/information.pdf"]
+        (result, pointer, _old, candidate, state, curl_commands, capture, failure,
+         media_responses, source_roots) = self._static_main_commit_with_media_statuses(
+            [stale_base, stale_variant, *required_urls], {stale_base: 404, stale_variant: 410})
+        self.assertIsNone(failure)
+        self.assertEqual(result["phase"], "committed")
+        self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+        self.assertTrue(any(row.get("record") == "static-main-committed"
+                            for row in state._operation_rows("main-op")))
+        probed_urls = [argv[-1] for argv in curl_commands if "--fail" in argv]
+        self.assertCountEqual(probed_urls, ["https://site.test" + url for url in
+                                            [stale_base, stale_variant, *required_urls]])
+        self.assertEqual(json.loads((capture / "media-manifest.json").read_text(encoding="utf-8"))["media"],
+                         [{"url": url} for url in [stale_base, stale_variant, *required_urls]])
+        self.assertEqual(media_responses, {stale_base: 404, stale_variant: 410,
+                                           **{url: 200 for url in required_urls}})
+        for path in source_roots:
+            self.assertFalse((path / asset).exists())
+
+    def test_static_main_current_media_404_rolls_back_old_pointer(self):
+        current = "/media/uploads/current-cms-image.webp"
+        _result, pointer, old, _candidate, state, _curl_commands, _capture, failure, _responses, _sources = \
+            self._static_main_commit_with_media_statuses([current], {current: 404})
+        self.assertIsInstance(failure, rehearsal_host.HostFailure)
+        self.assertIn("old static tree was restored", str(failure))
+        self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
+        self.assertTrue(any(row.get("record") == "static-main-rolled-back"
+                            for row in state._operation_rows("main-op")))
 
     def test_generic_recovery_refuses_static_main_operation_kind(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-static-main-kind-") as temporary:
