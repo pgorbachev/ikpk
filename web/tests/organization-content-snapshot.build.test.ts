@@ -40,7 +40,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
   const snapshot = JSON.parse(readFileSync(path, 'utf8'));
   const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
   const org = pages.find((page) => page.slug === ORG)!;
-  org.body_html = '<p>Редактируемое вступление: начало.</p><p>Редактируемое вступление: полный конец.</p><h2>Продолжение вступления</h2><p>Текст после подзаголовка тоже остаётся вступлением.</p>';
+  org.body_html = '<p>Редактируемое вступление: начало.</p><p>Редактируемое вступление: полный конец.</p><h2>Продолжение вступления</h2><p>Текст после подзаголовка тоже остаётся вступлением.</p>\n\n**Дополнение редактора**';
   org.organization_sections = [
     {
       anchor: 'section-core', legacy_anchor: '14', title: 'Организация: основные сведения', visible: true, kind: 'basic',
@@ -58,7 +58,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
         { name: 'Одинаковая программа', duration: '72 часа', format: 'Очно-заочная' },
         { name: 'Одинаковая программа', duration: '144 часа', format: 'Дистанционная' },
       ],
-      body_html: '<p>Пояснение к разделу образования.</p>',
+      body_html: 'Пояснение к разделу образования.\n\n- [Учебные материалы](/knigi-i-uchebnye-materialy)\n- **Формат обучения**',
     },
     { anchor: 'section-hidden', legacy_anchor: '16', title: 'Скрытый раздел', visible: false, kind: 'content', body_html: '<p>НЕ ПОКАЗЫВАТЬ СКРЫТЫЙ РАЗДЕЛ</p>' },
     { anchor: 'section-staff', legacy_anchor: '3', title: 'Педагогический состав', visible: true, kind: 'pedagogical_staff', body_html: '<p>Пояснение к педагогическому составу.</p>' },
@@ -84,7 +84,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
     seo_description: 'Политика конфиденциальности ИКПК.', body_html: '', body_text: '',
   };
   if (!pages.includes(privacy)) pages.push(privacy);
-  privacy.body_html = '<h2>Редакция из опубликованного снимка</h2><p>Чат на сайте передает обращение Администрации сайта через инфраструктуру Битрикс24. В виджете отзывов действует счетчик 57020224, собственный счетчик сайта — 39506315.</p>';
+  privacy.body_html = '## Редакция из опубликованного снимка\n\nЧат на сайте передает обращение Администрации сайта через инфраструктуру Битрикс24. В виджете отзывов действует счетчик 57020224, собственный счетчик сайта — 39506315.\n\n**Обращение о персональных данных**';
   privacy.show_privacy_previous_edition = previousPrivacy;
   privacy.privacy_previous_edition = { title: 'Предыдущая редакция политики', url: PREVIOUS_PRIVACY_HREF };
 
@@ -193,6 +193,17 @@ describe('публичные страницы из опубликованног�
     expect(page).toContain('Пояснение к разделу образования.');
     expect(page).toContain('Пояснение к педагогическому составу.');
     expect(page).not.toContain('АРХИВНАЯ ПАНЕЛЬ НЕ ДОЛЖНА ПОДСТАВЛЯТЬСЯ');
+  });
+
+  it('публикует форматирование из редактора Strapi во вступлении, разделе и политике', () => {
+    const organization = html(enabled, ORG);
+    expect(organization).toContain('<strong>Дополнение редактора</strong>');
+    expect(organization).toContain('<strong>Формат обучения</strong>');
+    expect(findAll(organization, (element) => element.tagName === 'a' && textOf(element) === 'Учебные материалы')
+      .some((element) => attr(element, 'href') === '/knigi-i-uchebnye-materialy')).toBe(true);
+    const privacy = html(enabled, PRIVACY);
+    expect(findAll(privacy, (element) => element.tagName === 'h2' && textOf(element) === 'Редакция из опубликованного снимка')).toHaveLength(1);
+    expect(privacy).toContain('<strong>Обращение о персональных данных</strong>');
   });
 
   it('не выводит скрытую секцию', () => {
