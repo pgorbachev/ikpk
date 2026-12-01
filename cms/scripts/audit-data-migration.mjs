@@ -482,7 +482,8 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
     add('site_documents', 'organization-seed-unexpected-document');
   }
 
-  const { pageIds, seoIds, sourcePageIds, sourceSeoIds, pageLinkIds, sourcePageLinkIds } = emptyOrganizationSeedPostimage();
+  const postimage = emptyOrganizationSeedPostimage();
+  const { pageIds, seoIds, sourcePageIds, sourceSeoIds, pageLinkIds, sourcePageLinkIds } = postimage;
   const expectedPages = [
     { slug: 'svedeniya-ob-obrazovatelnoy-organizatsii', marker: 'organization_seed_sha_256', title: seed.organization.title,
       body: seed.organization.intro, seo: seed.organization, sections: seed.organization.sections },
@@ -501,14 +502,16 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
     return links?.length === 1 ? sourceDb.prepare('SELECT * FROM components_shared_seos WHERE id=?').get(links[0].cmp_id) ?? null : null;
   };
   const expectedSeo = (page, state, oldPages) => {
-    if (state !== 'draft') return { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+    const seeded = { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '', noindex: 0, ogTitle: null, ogDescription: null };
+    if (state !== 'draft') return seeded;
     const priorDraft = oldPages.find(row => row.published_at === null);
     const priorPublished = oldPages.find(row => row.published_at !== null);
-    if (!priorDraft || !priorPublished) return { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+    if (!priorDraft || !priorPublished) return seeded;
     const draftSeo = sourceSeo(priorDraft.id), publishedSeo = sourceSeo(priorPublished.id);
-    const seoContent = value => value && ({ title: value.seo_title, description: value.seo_description });
-    return draftSeo && publishedSeo && !safeEqual(seoContent(draftSeo), seoContent(publishedSeo))
-      ? seoContent(draftSeo) : { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+    return draftSeo && publishedSeo && !safeEqual(draftSeo, publishedSeo)
+      ? { title: draftSeo.seo_title ?? '', description: draftSeo.seo_description ?? '',
+        noindex: Number(draftSeo.noindex ?? 0), ogTitle: draftSeo.og_title ?? null, ogDescription: draftSeo.og_description ?? null }
+      : seeded;
   };
   for (const page of expectedPages) {
     const actual = candidatePages.filter(row => row.slug === page.slug || row.legacy_id === page.slug);
@@ -529,7 +532,14 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
       sourcePageIds.add(String(oldRow.id));
       const links = sourceSeoLinks(oldRow.id) ?? [];
       if (links.length > 1) add('pages_cmps', 'organization-seed-source-seo-link-mismatch');
-      for (const link of links) sourcePageLinkIds.add(String(link.id));
+      for (const link of links) {
+        sourcePageLinkIds.add(String(link.id));
+        postimage.sourcePageLinkOwners.set(String(link.id), new Set([String(oldRow.id)]));
+        const owners = sourceDb.prepare("SELECT entity_id FROM pages_cmps WHERE cmp_id=? AND component_type='shared.seo' AND field='seo' ORDER BY entity_id")
+          .all(link.cmp_id).map(owner => String(owner.entity_id));
+        postimage.sourceSeoOwners.set(String(link.cmp_id), new Set(owners));
+        if (owners.length === 1 && owners[0] === String(oldRow.id)) sourceSeoIds.add(String(link.cmp_id));
+      }
     }
     const priorHistorySource = page.slug === expectedPages[0].slug ? priorDraft ?? priorPublished : null;
     const priorHistory = parseJsonArray(priorHistorySource?.organization_anchor_history);
@@ -550,8 +560,10 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
       }
       const oldRow = state === 'draft' ? priorDraft : priorPublished;
       if (oldRow) {
-        const mutablePageFields = new Set(['id', 'title', 'body', 'updated_at', 'published_at', 'organization_seed_sha_256',
-          'privacy_seed_sha_256', 'show_privacy_previous_edition', 'organization_anchor_history']);
+        const mutablePageFields = new Set(['id', 'title', 'body', 'updated_at', 'published_at', page.marker,
+          ...(page.slug === expectedPages[0].slug ? ['organization_anchor_history'] : []),
+          ...(page.slug === expectedPages[1].slug ? ['show_privacy_previous_edition'] : [])]);
+        postimage.pageMutableFieldsById.set(String(row.id), mutablePageFields);
         for (const field of Object.keys(row)) {
           if (mutablePageFields.has(field)) continue;
           if (!safeEqual(row[field] ?? null, oldRow[field] ?? null)) add('pages', 'organization-seed-page-preserved-field-mismatch');
@@ -581,25 +593,37 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
       const seoLinks = candidateDb.prepare("SELECT cmp_id FROM pages_cmps WHERE entity_id=? AND component_type='shared.seo' AND field='seo'").all(row.id);
       if (seoLinks.length !== 1) { add('pages_cmps', 'organization-seed-seo-link-mismatch'); continue; }
       seoIds.add(String(seoLinks[0].cmp_id));
+      const candidateOwners = candidateDb.prepare("SELECT entity_id FROM pages_cmps WHERE cmp_id=? AND component_type='shared.seo' AND field='seo' ORDER BY entity_id")
+        .all(seoLinks[0].cmp_id).map(link => String(link.entity_id));
+      postimage.candidateSeoOwners.set(String(seoLinks[0].cmp_id), new Set(candidateOwners));
+      if (candidateOwners.length !== 1 || candidateOwners[0] !== String(row.id)) {
+        add('pages_cmps', 'organization-seed-candidate-seo-ownership-mismatch');
+      }
       const seo = candidateDb.prepare('SELECT * FROM components_shared_seos WHERE id=?').get(seoLinks[0].cmp_id);
       const sourceSeoRow = oldRow ? sourceSeo(oldRow.id) : null;
       const expected = expectedSeo(page, state, prior);
-      if (!seo || seo.seo_title !== expected.title || seo.seo_description !== expected.description) {
+      if (!seo || seo.seo_title !== expected.title || seo.seo_description !== expected.description
+          || Number(seo.noindex ?? 0) !== expected.noindex || (seo.og_title ?? null) !== expected.ogTitle
+          || (seo.og_description ?? null) !== expected.ogDescription) {
         add('components_shared_seos', 'organization-seed-seo-content-mismatch');
       }
-      if (sourceSeoRow && (String(seo?.noindex ?? '') !== String(sourceSeoRow.noindex ?? '')
-          || (seo?.og_title ?? null) !== (sourceSeoRow.og_title ?? null)
-          || (seo?.og_description ?? null) !== (sourceSeoRow.og_description ?? null))) {
-        add('components_shared_seos', 'organization-seed-seo-preserved-field-mismatch');
-      }
-      if (!sourceSeoRow && (Number(seo?.noindex ?? 0) !== 0 || seo?.og_title != null || seo?.og_description != null)) {
-        add('components_shared_seos', 'organization-seed-seo-created-field-mismatch');
-      }
-      if (sourceSeoRow) {
-        const links = sourceSeoLinks(oldRow.id) ?? [];
-        for (const link of links) {
-          const otherLinks = sourceDb.prepare('SELECT entity_id FROM pages_cmps WHERE cmp_id=?').all(link.cmp_id);
-          if (otherLinks.every(item => prior.some(old => String(old.id) === String(item.entity_id)))) sourceSeoIds.add(String(link.cmp_id));
+      const oldLinks = oldRow ? sourceSeoLinks(oldRow.id) ?? [] : [];
+      if (sourceSeoRow && oldLinks.length === 1) {
+        const sourceOwners = sourceDb.prepare("SELECT entity_id FROM pages_cmps WHERE cmp_id=? AND component_type='shared.seo' AND field='seo' ORDER BY entity_id")
+          .all(oldLinks[0].cmp_id).map(link => String(link.entity_id));
+        postimage.sourceSeoOwners.set(String(oldLinks[0].cmp_id), new Set(sourceOwners));
+        if (sourceOwners.length === 1 && sourceOwners[0] === String(oldRow.id)
+            && candidateOwners.length === 1 && candidateOwners[0] === String(row.id)
+            && String(oldLinks[0].cmp_id) === String(seoLinks[0].cmp_id)) {
+          postimage.existingSeoChangeIds.add(String(seoLinks[0].cmp_id));
+        }
+        const sourceLink = sourceDb.prepare("SELECT * FROM pages_cmps WHERE id=?").get(oldLinks[0].id);
+        const candidateLink = candidateDb.prepare("SELECT * FROM pages_cmps WHERE entity_id=? AND component_type='shared.seo' AND field='seo'").get(row.id);
+        if (sourceLink && candidateLink && String(sourceLink.id) === String(candidateLink.id)) {
+          postimage.pageLinkChangeBindings.set(String(sourceLink.id), {
+            sourcePageId: String(oldRow.id), candidatePageId: String(row.id),
+            sourceCmpId: String(oldLinks[0].cmp_id), candidateCmpId: String(seoLinks[0].cmp_id),
+          });
         }
       }
     }
@@ -680,12 +704,17 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
   const unexpectedDocumentIds = [...documentIds.values()].filter(id => !expectedIdentities.some(([identity]) => documentRows.get(identity)?.id != null && String(documentRows.get(identity).id) === id));
   if (unexpectedDocumentIds.length) add('site_documents', 'organization-seed-document-map-mismatch');
   const pageLinkRows = pageIds.size ? candidateDb.prepare("SELECT id,entity_id,cmp_id,component_type,field,`order` FROM pages_cmps WHERE entity_id IN (" + [...pageIds].map(() => '?').join(',') + ") AND ((component_type='shared.seo' AND field='seo') OR (component_type='organization.section' AND field='organization_sections')) ORDER BY id").all(...[...pageIds].map(Number)) : [];
-  for (const row of pageLinkRows) pageLinkIds.add(String(row.id));
-  return { pageIds, seoIds, sourcePageIds, sourceSeoIds, pageLinkIds, sourcePageLinkIds };
+  for (const row of pageLinkRows) {
+    pageLinkIds.add(String(row.id));
+    postimage.candidatePageLinkOwners.set(String(row.id), new Set([String(row.entity_id)]));
+  }
+  return postimage;
 }
 
 function emptyOrganizationSeedPostimage() {
-  return { pageIds: new Set(), seoIds: new Set(), sourcePageIds: new Set(), sourceSeoIds: new Set(), pageLinkIds: new Set(), sourcePageLinkIds: new Set() };
+  return { pageIds: new Set(), seoIds: new Set(), sourcePageIds: new Set(), sourceSeoIds: new Set(), pageLinkIds: new Set(), sourcePageLinkIds: new Set(),
+    pageMutableFieldsById: new Map(), sourceSeoOwners: new Map(), candidateSeoOwners: new Map(), existingSeoChangeIds: new Set(),
+    sourcePageLinkOwners: new Map(), candidatePageLinkOwners: new Map(), pageLinkChangeBindings: new Map() };
 }
 function parseJsonArray(value) {
   if (Array.isArray(value)) return value;
@@ -1085,20 +1114,36 @@ export function organizationSeedRowChangeAllowed(table, key, before, after, chan
   if (table === 'pages') {
     if (!before && postimage.pageIds.has(id)) return true;
     if (!after && postimage.sourcePageIds.has(id)) return true;
-    if (postimage.pageIds.has(id)) {
-      return changedFields.every(field => ['title', 'body', 'updated_at', 'published_at', 'organization_seed_sha_256',
-        'privacy_seed_sha_256', 'show_privacy_previous_edition', 'organization_anchor_history'].includes(field));
+    if (postimage.pageIds.has(id) && before && after) {
+      const mutable = postimage.pageMutableFieldsById.get(id);
+      return mutable instanceof Set && changedFields.every(field => mutable.has(field));
     }
   }
   if (table === 'components_shared_seos') {
     if (!before && postimage.seoIds.has(id)) return true;
     if (!after && postimage.sourceSeoIds.has(id)) return true;
-    if (postimage.seoIds.has(id)) return changedFields.every(field => ['seo_title', 'seo_description'].includes(field));
+    if (postimage.existingSeoChangeIds?.has(id)
+        && postimage.sourceSeoOwners.get(id)?.size === 1 && postimage.candidateSeoOwners.get(id)?.size === 1) {
+      return changedFields.every(field => ['seo_title', 'seo_description', 'noindex', 'og_title', 'og_description'].includes(field));
+    }
   }
   if (table === 'pages_cmps') {
-    if (!before && postimage.pageLinkIds.has(id)) return true;
-    if (!after && postimage.sourcePageLinkIds.has(id)) return true;
-    if (postimage.pageLinkIds.has(id)) return true;
+    if (!before && postimage.pageLinkIds.has(id)) {
+      const owners = postimage.candidatePageLinkOwners.get(id);
+      return owners?.size === 1 && [...owners].every(owner => postimage.pageIds.has(owner));
+    }
+    if (!after && postimage.sourcePageLinkIds.has(id)) {
+      const owners = postimage.sourcePageLinkOwners.get(id);
+      return owners?.size === 1 && [...owners].every(owner => postimage.sourcePageIds.has(owner));
+    }
+    const binding = postimage.pageLinkChangeBindings?.get(id);
+    if (binding && before && after) {
+      return String(before.entity_id) === binding.sourcePageId && String(after.entity_id) === binding.candidatePageId
+        && String(before.cmp_id) === binding.sourceCmpId && String(after.cmp_id) === binding.candidateCmpId
+        && before.component_type === 'shared.seo' && after.component_type === 'shared.seo'
+        && before.field === 'seo' && after.field === 'seo'
+        && changedFields.every(field => ['entity_id', 'cmp_id'].includes(field));
+    }
   }
   return false;
 }
@@ -1584,7 +1629,7 @@ function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTrans
   if (key === PAGE_CONFIG_KEY && organizationSeedTransition) {
     if (!expected.metadatas || typeof expected.metadatas !== 'object' || Array.isArray(expected.metadatas)
       || !Array.isArray(expected.layouts?.edit)) return null;
-    for (const [name, label, description, size, searchable, sortable] of ORGANIZATION_PAGE_EDITOR_FIELDS) {
+    for (const [name, label, description, , searchable, sortable] of ORGANIZATION_PAGE_EDITOR_FIELDS) {
       if (Object.hasOwn(expected.metadatas, name)) return null;
       expected.metadatas[name] = {
         edit: { description, placeholder: '', visible: true, editable: true, label,
