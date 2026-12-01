@@ -108,6 +108,7 @@ test('overview adds a new section and edits one section at a time while keeping 
   const page = await login();
   try {
     await openOrganization(page);
+    assert.equal(await page.getByRole('textbox', { name: 'Заголовок страницы', exact: true }).isVisible(), false);
     await page.getByText('Основные сведения', { exact: true }).first().waitFor();
     await page.getByText('Образование', { exact: true }).first().waitFor();
 
@@ -216,6 +217,7 @@ test('reloading after a conflict prevents further edits until the draft arrives'
   let releaseReload = () => {};
   try {
     await openOrganization(page);
+    await page.getByRole('button', { name: 'Настройки страницы', exact: true }).click();
     const title = await inputByValue(page, 'Сведения об организации');
     await title.fill('Несохранённые сведения');
     await page.route(`**/admin/organization-pages/${organizationSlug}/draft`, (route) => route.fulfill({
@@ -252,6 +254,7 @@ test('saving and publishing still use the organization page draft endpoints', { 
   const page = await login();
   try {
     await openOrganization(page);
+    await page.getByRole('button', { name: 'Настройки страницы', exact: true }).click();
     const title = await inputByValue(page, 'Сведения об организации');
     await title.fill('Сведения: проверка API');
 

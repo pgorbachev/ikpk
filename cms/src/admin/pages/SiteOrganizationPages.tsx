@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { Box, Button, Checkbox, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Textarea, Typography } from '@strapi/design-system';
+import { Accordion, Box, Button, Checkbox, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Textarea, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { nextOrganizationSectionAnchor } from './organization-section-key';
@@ -235,6 +235,12 @@ export default function SiteOrganizationPages() {
     {error && <Button variant="secondary" onClick={reload} disabled={busy}>Загрузить актуальные значения</Button>}
   </Flex></Box>;
 
+  const pageFields = <>
+      <LabeledTextInput id="page-title" label="Заголовок страницы" value={draft.title} disabled={busy} onChange={(event) => update({ title: event.currentTarget.value })} />
+      <LabeledTextInput id="page-seo-title" label="SEO-заголовок" value={draft.seo.title} disabled={busy} onChange={(event) => update({ seo: { ...draft.seo, title: event.currentTarget.value } })} />
+      <LabeledTextInput id="page-seo-description" label="SEO-описание" value={draft.seo.description} disabled={busy} onChange={(event) => update({ seo: { ...draft.seo, description: event.currentTarget.value } })} />
+  </>;
+
   return <Box padding={8} background="neutral0"><Flex direction="column" alignItems="stretch" gap={5} maxWidth="1000px">
     <Typography variant="alpha" tag="h1">Сведения и политика</Typography>
 
@@ -260,10 +266,8 @@ export default function SiteOrganizationPages() {
 
     <Box padding={5} background="neutral100" hasRadius><Flex direction="column" alignItems="stretch" gap={3}>
       <Typography variant="beta" tag="h2">Черновик</Typography>
-      <LabeledTextInput id="page-title" label="Заголовок страницы" value={draft.title} disabled={busy} onChange={(event) => update({ title: event.currentTarget.value })} />
-      <LabeledTextInput id="page-seo-title" label="SEO-заголовок" value={draft.seo.title} disabled={busy} onChange={(event) => update({ seo: { ...draft.seo, title: event.currentTarget.value } })} />
-      <LabeledTextInput id="page-seo-description" label="SEO-описание" value={draft.seo.description} disabled={busy} onChange={(event) => update({ seo: { ...draft.seo, description: event.currentTarget.value } })} />
       {!isOrganization && <>
+        {pageFields}
         <Typography>Текст политики. Пишите обычным текстом: абзац с новой строки, заголовок с #, список с «-», ссылка как [название](https://адрес).</Typography>
         <Field.Root id="privacy-body" name="privacy-body">
           <Field.Label>Текст политики</Field.Label>
@@ -284,11 +288,23 @@ export default function SiteOrganizationPages() {
         </Field.Root>
       </>}
       {isOrganization && <>
-        <Typography>Вводный текст: обычный текст, заголовок с #, список с «-», ссылка как [название](https://адрес). Существующие ссылки на изображения и ключи разделов сохраняются.</Typography>
-        <Field.Root id="organization-intro" name="organization-intro">
-          <Field.Label>Вводный текст страницы</Field.Label>
-          <Textarea id="organization-intro" value={draft.bodyText} disabled={busy} rows={4} onChange={(event) => update({ bodyText: event.currentTarget.value })} />
-        </Field.Root>
+        {!activeSection && <Accordion.Root collapsible>
+          <Accordion.Item value="page-settings">
+            <Accordion.Header>
+              <Accordion.Trigger>Настройки страницы</Accordion.Trigger>
+            </Accordion.Header>
+            <Accordion.Content>
+              <Flex direction="column" alignItems="stretch" gap={3} padding={4}>
+                {pageFields}
+                <Typography>Вводный текст: обычный текст, заголовок с #, список с «-», ссылка как [название](https://адрес). Существующие ссылки на изображения и ключи разделов сохраняются.</Typography>
+                <Field.Root id="organization-intro" name="organization-intro">
+                  <Field.Label>Вводный текст страницы</Field.Label>
+                  <Textarea id="organization-intro" value={draft.bodyText} disabled={busy} rows={4} onChange={(event) => update({ bodyText: event.currentTarget.value })} />
+                </Field.Root>
+              </Flex>
+            </Accordion.Content>
+          </Accordion.Item>
+        </Accordion.Root>}
 
         <Flex ref={sectionViewRef} direction="column" alignItems="stretch" gap={3} style={{ scrollMarginTop: '8rem' }}>
         {!activeSection ? <>
