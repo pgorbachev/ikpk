@@ -189,6 +189,23 @@ async function assertNoNewHiddenTeachers(strapi, requested, existing = []) {
   }
 }
 
+async function assertPublishHasNoNewHiddenTeachers(strapi, uid, documentId, incoming, draft = null) {
+  const [currentDraft, published] = documentId
+    ? await Promise.all([
+      draft ? Promise.resolve(draft) : findDraft(strapi, uid, documentId, ['teachers']),
+      strapi.db.query(uid).findOne({
+        where: { documentId, publishedAt: { $notNull: true } },
+        populate: ['teachers'],
+      }),
+    ])
+    : [draft, null];
+  const relation = Object.prototype.hasOwnProperty.call(incoming ?? {}, 'teachers')
+    ? incoming.teachers
+    : currentDraft?.teachers ?? [];
+  const requested = await teacherIds(strapi, relation);
+  await assertNoNewHiddenTeachers(strapi, requested, published?.teachers ?? []);
+}
+
 async function validateEntryTeachers(strapi, data, seminarId, existing, isCreate) {
   const hasSelection = Object.prototype.hasOwnProperty.call(data, 'teachers');
   if (hasSelection) assertUnambiguousRelation(data.teachers);
@@ -316,6 +333,7 @@ async function assertPublishedWrite(strapi, context) {
   const existing = context.params?.documentId
     ? await findDraft(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, ['seminar', 'teachers'])
     : null;
+  await assertPublishHasNoNewHiddenTeachers(strapi, SCHEDULE_ENTRY_UID, context.params?.documentId, data, existing);
   const seminarId = await resolvedSeminarId(strapi, data, seminarIdOf(existing));
   const messages = entryPublicationErrors({
     seminarId,
@@ -545,8 +563,9 @@ export function registerSeminarDocuments(strapi) {
         const incoming = context.params.data ?? {};
         const existing =
           context.action === 'update' && context.params.documentId
-            ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['course_group'])
+            ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['course_group', 'teachers'])
             : null;
+        await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, incoming, existing);
         const name = Object.prototype.hasOwnProperty.call(incoming, 'name') ? incoming.name : existing?.name;
         const message = seminarPublicationError(name);
         if (message) throw new ValidationError(message);
@@ -579,6 +598,7 @@ export function registerSeminarDocuments(strapi) {
       return next();
     }
     if (context.uid === SEMINAR_UID && context.action === 'publish') {
+      await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, {});
       await assertSeminarPublishable(strapi, context);
       return next();
     }
@@ -597,6 +617,7 @@ export function registerSeminarDocuments(strapi) {
       return next();
     }
     if (context.uid === SCHEDULE_ENTRY_UID && context.action === 'publish') {
+      await assertPublishHasNoNewHiddenTeachers(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, {});
       await assertEntryPublishable(strapi, context);
       return next();
     }
