@@ -189,6 +189,20 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         self.assertEqual((self.root / '.managed-pdf-sealed').stat().st_mode & 0o7777, 0o700)
         self.assertEqual((self.root / '.managed-pdf-quarantine').stat().st_mode & 0o7777, 0o700)
 
+    def test_forward_verification_binds_live_pointer_protected_tree_and_pdfs(self):
+        candidate, file, _ = self.candidate(119)
+        selected, session = self.switch(candidate, 'releases/legacy-static')
+        request = {'verifyActiveReleaseId': candidate.name, 'expectedCurrent': 'releases/' + candidate.name}
+        config = {**self.config, 'siteBaseUrl': 'https://ikpk.su'}
+        with patch.object(rehearsal_host, '_verify_managed_pdf_serving') as verify:
+            self.assertEqual(rehearsal_host._activate_cms_pdf_release(config, request), selected)
+            verify.assert_called_once_with(config, session.managed_pdf_state_value()['committed'])
+        with self.assertRaisesRegex(rehearsal_host.HostFailure, 'current release'):
+            rehearsal_host._activate_cms_pdf_release(config, {**request, 'expectedCurrent': 'releases/elsewhere'})
+        (self.current / file).write_bytes(b'%PDF-1.7 modified')
+        with self.assertRaisesRegex(rehearsal_host.HostFailure, 'protected|digest'):
+            rehearsal_host._activate_cms_pdf_release(config, request)
+
     def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
         committed = {
             'active': [{'url': '/documents/site/version.pdf', 'aliases': ['/uploads/legacy.pdf', '/media/uploads/legacy.pdf']}],
