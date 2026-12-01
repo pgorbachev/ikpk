@@ -69,6 +69,10 @@ function fixtureDatabase(
     ['schedule_entries_seminar_lnk', 'schedule_entry', 'seminar', 'schedule_entry'],
     ['schedule_entries_teachers_lnk', 'schedule_entry', 'teacher', 'teacher'],
     ['articles_categories_lnk', 'article', 'course_group', 'course_group'],
+    ['pages_privacy_previous_edition_lnk', 'page', 'site_document', null],
+    ['site_documents_active_version_lnk', 'site_document', 'site_document_version', null],
+    ['site_document_versions_document_lnk', 'site_document_version', 'site_document', 'site_document_version'],
+    ['components_organization_sections_documents_lnk', 'section', 'site_document', 'site_document'],
   ]) {
     db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, ${left}_id INTEGER, ${right}_id INTEGER${order ? `, ${order}_ord REAL` : ''}${table === 'seminars_teachers_lnk' ? ', seminar_ord REAL' : ''})`);
   }
@@ -199,6 +203,29 @@ function archivedFixtureSchemas(archive: string): Record<string, FixtureSchema> 
 }
 
 describe('production backup schema compatibility', () => {
+  it('keeps the private organization-history witness in memory for empty managed sections without exposing it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'organization-projection-'));
+    temporaryRoots.push(root);
+    const database = join(root, 'database.sqlite');
+    fixtureDatabase(database, false);
+    const db = new DatabaseSync(database);
+    db.exec(`INSERT INTO pages (id, document_id, slug, legacy_id, title, body, organization_anchor_history, published_at)
+      VALUES
+        (3, 'org-managed', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'Сведения', '<p>Вступление</p>', '["section-1"]', '2026-10-01'),
+        (4, 'org-legacy', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'Сведения', '<p>Вступление</p>', NULL, '2026-10-01')`);
+    db.close();
+
+    const pages = readPublishedSqlite(database, schemaRoot).collections.pages as Record<string, unknown>[];
+    const managed = pages.find((page) => page.documentId === 'org-managed')!;
+    const legacy = pages.find((page) => page.documentId === 'org-legacy')!;
+    expect(managed.body).toBe('<p>Вступление</p>');
+    expect(managed.organization_sections).toEqual([]);
+    expect(managed.__captureOrganizationSectionsInitialized).toBe(true);
+    expect(legacy.organization_sections).toEqual([]);
+    expect(legacy.__captureOrganizationSectionsInitialized).toBe(false);
+    for (const page of [managed, legacy]) expect(page).not.toHaveProperty('organization_anchor_history');
+  });
+
   it('projects SEO media alternative text from the sealed SQLite component relation', () => {
     const root = mkdtempSync(join(tmpdir(), 'og-sqlite-capture-'));
     temporaryRoots.push(root);

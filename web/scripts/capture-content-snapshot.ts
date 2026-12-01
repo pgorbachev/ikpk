@@ -352,6 +352,48 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
   for (const entry of FIELD_MAP) {
     if (entry.type === type) applyEntry(record, entry, out);
   }
+  if (type === 'static_pages' && record.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' &&
+      Array.isArray(out.organization_sections) && out.organization_sections.length === 0 &&
+      record.__captureOrganizationSectionsInitialized !== true) {
+    // REST hides the private history field, so an empty collection there is ambiguous. Preserve
+    // the legacy body until a non-private readiness signal exists; sealed SQLite carries a
+    // private, in-memory-only witness from the backend history.
+    delete out.organization_sections;
+  }
+  if (type === 'static_pages' && Array.isArray(out.organization_sections)) {
+    out.organization_sections = out.organization_sections.map((section, index) => {
+      if (!section || typeof section !== 'object' || Array.isArray(section)) {
+        throw new Error(`organization_sections[${index}] must be an object (${recordKey(record)})`);
+      }
+      const source = section as Record<string, unknown>;
+      if (hasValue(source.documents)) {
+        throw new Error(`Page ${String(record.slug)} has managed organization documents; private-file projection is not supported`);
+      }
+      const details = Array.isArray(source.details) ? source.details.map((detail) => {
+        if (!detail || typeof detail !== 'object' || Array.isArray(detail)) throw new Error(`organization detail must be an object (${recordKey(record)})`);
+        const row = detail as Record<string, unknown>;
+        return { label: row.label, value: row.value, phone_source: row.phone_source ?? null };
+      }) : [];
+      const programs = Array.isArray(source.programs) ? source.programs.map((program) => {
+        if (!program || typeof program !== 'object' || Array.isArray(program)) throw new Error(`organization program must be an object (${recordKey(record)})`);
+        const row = program as Record<string, unknown>;
+        return { name: row.name, duration: row.duration ?? null, format: row.format ?? null };
+      }) : [];
+      return {
+        anchor: source.anchor,
+        legacy_anchor: source.legacy_anchor ?? null,
+        title: source.title,
+        visible: source.visible,
+        kind: source.kind,
+        body_html: source.body ?? null,
+        details,
+        programs,
+      };
+    });
+  }
+  if (type === 'static_pages' && hasValue(record.privacy_previous_edition)) {
+    throw new Error(`Page ${String(record.slug)} has a managed privacy document; private-file projection is not supported`);
+  }
   // This dedicated Page stores plain text in `body`. Preserve angle brackets and
   // ampersands verbatim for Astro's escaped text interpolation.
   if (type === 'static_pages' && record.slug === 'knigi-i-uchebnye-materialy') {
@@ -616,6 +658,11 @@ async function liveCapture(): Promise<void> {
   const filledUnmapped = new Map<string, number>();
   for (const st of SOURCE_TYPES) {
     for (const record of rawByType[st.type]!) {
+      if (st.type === 'static_pages' && record.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' &&
+          Array.isArray(record.organization_sections) && record.organization_sections.some((section) =>
+            section && typeof section === 'object' && hasValue((section as Record<string, unknown>).documents))) {
+        throw new Error('organization page has managed documents; private-file projection is not supported');
+      }
       for (const name of unknownRecordFields(st.type, record)) unknown.add(name);
       for (const name of missingSourceFields(st.type, record, !legacyOgTextSchema)) missing.push(`${name} (запись ${recordKey(record)})`);
       for (const name of filledUnshownContentFields(st.type, record)) unshown.push(`${name} (запись ${recordKey(record)})`);

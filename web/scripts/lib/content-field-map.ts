@@ -143,6 +143,7 @@ export const FIELD_MAP: readonly FieldMapEntry[] = [
   { type: 'teachers', field: 'bio_text', source: 'bio', transform: 'htmlToText' },
   { type: 'teachers', field: 'photo', source: 'photo', transform: 'mediaUrl' },
   { type: 'teachers', field: 'order', source: 'order' },
+  { type: 'teachers', field: 'hidden_from_listings', source: 'hidden_from_listings', optional: true, optionalPerRecord: true },
 
   // articles
   { type: 'articles', field: 'legacy_id', source: 'legacy_id' },
@@ -213,6 +214,11 @@ export const FIELD_MAP: readonly FieldMapEntry[] = [
   { type: 'static_pages', field: 'slug', source: 'slug' },
   { type: 'static_pages', field: 'body_html', source: 'body' },
   { type: 'static_pages', field: 'body_text', source: 'body', transform: 'htmlToText' },
+  { type: 'static_pages', field: 'organization_sections', source: 'organization_sections', optional: true, optionalPerRecord: true },
+  { type: 'static_pages', field: 'show_privacy_previous_edition', source: 'show_privacy_previous_edition', optional: true, optionalPerRecord: true },
+  { type: 'static_pages', field: 'seller_name', source: 'seller_name', optional: true, optionalPerRecord: true },
+  { type: 'static_pages', field: 'seller_inn', source: 'seller_inn', optional: true, optionalPerRecord: true },
+  { type: 'static_pages', field: 'seller_ogrnip', source: 'seller_ogrnip', optional: true, optionalPerRecord: true },
   { type: 'static_pages', field: 'seo_title', source: 'seo.seo_title' },
   { type: 'static_pages', field: 'seo_description', source: 'seo.seo_description' },
 
@@ -251,6 +257,10 @@ export const UNMAPPED_SCHEMA_FIELDS: Readonly<Record<string, Readonly<Record<str
     documents_confirmation_source: NOT_YET,
   },
   teachers: { seminars: REVERSE },
+  static_pages: {
+    privacy_previous_edition: 'private managed document relation; unsupported until private-file projection is implemented',
+    organization_anchor_history: 'private server-maintained anchor history; used only as an in-memory capture readiness witness',
+  },
   articles: { categories: NOT_YET },
   schedule_entries: { admin_label: 'служебная подпись для редактора, на сайт не выводится' },
   news: {},
@@ -258,7 +268,7 @@ export const UNMAPPED_SCHEMA_FIELDS: Readonly<Record<string, Readonly<Record<str
 };
 
 /** Служебные поля ответа Strapi 5 и компонента: не атрибуты схемы. */
-const SYSTEM_FIELDS = new Set(['id', 'documentId', 'createdAt', 'updatedAt', 'publishedAt']);
+const SYSTEM_FIELDS = new Set(['id', 'documentId', 'createdAt', 'updatedAt', 'publishedAt', '__captureOrganizationSectionsInitialized']);
 /** Подполя компонента `shared.seo`, которые сайт пока не читает. */
 export const UNMAPPED_SEO_FIELDS: Readonly<Record<string, string>> = {
   og_image: NOT_YET,

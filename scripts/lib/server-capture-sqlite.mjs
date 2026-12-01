@@ -5,16 +5,22 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 const TYPES = ['institute', 'course-group', 'seminar', 'teacher', 'article', 'schedule-entry', 'news-item', 'promotion', 'page', 'video-playlist'];
+const PRIVATE_RELATION_TYPES = ['site-document', 'site-document-version'];
 const BASE_COMPONENTS = ['shared.seo', 'seminar.document-record'];
 const MIGRATION_COMPONENTS = ['seminar.registry-fact', 'seminar.nmo-fact'];
-const COMPONENTS = [...BASE_COMPONENTS, ...MIGRATION_COMPONENTS];
-const scalarTypes = new Set(['string', 'text', 'richtext', 'uid', 'enumeration', 'integer', 'decimal', 'boolean', 'json', 'date', 'datetime']);
+const ORGANIZATION_COMPONENTS = ['organization.section', 'organization.detail', 'organization.program'];
+const COMPONENTS = [...BASE_COMPONENTS, ...MIGRATION_COMPONENTS, ...ORGANIZATION_COMPONENTS];
+const scalarTypes = new Set(['string', 'text', 'richtext', 'uid', 'enumeration', 'integer', 'biginteger', 'decimal', 'boolean', 'json', 'date', 'datetime']);
 const snake = (s) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).replaceAll('-', '_');
 const quote = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error(`unsupported SQL identifier: ${s}`); return `"${s}"`; };
 
 export function loadCaptureSchemas(schemaRoot) {
   const schemas = {};
   for (const name of TYPES) schemas[`api::${name}.${name}`] = JSON.parse(readFileSync(join(schemaRoot, 'api', name, 'content-types', name, 'schema.json'), 'utf8'));
+  for (const name of PRIVATE_RELATION_TYPES) {
+    const path = join(schemaRoot, 'api', name, 'content-types', name, 'schema.json');
+    if (existsSync(path)) schemas[`api::${name}.${name}`] = JSON.parse(readFileSync(path, 'utf8'));
+  }
   const components = new Map();
   function loadComponent(name) {
     if (components.has(name)) return;
@@ -63,8 +69,11 @@ export function readPublishedSqlite(database, schemaRoot) {
       const ownerName = attr.mappedBy ?? name;
       const target = schemas[ownerAttr?.target];
       if (!owner || !target || ownerAttr?.useJoinTable === false) throw new Error(`schema unsupported relation: ${uid}.${name}`);
-      const left = snake(owner.info.singularName);
-      const right = snake(target.info.singularName);
+      const ownerNameSingular = owner.info.singularName ?? uid.split('.').at(-1);
+      const targetNameSingular = target.info.singularName ?? ownerAttr?.target?.split('.').at(-1);
+      if (!ownerNameSingular || !targetNameSingular) throw new Error(`schema unsupported relation names: ${uid}.${name}`);
+      const left = snake(ownerNameSingular);
+      const right = snake(targetNameSingular);
       const inverse = Boolean(attr.mappedBy);
       return { table: `${owner.collectionName}_${snake(ownerName)}_lnk`, from: `${inverse ? right : left}_id`, to: `${inverse ? left : right}_id`, order: attr.relation.endsWith('Many') ? `${inverse ? left : right}_ord` : null };
     }
@@ -104,6 +113,7 @@ export function readPublishedSqlite(database, schemaRoot) {
       }
       for (const [name, attr] of Object.entries(schemas[uid].attributes)) {
         if (!scalarTypes.has(attr.type)) continue;
+        if (attr.private === true) continue;
         const value = row[snake(name)];
         if (value === null) result[name] = null;
         else if (attr.type === 'json') result[name] = JSON.parse(value);
@@ -120,6 +130,9 @@ export function readPublishedSqlite(database, schemaRoot) {
         if (attr.type === 'relation') {
           const r = relationSpec(uid, name, attr);
           const links = db.prepare(`SELECT ${quote(r.to)} AS target FROM ${quote(r.table)} WHERE ${quote(r.from)}=? ORDER BY ${r.order ? `${quote(r.order)},` : ''}${quote(r.to)}`).all(row.id);
+          if (PRIVATE_RELATION_TYPES.some((type) => attr.target === `api::${type}.${type}`) && links.length > 0) {
+            throw new Error(`managed document relation is active: ${uid}.${name}; private-file projection is unsupported`);
+          }
           const teacherRelation = (uid === 'api::schedule-entry.schedule-entry' || uid === 'api::seminar.seminar') &&
             name === 'teachers' && attr.target === 'api::teacher.teacher';
           const seenTeacherDocumentIds = new Set();
@@ -157,6 +170,15 @@ export function readPublishedSqlite(database, schemaRoot) {
           });
           out[name] = cardinality(related, attr.repeatable, `${uid}.${name}`);
         }
+      }
+      if (uid === 'api::page.page' && row.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii') {
+        // The private history is never projected. Its nonempty, server-maintained array only
+        // tells the producer that an empty component list is an intentional managed state.
+        let history = row.organization_anchor_history;
+        if (typeof history === 'string') {
+          try { history = JSON.parse(history); } catch { throw new Error('schema incompatible: invalid page organization history'); }
+        }
+        out.__captureOrganizationSectionsInitialized = Array.isArray(history) && history.length > 0 && history.every((item) => typeof item === 'string');
       }
       return out;
     }
