@@ -215,6 +215,7 @@ export const FIELD_MAP: readonly FieldMapEntry[] = [
   { type: 'static_pages', field: 'body_html', source: 'body' },
   { type: 'static_pages', field: 'body_text', source: 'body', transform: 'htmlToText' },
   { type: 'static_pages', field: 'organization_sections', source: 'organization_sections', optional: true, optionalPerRecord: true },
+  { type: 'static_pages', field: 'privacy_previous_edition', source: 'privacy_previous_edition', optional: true, optionalPerRecord: true },
   { type: 'static_pages', field: 'show_privacy_previous_edition', source: 'show_privacy_previous_edition', optional: true, optionalPerRecord: true },
   { type: 'static_pages', field: 'seller_name', source: 'seller_name', optional: true, optionalPerRecord: true },
   { type: 'static_pages', field: 'seller_inn', source: 'seller_inn', optional: true, optionalPerRecord: true },
@@ -258,7 +259,6 @@ export const UNMAPPED_SCHEMA_FIELDS: Readonly<Record<string, Readonly<Record<str
   },
   teachers: { seminars: REVERSE },
   static_pages: {
-    privacy_previous_edition: 'private managed document relation; unsupported until private-file projection is implemented',
     organization_anchor_history: 'private server-maintained anchor history; used only as an in-memory capture readiness witness',
   },
   articles: { categories: NOT_YET },

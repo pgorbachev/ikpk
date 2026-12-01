@@ -60,6 +60,7 @@ interface Staging193Capture {
   schemaRoot: string;
   profile: 'staging194' | 'initial-prod' | 'production-static';
   media: SealedCaptureMedia[];
+  managedPdfs: { title: string; purpose: string; url: string; sha256: string; bytes: Uint8Array }[];
   readback: { collections: Record<string, unknown[]>; schemaDigest: string };
   manifest: { capturedAt: string };
   proof: DemoCaptureProof | InitialProductionCaptureProof | ProductionStaticCaptureProof;
@@ -90,7 +91,7 @@ async function serverInput(): Promise<Staging193Capture | undefined> {
     : profile === 'initial-prod'
       ? verifier.verifyInitialProdBundle(bundle!, schemaRoot)
       : verifier.verifyProductionStaticBundle(bundle!, schemaRoot);
-  return { ...capture, profile, schemaRoot } as Staging193Capture;
+  return { ...capture, profile, schemaRoot } as unknown as Staging193Capture;
 }
 
 // Digest emitted by the sealed capture verifier for the pinned pre-OG CMS schema. This is the
@@ -366,8 +367,14 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
         throw new Error(`organization_sections[${index}] must be an object (${recordKey(record)})`);
       }
       const source = section as Record<string, unknown>;
-      if (hasValue(source.documents)) {
-        throw new Error(`Page ${String(record.slug)} has managed organization documents; private-file projection is not supported`);
+      if (serverCapture && !Array.isArray(source.documents)) {
+        throw new Error(`organization_sections[${index}].documents is missing from the sealed capture`);
+      }
+      if (source.documents !== undefined && !Array.isArray(source.documents)) {
+        throw new Error(`organization_sections[${index}].documents must be a list (${recordKey(record)})`);
+      }
+      if (!serverCapture && hasValue(source.documents)) {
+        throw new Error(`Page ${String(record.slug)} has managed documents without verified sealed PDF bytes`);
       }
       for (const field of ['details', 'programs'] as const) {
         if (!Object.hasOwn(source, field)) {
@@ -396,6 +403,17 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
         }
         return { name: row.name, duration: row.duration ?? null, format: row.format ?? null };
       }) : [];
+      const documents = Array.isArray(source.documents) ? source.documents.map((document, documentIndex) => {
+        if (!document || typeof document !== 'object' || Array.isArray(document)) {
+          throw new Error(`organization document ${documentIndex} has an invalid shape (${recordKey(record)})`);
+        }
+        const item = document as Record<string, unknown>;
+        if (typeof item.title !== 'string' || !item.title.trim() || typeof item.url !== 'string' ||
+            !/^\/documents\/site\/[a-f0-9]{64}\.pdf$/.test(item.url)) {
+          throw new Error(`organization document ${documentIndex} is missing a verified public PDF URL (${recordKey(record)})`);
+        }
+        return { title: item.title.trim(), url: item.url };
+      }) : [];
       return {
         anchor: source.anchor,
         legacy_anchor: source.legacy_anchor ?? null,
@@ -405,11 +423,16 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
         body_html: source.body ?? null,
         details,
         programs,
+        documents,
       };
     });
   }
   if (type === 'static_pages' && hasValue(record.privacy_previous_edition)) {
-    throw new Error(`Page ${String(record.slug)} has a managed privacy document; private-file projection is not supported`);
+    const document = record.privacy_previous_edition as Record<string, unknown>;
+    if (!serverCapture || !document || typeof document !== 'object' || typeof document.title !== 'string' ||
+        !document.title.trim() || typeof document.url !== 'string' || !/^\/documents\/site\/[a-f0-9]{64}\.pdf$/.test(document.url)) {
+      throw new Error(`Page ${String(record.slug)} has a previous privacy PDF without verified sealed bytes`);
+    }
   }
   // This dedicated Page stores plain text in `body`. Preserve angle brackets and
   // ampersands verbatim for Astro's escaped text interpolation.
@@ -678,9 +701,10 @@ async function liveCapture(): Promise<void> {
   for (const st of SOURCE_TYPES) {
     for (const record of rawByType[st.type]!) {
       if (st.type === 'static_pages' && record.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' &&
+          !serverCapture &&
           Array.isArray(record.organization_sections) && record.organization_sections.some((section) =>
             section && typeof section === 'object' && hasValue((section as Record<string, unknown>).documents))) {
-        throw new Error('organization page has managed documents; private-file projection is not supported');
+        throw new Error('organization page has managed documents without verified sealed PDF bytes');
       }
       for (const name of unknownRecordFields(st.type, record)) unknown.add(name);
       for (const name of missingSourceFields(st.type, record, !legacyOgTextSchema)) missing.push(`${name} (запись ${recordKey(record)})`);
@@ -814,6 +838,9 @@ async function liveCapture(): Promise<void> {
   const { media, skippedUploads } = await captureMedia(types);
   const history = historicalExceptionsFromEnvironment();
   const content: SnapshotContent = { types, media };
+  if (serverCapture?.managedPdfs.length) {
+    content.site_documents = serverCapture.managedPdfs.map(({ title, purpose, url, sha256 }) => ({ title, purpose, url, sha256 }));
+  }
   if (historyAuditOutput) {
     if (!serverCapture) throw new Error('history audit needs a verified server capture');
     const proposed = proposeHistoricalExceptions(content);
@@ -890,6 +917,24 @@ async function liveCapture(): Promise<void> {
       ? serverCapture.profile : undefined);
 
   mkdirSync(outDir, { recursive: true });
+  const managedDir = join(outDir, 'managed-pdfs');
+  if (existsSync(managedDir)) {
+    const stat = lstatSync(managedDir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('managed PDF output path is not a real directory');
+    rmSync(managedDir, { recursive: true, force: true });
+  }
+  if (serverCapture?.managedPdfs.length) {
+    mkdirSync(managedDir, { mode: 0o700 });
+    for (const pdf of serverCapture.managedPdfs) {
+      const match = /^\/documents\/site\/([a-f0-9]{64})\.pdf$/.exec(pdf.url);
+      if (!match || createHash('sha256').update(pdf.bytes).digest('hex') !== pdf.sha256 ||
+          !Buffer.from(pdf.bytes).subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+        throw new Error(`managed PDF export failed source verification: ${pdf.title}`);
+      }
+      writeFileSync(join(managedDir, `${match[1]}.pdf`), pdf.bytes, { flag: 'wx', mode: 0o600 });
+    }
+  }
+
   writeFileSync(join(outDir, 'snapshot.json'), JSON.stringify(snap, null, 2));
 
   // Задача 3.5: `url_map.csv` и `collapsible_panels.json` — артефакты легаси-скрейпа (карта

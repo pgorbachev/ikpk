@@ -39,7 +39,7 @@ for (const item of media) {
   const copied = readSealable(item.file);
   if (hash(copied.bytes) !== item.sha256 || copied.bytes.length !== item.size) throw new Error(`media copy changed: ${item.url}`);
 }
-const projected = readPublishedSqlite(database.path, schemaRoot);
+const projected = readPublishedSqlite(database.path, schemaRoot, { privatePdfRoot: join(directory, 'private-pdfs') });
 const referenced = new Set();
 function findMedia(value) {
   if (typeof value === 'string') {
