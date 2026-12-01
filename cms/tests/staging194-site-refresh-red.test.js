@@ -174,6 +174,45 @@ test('production CMS refresh передаёт доверенный реестр 
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
+test('production CMS uses sealed SQLite for the managed release and refuses mismatched CI provenance', async () => {
+  const { refreshCaptureSource } = await import('../src/seminar-management/site-refresh-operation.js');
+  const root = mkdtempSync(join(tmpdir(), 'ikpk-prod-managed-capture-'));
+  try {
+    const sourceSha = 'a'.repeat(40);
+    const workspace = join(root, 'workspace');
+    const site = join(root, 'site');
+    const provenance = join(workspace, '.ikpk-rehearsal-ci.json');
+    const env = {
+      IKPK_BUILD_WORKSPACE: workspace,
+      IKPK_WEB_ROOT: site,
+      IKPK_INSTALLED_COMMIT: sourceSha,
+      IKPK_VERIFY_URL: 'https://ikpk.su/release.json',
+      IKPK_MEDIA_CACHE: '/var/www/ikpk/current/media',
+      INITIAL_PROD_PROFILE: '1',
+    };
+    assert.equal(refreshCaptureSource(env), null, 'legacy production uses its existing capture');
+    put(join(site, 'current/.ikpk-managed-pdfs.json'), '{}');
+    assert.throws(() => refreshCaptureSource(env), /CI provenance/);
+    const ci = {
+      sourceSha, repository: 'pgorbachev/ikpk', workflow: 'Tests', ref: 'refs/heads/main',
+      event: 'push', runId: 111, attempt: 2,
+    };
+    put(provenance, JSON.stringify({ ...ci, sourceSha: 'b'.repeat(40) }));
+    assert.throws(() => refreshCaptureSource(env), /CI provenance/);
+    put(provenance, JSON.stringify(ci));
+    const selected = refreshCaptureSource(env);
+    assert.deepEqual(selected, {
+      profile: 'production-static', sourceSha,
+      verifyUrl: 'https://ikpk.su/release.json',
+      database: '/var/lib/ikpk-cms/trial/data/data.db',
+      media: '/opt/ikpk-cms/shared/uploads',
+      staticMedia: '/var/www/ikpk/current/media',
+      ciArgs: ['111', '2'],
+    });
+    assert.throws(() => refreshCaptureSource({ ...env, IKPK_VERIFY_URL: 'https://194.226.99.10/release.json' }), /safely configured/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('отдельный static-main профиль сохраняет утверждённый Bitrix и не допускает неверный адрес', () => {
   const source = { CHAT_LOADER_SRC: STAGING194_STATIC_MAIN_CHAT_LOADER_SRC };
   const staticMain = resolveDemo193Environment({ ...source, CHAT_LOADER_PROFILE: 'staging194-static-main' });
