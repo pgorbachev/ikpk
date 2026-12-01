@@ -106,7 +106,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
     seo_description: 'Политика конфиденциальности ИКПК.', body_html: '', body_text: '',
   };
   if (!pages.includes(privacy)) pages.push(privacy);
-  privacy.body_html = `## Редакция из опубликованного снимка\n\n${validPrivacyText}`;
+  privacy.body_html = `## Редакция из опубликованного снимка\n\n**Обращение о персональных данных**\n\n${validPrivacyText}`;
   privacy.show_privacy_previous_edition = previousPrivacy;
   privacy.privacy_previous_edition = { title: 'Предыдущая редакция политики', url: PREVIOUS_PRIVACY_HREF };
 

@@ -195,16 +195,20 @@ async function resultingRelationIds(strapi, relation, existing, resolveIds) {
   return [...current];
 }
 
-async function assertNoNewHiddenTeachers(strapi, requested, existing = []) {
-  const previous = new Set((existing ?? []).map((row) => row.documentId));
-  const candidates = [...new Set(requested)].filter((id) => !previous.has(id));
-  if (candidates.length === 0) return;
+async function hiddenTeacherIds(strapi, candidates) {
+  if (candidates.length === 0) return new Set();
   const rows = await strapi.db.query(TEACHER_UID).findMany({
     where: { documentId: { $in: candidates } },
     select: ['documentId', 'hidden_from_listings'],
   });
-  const hidden = rows.filter((row) => row.hidden_from_listings === true).map((row) => row.documentId);
-  if (hidden.length > 0) {
+  return new Set(rows.filter((row) => row.hidden_from_listings === true).map((row) => row.documentId));
+}
+
+async function assertNoNewHiddenTeachers(strapi, requested, existing = []) {
+  const previous = new Set((existing ?? []).map((row) => row.documentId));
+  const candidates = [...new Set(requested)].filter((id) => !previous.has(id));
+  const hidden = await hiddenTeacherIds(strapi, candidates);
+  if (hidden.size > 0) {
     throw new ValidationError('Скрытого преподавателя нельзя назначить заново. Снимите отметку скрытия или выберите другого преподавателя.');
   }
 }
@@ -259,19 +263,20 @@ async function guardTeacherSeminarAssignments(strapi, context) {
 async function validateEntryTeachers(strapi, data, seminarId, existing, isCreate) {
   const hasSelection = Object.prototype.hasOwnProperty.call(data, 'teachers');
   if (hasSelection) assertUnambiguousRelation(data.teachers);
+  const existingTeachers = existing?.teachers ?? [];
+  const requested = hasSelection ? await teacherIds(strapi, data.teachers) : [];
+  if (hasSelection) await assertNoNewHiddenTeachers(strapi, requested, existingTeachers);
   if (!seminarId || (!hasSelection && !isCreate)) return;
   const seminar = await findDraft(strapi, SEMINAR_UID, seminarId, ['teachers']);
   const roster = seminar?.teachers ?? [];
   const allowed = new Set(roster.filter((row) => row.hidden_from_listings !== true).map((row) => row.documentId));
-  if (isCreate && !hasSelection && allowed.size === 1) {
-    data.teachers = [...allowed];
+  if (isCreate && !hasSelection) {
+    const hidden = await hiddenTeacherIds(strapi, [...allowed]);
+    for (const id of hidden) allowed.delete(id);
+    if (allowed.size === 1) data.teachers = [...allowed];
     return;
   }
-  if (!hasSelection) return;
-  const existingTeachers = existing?.teachers ?? [];
   for (const row of existingTeachers) allowed.add(row.documentId);
-  const requested = await teacherIds(strapi, data.teachers);
-  await assertNoNewHiddenTeachers(strapi, requested, existingTeachers);
   if (requested.some((id) => !allowed.has(id))) {
     throw new ValidationError('Выберите преподавателя из списка семинара.');
   }
