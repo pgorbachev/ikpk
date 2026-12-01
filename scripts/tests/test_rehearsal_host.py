@@ -3264,6 +3264,20 @@ class StaticMainAdmissionTests(unittest.TestCase):
         (candidate / "release.json").write_text(json.dumps({"commit": "a" * 40,
             "operationId": "main-op", "snapshotId": "snap:main",
             "staticTreeSha256": candidate_digest}), encoding="utf-8")
+        candidate_manifest_path = candidate / ".ikpk-managed-pdfs.json"
+        if candidate_manifest_path.is_file():
+            candidate_manifest = json.loads(candidate_manifest_path.read_text(encoding="utf-8"))
+            old_manifest = json.loads((old / ".ikpk-managed-pdfs.json").read_text(encoding="utf-8"))
+            candidate_routes = {route for item in candidate_manifest["active"]
+                                for route in [item["url"], *item["aliases"]]}
+            old_routes = {route for item in old_manifest["active"]
+                          for route in [item["url"], *item["aliases"]]}
+            pdf_session = rehearsal_host._static_main_managed_pdf_session({
+                "profile": "staging194", "staticReleaseRoot": str(releases)})
+            pdf_session.write_managed_pdf_state({"version": 1, "committed": {
+                "generation": 1, "digest": rehearsal_host._PUBLICATION_REMOTE_MODULE.tree_digest(str(candidate)),
+                "active": candidate_manifest["active"], "retired": sorted(old_routes - candidate_routes)},
+                "intent": None})
         state._append({"version": 1, "record": "static-main-start", "operationKind": "static-main",
             "operationId": "main-op", "sourceSha": "a" * 40, "oldStaticPath": str(old),
             "oldStaticTreeSha256": old_digest, "provenance": {}})
@@ -4128,6 +4142,11 @@ class StaticMainAdmissionTests(unittest.TestCase):
             state_dir = root / "state"
             state_dir.mkdir()
             state = RehearsalState(state_dir)
+            pdf_session = rehearsal_host._static_main_managed_pdf_session({
+                "profile": "staging194", "staticReleaseRoot": str(releases)})
+            pdf_session.write_managed_pdf_state({"version": 1, "committed": {
+                "generation": 1, "digest": rehearsal_host._PUBLICATION_REMOTE_MODULE.tree_digest(str(old)),
+                "active": old_manifest["active"], "retired": []}, "intent": None})
             provenance = {"repository": "pgorbachev/ikpk", "ref": "refs/heads/main",
                 "sourceSha": source_sha, "workflow": "Tests", "workflowName": "Tests",
                 "event": "push", "headBranch": "main", "runId": 39670066783, "attempt": 2,
@@ -4166,7 +4185,7 @@ class StaticMainAdmissionTests(unittest.TestCase):
                                "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"}
                     return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
                 if argv[-1] in retired_urls:
-                    return subprocess.CompletedProcess(argv, 22, "404", "")
+                    return subprocess.CompletedProcess(argv, 0, "404", "")
                 if "--write-out" in argv:
                     return subprocess.CompletedProcess(argv, 0, "200", "")
                 return subprocess.CompletedProcess(argv, 0, "", "")
@@ -4204,6 +4223,40 @@ class StaticMainAdmissionTests(unittest.TestCase):
             self.assertFalse(any(row.get("record") == "static-main-rollback-intent"
                                  for row in state._operation_rows("main-op")))
             self.assertTrue(old.is_dir())
+
+    def test_static_main_automatic_rollback_refuses_to_restore_retired_managed_pdf(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-auto-rollback-") as temporary:
+            retired_url = "/media/offer-2024.pdf"
+            active_url = "/media/offer-2026.pdf"
+            config, state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
+                Path(temporary), old_pdf_url=retired_url, candidate_pdf_url=active_url,
+                old_html=f'<a href="{retired_url}">Старая оферта</a>')
+            start = rehearsal_host._static_main_start(state._operation_rows("main-op"))
+            with self.assertRaisesRegex(rehearsal_host.HostFailure, retired_url):
+                rehearsal_host._static_main_rollback(config, state, start, candidate, automatic=True)
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+            self.assertTrue(old.is_dir())
+
+    def test_static_main_recovery_preserves_activated_release_when_retirement_makes_old_incompatible(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-recovery-") as temporary:
+            retired_url = "/media/offer-2024.pdf"
+            active_url = "/media/offer-2026.pdf"
+            config, committed_state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
+                Path(temporary), old_pdf_url=retired_url, candidate_pdf_url=active_url,
+                old_html=f'<a href="{retired_url}">Старая оферта</a>')
+            recovery_dir = Path(temporary) / "interrupted-state"
+            recovery_dir.mkdir()
+            state = RehearsalState(recovery_dir)
+            rows = committed_state._operation_rows("main-op")
+            for record in ("static-main-start", "static-main-prepared", "static-main-switch-intent",
+                           "static-main-switched"):
+                state._append(next(row for row in rows if row.get("record") == record))
+            with self.assertRaisesRegex(rehearsal_host.HostFailure, retired_url):
+                rehearsal_host._static_main_recover(config, state, "main-op")
+            self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+            self.assertTrue(old.is_dir())
+            self.assertFalse(any(row.get("record") == "static-main-recovered"
+                                 for row in state._operation_rows("main-op")))
 
     def test_static_main_explicit_rollback_allows_same_active_managed_pdf(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-static-main-pdf-rollback-compatible-") as temporary:

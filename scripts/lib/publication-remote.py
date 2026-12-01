@@ -1109,9 +1109,9 @@ class PublicationSession:
         self.write_managed_pdf_state(state)
         self.remove_pending_seal(operation["releaseId"])
 
-    def validate_managed_pdf_admission(self, candidate):
+    def validate_managed_pdf_admission(self, candidate, *, reconcile=True):
         manifest = managed_pdf_manifest(candidate)
-        state = self.reconcile_managed_pdf_state()
+        state = self.reconcile_managed_pdf_state() if reconcile else self.managed_pdf_state_value()
         if manifest is None:
             require(state is None or state["committed"]["generation"] == 0,
                     "managed PDF manifest required after managed routes were activated")
@@ -1153,6 +1153,47 @@ class PublicationSession:
                     "managed PDF candidate still contains a retired public route: " + route)
         return {"active": manifest["active"], "retired": next_retired,
                 "committed": committed, "managed": True}
+
+    def validate_static_main_managed_pdf_admission(self, candidate, *, reconcile=True):
+        """Use shared PDF history while allowing the rehearsal host's prehistory pointer layout."""
+        manifest = managed_pdf_manifest(candidate)
+        state = self.reconcile_managed_pdf_state() if reconcile else self.managed_pdf_state_value()
+        if manifest is None and state is None:
+            identity = self.current_identity()
+            if identity is not None:
+                active_path = os.path.realpath(self.current)
+                require(os.path.isdir(active_path), "current static release is unavailable")
+                require(managed_pdf_manifest(active_path) is None,
+                        "managed PDF history is missing for the current release; restore its state before publication")
+            return None
+        return self.validate_managed_pdf_admission(candidate, reconcile=reconcile)
+
+    def finish_static_main_managed_pdf_commit(self, candidate, digest):
+        """Record an already journaled static-main switch in the shared PDF history."""
+        candidate = os.path.realpath(candidate)
+        require(candidate == self.current_release_path(),
+                "static-main managed PDF commit is not the active release")
+        require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest),
+                "static-main release digest is invalid")
+        managed_digest = tree_digest(candidate)
+        manifest = managed_pdf_manifest(candidate)
+        state = self.managed_pdf_state_value()
+        if manifest is None:
+            require(state is None or state["committed"]["generation"] == 0,
+                    "managed PDF manifest required after managed routes were activated")
+            return None
+        require(state is not None and state["intent"] is None,
+                "static-main managed PDF history is missing or has an unresolved intent")
+        committed = state["committed"]
+        if committed["digest"] == managed_digest and committed["active"] == manifest["active"]:
+            return {"active": committed["active"], "retired": committed["retired"], "managed": True}
+        admission = self.validate_static_main_managed_pdf_admission(candidate, reconcile=False)
+        require(admission is not None and admission["managed"],
+                "static-main managed PDF admission disappeared after activation")
+        state["committed"] = {"generation": committed["generation"] + 1,
+            "digest": managed_digest, "active": admission["active"], "retired": admission["retired"]}
+        self.write_managed_pdf_state(state)
+        return admission
 
     def active_is(self, operation):
         require(os.path.islink(self.current), "current release missing or invalid")
@@ -1510,9 +1551,10 @@ def main():
             sys.exit(1)
 
 
-try:
-    main()
-except (Refusal, OSError, ValueError, TypeError, KeyError):
-    error = sys.exc_info()[1]
-    reply(error=str(error) if isinstance(error, Refusal) else "remote publication filesystem or protocol failure")
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        main()
+    except (Refusal, OSError, ValueError, TypeError, KeyError):
+        error = sys.exc_info()[1]
+        reply(error=str(error) if isinstance(error, Refusal) else "remote publication filesystem or protocol failure")
+        sys.exit(1)

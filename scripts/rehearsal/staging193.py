@@ -425,6 +425,7 @@ HOST_HELPER_ARTIFACT_FILES = frozenset({
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
     "scripts/lib/rehearsal_host.py",
+    "scripts/lib/publication-remote.py",
     "scripts/lib/rehearsal_config.py",
     "scripts/staging193-rehearsal.json",
     "scripts/initial-prod-rehearsal.json",
@@ -435,6 +436,7 @@ HOST_HELPER_RUNTIME_FILES = (
     "scripts/lib/rehearsal_host.py",
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
+    "scripts/lib/publication-remote.py",
 )
 
 

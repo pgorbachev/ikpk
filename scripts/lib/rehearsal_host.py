@@ -15,6 +15,7 @@ import hashlib
 import json
 import errno
 import fcntl
+import importlib.util
 import os
 import pwd
 import re
@@ -72,7 +73,8 @@ SHA256_RE = re.compile(r"[a-f0-9]{64}\Z")
 # Covers one 50,000,000-byte review after base64 plus its bounded control envelope.
 MIGRATION_REVIEW_TRANSPORT_LIMIT = 64 * 1024 * 1024
 STAGING194_PAIRED_HELPER_IDENTITY_CAPABILITY = "paired-helper-identity-v1"
-HOST_HELPER_RUNTIME_MODULES = ("rehearsal_host.py", "rehearsal_state.py", "housekeeping_journal.py")
+HOST_HELPER_RUNTIME_MODULES = ("rehearsal_host.py", "rehearsal_state.py", "housekeeping_journal.py",
+                              "publication-remote.py")
 DESTINATION_LOCKED_ACTIONS = frozenset({
     "cms-update", "static-publish", "static-main", "static-main-recover",
     "recover", "restore", "finalize-recover", "cleanup-site",
@@ -2440,6 +2442,63 @@ def _tree_sha256(root: Path) -> str:
         digest.update(relative)
         digest.update(bytes.fromhex(sha256_file(path)))
     return digest.hexdigest()
+
+
+_PUBLICATION_REMOTE_MODULE = None
+
+
+def _static_main_managed_pdf_session(config: dict[str, Any]):
+    """Load the trusted shared managed-PDF journal/parser from the installed helper set."""
+    global _PUBLICATION_REMOTE_MODULE
+    if _PUBLICATION_REMOTE_MODULE is None:
+        module_path = Path(__file__).resolve().with_name("publication-remote.py")
+        if module_path.is_symlink() or not module_path.is_file():
+            raise HostFailure("shared managed-PDF publication helper is unavailable")
+        spec = importlib.util.spec_from_file_location("ikpk_publication_remote", module_path)
+        if spec is None or spec.loader is None:
+            raise HostFailure("shared managed-PDF publication helper could not be loaded")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PUBLICATION_REMOTE_MODULE = module
+    profile = config.get("profile", "staging194")
+    destination = "prod" if profile == "production-static" else "stand"
+    root = Path(config["staticReleaseRoot"]).parent
+    try:
+        return _PUBLICATION_REMOTE_MODULE.PublicationSession(str(root), destination)
+    except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
+        raise HostFailure(f"shared managed-PDF journal is unavailable: {error}") from error
+
+
+def _static_main_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        return session, session.validate_static_main_managed_pdf_admission(
+            str(candidate.resolve(strict=True)), reconcile=reconcile)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _finish_static_main_managed_pdf_commit(config: dict[str, Any], candidate: Path, digest: str):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        return session.finish_static_main_managed_pdf_commit(str(candidate.resolve(strict=True)), digest)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any], candidate: Path,
+                                                          old: Path) -> None:
+    session, admission = _static_main_managed_pdf_admission(config, candidate, reconcile=False)
+    if not admission or not admission.get("managed"):
+        return
+    old_manifest = _PUBLICATION_REMOTE_MODULE.managed_pdf_manifest(str(old))
+    if old_manifest is None:
+        return
+    old_routes = session.managed_pdf_route_set(old_manifest["active"])
+    incompatible = sorted(old_routes.intersection(admission["retired"]))
+    if incompatible:
+        raise HostFailure("automatic static-main rollback refused because it would restore retired managed PDF routes: "
+                          + ", ".join(incompatible))
 
 
 PAIRED_CMS_ENV_KEYS = ("IKPK_BUILD_WORKSPACE", "IKPK_INSTALLED_COMMIT", "INITIAL_PROD_PROFILE",
@@ -7694,6 +7753,7 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
     if (release_info.get("commit") != source_sha or release_info.get("operationId") != operation_id
             or release_info.get("reusedCapture") != (reusable["reusedCapture"] if reusable else None)):
         raise HostFailure("static-main release declaration differs from the admitted main source")
+    _static_main_managed_pdf_admission(config, release)
     prepared_record = {"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest,
                        "snapshotId": release_info.get("snapshotId"), "cmsFingerprint": cms_fingerprint}
@@ -7711,7 +7771,9 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
 
 def _static_main_rollback(config: dict[str, Any], state: RehearsalState, start: dict[str, Any],
                           candidate: Path, *, terminal_record: str = "static-main-rolled-back",
-                          details: Optional[dict[str, Any]] = None) -> None:
+                          details: Optional[dict[str, Any]] = None,
+                          after_switch: Optional[Callable[[], None]] = None,
+                          automatic: bool = False) -> None:
     pointer = Path(config["currentStatic"])
     if _current_target(pointer) != candidate.resolve(strict=True):
         raise HostFailure("static-main rollback refused because currentStatic no longer points to this candidate")
@@ -7721,9 +7783,13 @@ def _static_main_rollback(config: dict[str, Any], state: RehearsalState, start: 
         raise HostFailure("static-main rollback target expired/unavailable; no switch was attempted") from error
     if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
         raise HostFailure("static-main rollback target differs from the exact old static tree")
+    if automatic:
+        _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old)
     _switch_static_pointer(config, pointer, old, Path(config["staticReleaseRoot"]))
     if _current_target(pointer) != old:
         raise HostFailure("static-main rollback did not restore the old static tree")
+    if after_switch is not None:
+        after_switch()
     record = {"version": 1, "record": terminal_record, "operationKind": "static-main",
               "operationId": start["operationId"], "sourceSha": start["sourceSha"],
               "restoredStaticPath": str(old)}
@@ -7773,6 +7839,7 @@ def _static_main_rollback_committed(config: dict[str, Any], state: RehearsalStat
     if completed:
         if any(completed.get(key) != value for key, value in details.items()):
             raise HostFailure("committed static rollback was already completed with different evidence")
+        _finish_static_main_managed_pdf_commit(config, old, old_digest)
         return {"operationId": operation_id, "phase": "rolled-back", "restoredStaticPath": str(old)}
     intent = next((row for row in rows if row.get("record") == "static-main-rollback-intent"), None)
     if intent and any(intent.get(key) != value for key, value in details.items()):
@@ -7782,17 +7849,20 @@ def _static_main_rollback_committed(config: dict[str, Any], state: RehearsalStat
     if not intent:
         if current != candidate.resolve(strict=True):
             raise HostFailure("static-main rollback refused because currentStatic no longer points to this candidate")
+        _static_main_managed_pdf_admission(config, old)
         if before_intent is not None:
             before_intent()
         state._append({"version": 1, "record": "static-main-rollback-intent", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha, **details})
     if current == candidate.resolve(strict=True):
         _static_main_rollback(config, state, start, candidate,
-                              terminal_record="static-main-rollback-completed", details=details)
+                              terminal_record="static-main-rollback-completed", details=details,
+                              after_switch=lambda: _finish_static_main_managed_pdf_commit(config, old, old_digest))
     elif current == old:
         # A prior invocation may have switched the pointer and crashed before recording completion.
         if _current_target(pointer) != old or _tree_sha256(old) != old_digest:
             raise HostFailure("committed static rollback target changed before durable completion")
+        _finish_static_main_managed_pdf_commit(config, old, old_digest)
         state._append({"version": 1, "record": "static-main-rollback-completed", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha,
                        "restoredStaticPath": str(old), **details})
@@ -7919,6 +7989,9 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
            for row in rows):
         raise HostFailure("static-main operation cannot be committed after rollback has started")
     if any(row.get("record") == "static-main-committed" for row in rows):
+        candidate = Path(config["staticReleaseRoot"]) / f"{source_sha}-{operation_id}"
+        committed = next(row for row in rows if row.get("record") == "static-main-committed")
+        _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
         return {"operationId": operation_id, "sourceSha": source_sha, "phase": "committed"}
     if any(row.get("record") in ("static-main-recovered", "static-main-rolled-back") for row in rows):
         raise HostFailure("static-main operation is terminal after recovery or rollback")
@@ -7937,6 +8010,7 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
     if (_current_target(pointer) != old_static
             or _tree_sha256(old_static) != start.get("oldStaticTreeSha256")):
         raise HostFailure("static-main old-pointer compare-and-swap failed")
+    _pdf_session, managed_admission = _static_main_managed_pdf_admission(config, candidate)
     state._append({"version": 1, "record": "static-main-switch-intent", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha,
                    "oldStaticPath": start["oldStaticPath"], "candidateStaticPath": str(candidate),
@@ -7947,6 +8021,7 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
     state._append({"version": 1, "record": "static-main-switched", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest})
     try:
+        _finish_static_main_managed_pdf_commit(config, candidate, digest)
         _wait_health(config["siteHealthUrl"], 120)
         served = _served_release_matches(config, source_sha, operation_id, digest)
         if served.get("snapshotId") != prepared.get("snapshotId"):
@@ -7961,10 +8036,19 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         media_inventory = media_doc.get("media") if isinstance(media_doc, dict) else None
         if not isinstance(media_inventory, list) or not media_inventory:
             raise HostFailure("static-main sealed capture has no media inventory for serving probes")
+        retired_routes = set(managed_admission.get("retired", [])) if managed_admission else set()
+        for retired_url in sorted(retired_routes):
+            response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
+                            "--max-time", "15", config["siteBaseUrl"].rstrip("/")
+                            + quote(retired_url, safe="/%")], timeout=20)
+            if response.returncode or response.stdout.strip() not in ("404", "410"):
+                raise HostFailure(f"retired managed PDF route is not absent after activation: {retired_url}")
         for item in media_inventory:
             media_url = item.get("url") if isinstance(item, dict) else None
             if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
                 raise HostFailure("static-main sealed media inventory has an invalid public URL")
+            if media_url in retired_routes:
+                continue
             response = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--output", "/dev/null",
                             "--max-time", "15", config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")], timeout=20)
             if response.returncode:
@@ -7974,11 +8058,14 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         if _current_target(pointer) != candidate.resolve(strict=True):
             raise HostFailure("static-main currentStatic changed during served-release probes")
     except Exception as error:
-        _static_main_rollback(config, state, start, candidate)
+        _static_main_rollback(config, state, start, candidate, automatic=True,
+                              after_switch=lambda: _finish_static_main_managed_pdf_commit(
+                                  config, old_static, start["oldStaticTreeSha256"]))
         raise HostFailure(f"static-main activation failed and the old static tree was restored: {error}") from error
     state._append({"version": 1, "record": "static-main-committed", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest,
                    "snapshotId": prepared.get("snapshotId")})
+    _finish_static_main_managed_pdf_commit(config, candidate, digest)
     return {"operationId": operation_id, "sourceSha": source_sha, "phase": "committed",
             "staticTreeSha256": digest, "snapshotId": prepared.get("snapshotId")}
 
@@ -8021,6 +8108,20 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
     if not start:
         raise HostFailure("static-main recovery has no matching durable operation")
     if any(row.get("record") == "static-main-committed" for row in rows):
+        committed = next(row for row in rows if row.get("record") == "static-main-committed")
+        candidate = Path(config["staticReleaseRoot"]) / f"{start['sourceSha']}-{operation_id}"
+        rollback_started = any(row.get("record") == "static-main-rollback-intent" for row in rows)
+        current = _current_target(Path(config["currentStatic"]))
+        candidate_target = candidate.resolve(strict=True)
+        old_path = Path(start["oldStaticPath"])
+        old_target = old_path.resolve(strict=True) if old_path.exists() else None
+        if rollback_started and current == old_target:
+            old = Path(start["oldStaticPath"]).resolve(strict=True)
+            _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
+        elif current == candidate_target:
+            _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
+        elif not (rollback_committed or accept_expired_rollback):
+            raise HostFailure("static-main recovery refused because currentStatic no longer points to this candidate")
         if accept_expired_rollback:
             return _static_main_accept_expired_rollback(config, state, operation_id,
                                                         operator_name or "", reason or "")
@@ -8050,7 +8151,10 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
     if intent:
         candidate = Path(intent["candidateStaticPath"]).resolve(strict=True)
         if current == candidate:
-            _static_main_rollback(config, state, start, candidate)
+            _finish_static_main_managed_pdf_commit(config, candidate, intent["staticTreeSha256"])
+            _static_main_rollback(config, state, start, candidate, automatic=True,
+                                  after_switch=lambda: _finish_static_main_managed_pdf_commit(
+                                      config, old, start["oldStaticTreeSha256"]))
         elif current != old:
             raise HostFailure("static-main recovery refused to replace a newer foreign static pointer")
     elif current != old:
