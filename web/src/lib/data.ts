@@ -397,7 +397,7 @@ export interface OrganizationSection {
   title: string;
   visible: boolean;
   kind: 'basic' | 'education' | 'pedagogical_staff' | 'content' | string;
-  details?: { label: string; value: string; phone_source?: 'center' | 'center_and_manager' }[];
+  details?: { label: string; value: string; phone_source?: 'center' | 'center_and_manager' | null }[];
   programs?: { name: string; duration?: string; format?: string }[];
   body_html?: string;
   documents?: { title: string; url: string }[];
@@ -641,7 +641,7 @@ export function getOrganizationSections(): OrganizationSection[] | undefined {
       throw new Error(`organization_sections[${index}] имеет неверный формат.`);
     }
     for (const detail of section.details ?? []) {
-      if (detail.phone_source !== undefined &&
+      if (detail.phone_source != null &&
           (section.kind !== 'basic' || !['center', 'center_and_manager'].includes(detail.phone_source))) {
         throw new Error(`organization_sections[${index}].details имеет неизвестный phone_source.`);
       }

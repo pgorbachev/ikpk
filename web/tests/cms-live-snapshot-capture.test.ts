@@ -1631,6 +1631,34 @@ describe('редактируемое содержимое организации
       });
       expect(types.teachers!.find((teacher) => teacher.legacy_id === 'teach-001'))
         .toMatchObject({ hidden_from_listings: true });
+
+      const previousSnapshotDir = process.env.CONTENT_SNAPSHOT_DIR;
+      try {
+        process.env.CONTENT_SNAPSHOT_DIR = dir;
+        vi.resetModules();
+        const { getOrganizationSections } = await import('../src/lib/data');
+        expect(getOrganizationSections()?.[0]?.details?.[0]?.phone_source).toBeNull();
+
+        const snapshotPath = join(dir, 'snapshot.json');
+        const captured = JSON.parse(readFileSync(snapshotPath, 'utf8'));
+        const capturedOrganization = captured.content.types.static_pages.find((page: { slug: string }) => page.slug === organizationSlug);
+        capturedOrganization.organization_sections[0].details[0].phone_source = 'fax';
+        writeFileSync(snapshotPath, JSON.stringify(captured));
+        vi.resetModules();
+        const invalidValueData = await import('../src/lib/data');
+        expect(() => invalidValueData.getOrganizationSections()).toThrow(/неизвестный phone_source/);
+
+        capturedOrganization.organization_sections[0].kind = 'education';
+        capturedOrganization.organization_sections[0].details[0].phone_source = 'center';
+        writeFileSync(snapshotPath, JSON.stringify(captured));
+        vi.resetModules();
+        const invalidScopeData = await import('../src/lib/data');
+        expect(() => invalidScopeData.getOrganizationSections()).toThrow(/неизвестный phone_source/);
+      } finally {
+        if (previousSnapshotDir === undefined) delete process.env.CONTENT_SNAPSHOT_DIR;
+        else process.env.CONTENT_SNAPSHOT_DIR = previousSnapshotDir;
+        vi.resetModules();
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
