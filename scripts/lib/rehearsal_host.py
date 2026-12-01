@@ -2802,6 +2802,7 @@ def _prepare_managed_upload_locations(config: dict[str, Any], manifest: dict[str
     expected = _managed_upload_locations(config, manifest, retained)
     if b'location =' not in expected:
         return
+    old_workers = _nginx_worker_pids(config)
     try:
         if previous != expected:
             _save_bytes(path, expected, 0o644)
@@ -2812,6 +2813,7 @@ def _prepare_managed_upload_locations(config: dict[str, Any], manifest: dict[str
         # Reapply on retry even if the file is unchanged: a prior process may
         # have died between replacing the include and reloading nginx.
         run(["/usr/bin/systemctl", "reload", config["nginxService"]], timeout=30)
+        _wait_nginx_workers_exit(old_workers, timeout=120)
     except Exception:
         if previous != expected:
             _save_bytes(path, previous, 0o644)
