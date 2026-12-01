@@ -169,6 +169,82 @@ test('confirmed rollback refuses a prior generation whose managed PDF routes wer
   assert.match(rollbackError?.message ?? '', /retired|incompatib|managed|document|route/i);
 });
 
+test('managed PDF activation serves the accepted bytes after the staged candidate changes during final validation', options, async (t) => {
+  const f = setup(t);
+  const source = managedSource(f.root, 'accepted', { path: 'docs/charter-accepted.pdf' });
+  const operation = managedOperation(f, source, 'accepted-release', 'accepted-publication');
+  const acceptedBytes = readFileSync(join(source, 'docs/charter-accepted.pdf'));
+  const candidatePdf = join(f.root, 'releases', operation.releaseId, 'docs/charter-accepted.pdf');
+
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {}, beforeActivate: async () => {
+      assert.deepEqual(readFileSync(candidatePdf), acceptedBytes, 'admission has validated the staged candidate');
+      writeFileSync(candidatePdf, Buffer.from('%PDF-1.7\nchanged after validation\n%%EOF\n'));
+    } });
+  });
+
+  assert.equal(f.active(), operation.releaseId);
+  assert.deepEqual(readFileSync(join(f.root, 'current', 'docs/charter-accepted.pdf')), acceptedBytes,
+    'the activated public route must resolve to the immutable bytes that passed admission');
+});
+
+test('recovery after a committed managed PDF replacement keeps retired routes closed', options, async (t) => {
+  const f = setup(t);
+  const sourceA = managedSource(f.root, 'recovery-a', { path: 'docs/charter-a.pdf', alias: '/media/charter-a-legacy.pdf' });
+  const sourceB = managedSource(f.root, 'recovery-b', { path: 'docs/charter-b.pdf', alias: '/media/charter-b-legacy.pdf' });
+  const operationA = managedOperation(f, sourceA, 'release-a', 'managed-publication-a');
+  const operationB = managedOperation(f, sourceB, 'release-b', 'managed-publication-b');
+
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationA.releaseId, sourceDir: sourceA, expectedDigest: operationA.treeDigest });
+    await session.activate({ releaseId: operationA.releaseId, operation: operationA, recordIndex: async () => {} });
+    await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
+    await assert.rejects(session.activate({ releaseId: operationB.releaseId, operation: operationB,
+      recordIndex: async () => { throw new Error('index unavailable after switch'); } }), /index unavailable/);
+  });
+
+  assert.equal(f.active(), operationB.releaseId, 'the current pointer proves B committed before the index failure');
+  await f.transport.recover({ recordIndex: async () => {} });
+  assert.equal(f.active(), operationB.releaseId, 'recovery completes the index without reverting current');
+  const activeManifest = JSON.parse(readFileSync(join(f.root, 'current', '.ikpk-managed-pdfs.json'), 'utf8'));
+  const activeRoutes = activeManifest.active.flatMap((item) => [item.url, ...item.aliases]);
+  assert.equal(activeRoutes.includes('/docs/charter-a.pdf'), false, 'A public route is absent from the active manifest');
+  assert.equal(activeRoutes.includes('/media/charter-a-legacy.pdf'), false, 'A legacy alias is absent from the active manifest');
+
+  let rollbackError;
+  await f.transport.withLock(async (session) => {
+    try { await session.rollback({ releaseId: operationA.releaseId, expectedDigest: operationA.treeDigest,
+      operation: { ...operationA, publicationId: 'post-recovery-rollback-a' }, recordIndex: async () => {} }); }
+    catch (error) { rollbackError = error; }
+  });
+  assert.equal(f.active(), operationB.releaseId, 'recovery must preserve the retired route set');
+  assert.match(rollbackError?.message ?? '', /retired|incompatib|managed|document|route/i);
+});
+
+test('managed PDF rollback permits B to C to B when the active document set is unchanged', options, async (t) => {
+  const f = setup(t);
+  const sourceB = managedSource(f.root, 'stable-b', { path: 'docs/charter-stable.pdf', body: 'stable charter' });
+  const sourceC = join(f.root, 'managed-stable-c');
+  cpSync(sourceB, sourceC, { recursive: true });
+  writeFileSync(join(sourceC, 'index.html'), '<main>release C</main>');
+  const operationB = managedOperation(f, sourceB, 'release-b', 'managed-publication-b');
+  const operationC = managedOperation(f, sourceC, 'release-c', 'managed-publication-c');
+
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
+    await session.activate({ releaseId: operationB.releaseId, operation: operationB, recordIndex: async () => {} });
+    await session.stage({ releaseId: operationC.releaseId, sourceDir: sourceC, expectedDigest: operationC.treeDigest });
+    await session.activate({ releaseId: operationC.releaseId, operation: operationC, recordIndex: async () => {} });
+    await session.rollback({ releaseId: operationB.releaseId, expectedDigest: operationB.treeDigest,
+      operation: { ...operationB, publicationId: 'compatible-rollback-b' }, recordIndex: async () => {} });
+  });
+
+  assert.equal(f.active(), operationB.releaseId);
+  assert.deepEqual(readFileSync(join(f.root, 'current', 'docs/charter-stable.pdf')),
+    readFileSync(join(sourceB, 'docs/charter-stable.pdf')));
+});
+
 function seedPending(f, overrides = {}) {
   cpSync(f.source, join(f.root, 'releases', 'new'), { recursive: true });
   unlinkSync(join(f.root, 'current'));
