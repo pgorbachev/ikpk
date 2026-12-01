@@ -361,8 +361,8 @@
 содержимым.
 
 Требование существует потому, что провижининг способен нарушить уже принятое:
-`openspec/specs/deploy-gating/spec.md:487`, `### Requirement: Опубликованное состояние сайта одно`
-и `openspec/specs/deploy-gating/spec.md:566`, `### Requirement: Опубликованный коммит наблюдаем`.
+`openspec/specs/deploy-gating/spec.md@44d4a08cca87dc3ad9bf9829885725d1958511da:487`, `### Requirement: Опубликованное состояние сайта одно`
+и `openspec/specs/deploy-gating/spec.md@44d4a08cca87dc3ad9bf9829885725d1958511da:566`, `### Requirement: Опубликованный коммит наблюдаем`.
 Задача в `tasks.md` этого не заменяет: задача не переезжает в `openspec/specs/`.
 
 #### Scenario: адрес отвечает во время провижининга

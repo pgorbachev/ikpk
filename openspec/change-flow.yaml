@@ -395,3 +395,12 @@ transitions:
       Реализация слита squash-коммитом 9109476850d7c040b6c0119873bedc970bdae183
       (PR #518). Pin dispatcher переведён на этот SHA, требования перенесены в
       openspec/specs/dependency-update-automation, каталог change заархивирован.
+
+  - change: manual-publication-only
+    to: archived
+    at: 2026-12-01T01:09:23Z
+    reason: >-
+      Staging194: точный main 44d4a08cca87dc3ad9bf9829885725d1958511da принят
+      с CI-артефактом helper, внешними пробами и явным откатом той же операции.
+      Требования перенесены в основные спецификации. Явный production-откат
+      отложен владельцем и зафиксирован в архиве.
