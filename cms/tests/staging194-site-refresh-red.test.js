@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +36,33 @@ test('194 снимок содержит новые опубликованные 
     assert.deepEqual(rows.map(r => r.url).sort(), ['/media/m.png', '/uploads/u.png']);
     assert.equal(readFileSync(join(bundle, 'media/uploads/u.png'), 'utf8'), 'uploaded');
     assert.equal(readFileSync(join(bundle, 'media/static-media/m.png'), 'utf8'), 'site-media');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('194 захватывает байты действующей версии PDF из общего снимка SQLite без байтов черновика', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ikpk194-managed-pdf-capture-'));
+  try {
+    const database = join(root, 'cms.sqlite'); const uploads = join(root, 'uploads'); const media = join(root, 'media');
+    const out = join(root, 'captures'); const vault = join(root, 'private-documents');
+    mkdirSync(uploads); mkdirSync(media); mkdirSync(vault, { mode: 0o700 });
+    const keys = ['0a089e37-2b9e-4e84-a44e-ba0f4e9629a7', '9db8ecae-b30a-40c1-bc8e-9f62a81b4e23'];
+    const pdf = keys.map((_, index) => `%PDF-1.7\nSynthetic version ${index + 1}\n%%EOF`);
+    keys.forEach((key, index) => put(join(vault, key), pdf[index], 0o600));
+    const rows = keys.map((key, index) => [index + 1, key, createHash('sha256').update(pdf[index]).digest('hex'), Buffer.byteLength(pdf[index])]);
+    const setup = spawnSync('python3', ['-c', `import json,sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('CREATE TABLE site_document_versions (id INTEGER, storage_key TEXT, sha256 TEXT, file_size INTEGER)')
+    db.executemany('INSERT INTO site_document_versions VALUES (?, ?, ?, ?)', json.loads(sys.argv[2]))
+    db.execute('CREATE TABLE site_documents_active_version_lnk (site_document_id INTEGER, site_document_version_id INTEGER)')
+    db.execute('INSERT INTO site_documents_active_version_lnk VALUES (1, 1)')
+`, database, JSON.stringify(rows)], { encoding: 'utf8' });
+    assert.equal(setup.status, 0, setup.stderr);
+    const env = { ...process.env, IKPK_CAPTURE_PROFILE: 'staging194', IKPK_VERIFY_URL: 'https://194.226.99.10/release.json', IKPK_CAPTURE_DATABASE: database, IKPK_CAPTURE_MEDIA: uploads, IKPK_CAPTURE_ROOT: out, IKPK_MEDIA_CACHE: media };
+    const capture = spawnSync('python3', [helper, 'managed-pdf-test'], { cwd: root, env, encoding: 'utf8' });
+    assert.equal(capture.status, 0, capture.stderr);
+    const copied = join(out, 'managed-pdf-test', 'private-pdfs');
+    assert.deepEqual(readdirSync(copied), [keys[0]]);
+    assert.equal(readFileSync(join(copied, keys[0]), 'utf8'), pdf[0]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
