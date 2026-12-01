@@ -11,15 +11,15 @@
     "visible": { "type": "boolean", "default": true },
     "kind": {
       "type": "enumeration",
-      "enum": ["text", "details", "programs"],
-      "default": "text",
+      "enum": ["content", "basic", "education", "pedagogical_staff"],
+      "default": "content",
       "required": true
     },
     "body": { "type": "richtext" },
     "details": {
       "type": "component",
-      "component": "organization.details",
-      "repeatable": false
+      "component": "organization.detail",
+      "repeatable": true
     },
     "programs": {
       "type": "component",
@@ -40,7 +40,7 @@
       "visible": { "edit": { "label": "Показывать раздел" } },
       "kind": { "edit": { "label": "Тип раздела" } },
       "body": { "edit": { "label": "Текст раздела", "description": "Форматированный текст без HTML." } },
-      "details": { "edit": { "label": "Основные сведения" } },
+      "details": { "edit": { "label": "Строки основных сведений", "description": "Добавляйте строки с подписью и значением в нужном порядке. Телефоны центра отмечайте источником общего номера." } },
       "programs": { "edit": { "label": "Программы обучения", "description": "Строки выводятся в порядке списка. Названия программ могут повторяться." } },
       "documents": { "edit": { "label": "Документы раздела", "description": "Выбранные действующие документы будут показаны в конце этого раздела." } }
     }

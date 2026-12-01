@@ -5,14 +5,14 @@
   },
   "attributes": {
     "name": { "type": "string", "required": true },
-    "normative_term": { "type": "string" },
-    "education_form": { "type": "string" }
+    "duration": { "type": "string" },
+    "format": { "type": "string" }
   },
   "config": {
     "metadatas": {
       "name": { "edit": { "label": "Название программы" } },
-      "normative_term": { "edit": { "label": "Нормативный срок или объём обучения" } },
-      "education_form": { "edit": { "label": "Форма обучения" } }
+      "duration": { "edit": { "label": "Нормативный срок или объём обучения" } },
+      "format": { "edit": { "label": "Форма обучения" } }
     }
   }
 }
