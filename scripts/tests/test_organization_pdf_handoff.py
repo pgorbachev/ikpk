@@ -124,6 +124,20 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         finally:
             os.close(original_fd)
 
+    def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
+        committed = {
+            'active': [{'url': '/documents/site/version.pdf', 'aliases': ['/uploads/legacy.pdf', '/media/uploads/legacy.pdf']}],
+            'retired': ['/uploads/removed.pdf', '/media/uploads/removed.pdf', '/documents/site/removed.pdf'],
+        }
+        config = {'currentStatic': '/var/www/ikpk/current'}
+        snippet = rehearsal_host._managed_upload_locations(config, committed).decode()
+        self.assertIn('location = "/uploads/legacy.pdf" {', snippet)
+        self.assertIn('location = "/uploads/removed.pdf" {', snippet)
+        self.assertEqual(snippet.count('try_files $uri =404;'), 2)
+        self.assertEqual(snippet.count('root /var/www/ikpk/current;'), 2)
+        self.assertNotIn('location = "/media/', snippet)
+        self.assertNotIn('location ^~ /uploads/', snippet)
+
 
 if __name__ == '__main__':
     unittest.main()
