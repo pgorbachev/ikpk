@@ -194,8 +194,9 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         candidate, file, _ = self.candidate(119)
         selected, session = self.switch(candidate, 'releases/legacy-static')
         request = {'verifyActiveReleaseId': candidate.name, 'expectedCurrent': 'releases/' + candidate.name}
-        config = {**self.config, 'siteBaseUrl': 'https://ikpk.su'}
-        with patch.object(rehearsal_host, '_verify_managed_pdf_serving') as verify:
+        config = {**self.config, 'siteBaseUrl': 'https://ikpk.su', 'siteReleaseUrl': 'https://ikpk.su/release.json'}
+        with (patch.object(rehearsal_host, '_verify_managed_pdf_serving') as verify,
+              patch.object(rehearsal_host, '_read_served_release', return_value=selected)):
             self.assertEqual(rehearsal_host._activate_cms_pdf_release(config, request), selected)
             verify.assert_called_once_with(config, session.managed_pdf_state_value()['committed'])
         with self.assertRaisesRegex(rehearsal_host.HostFailure, 'current release'):
@@ -216,6 +217,28 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
                 rehearsal_host._activate_cms_pdf_release(config, request)
         self.assertEqual(self.current.resolve(), self.release_root / candidate.name)
         self.assertIsNone(session.managed_pdf_state_value()['intent'])
+
+    def test_raw_pdf_routes_wait_for_old_nginx_workers_to_exit(self):
+        marker = self.root / 'host-publication.json'
+        locations = marker.with_name('managed-pdf-locations.conf')
+        locations.write_text('# previous configuration')
+        config = {**self.config, 'sitePublicationMarker': str(marker), 'nginxBinary': 'nginx',
+                  'nginxService': 'nginx.service', 'currentStatic': '/var/www/ikpk/current',
+                  'mediaRoots': [{'path': '/opt/ikpk-cms/shared/uploads', 'prefix': '/uploads/'}]}
+        manifest = {'active': [{'url': '/documents/site/version.pdf', 'aliases': ['/uploads/legacy.pdf']}],
+                    'retired': []}
+        calls = []
+        info = locations.lstat()
+        root_stat = SimpleNamespace(st_mode=0o100644, st_uid=0, st_nlink=info.st_nlink)
+        def run(*args, **kwargs):
+            calls.append(args[0][-2:])
+            return SimpleNamespace(stdout=f'# configuration file {locations}:', stderr='')
+        with (patch.object(Path, 'lstat', return_value=root_stat),
+              patch.object(rehearsal_host, 'run', side_effect=run),
+              patch.object(rehearsal_host, '_nginx_worker_pids', side_effect=lambda _: calls.append('old workers') or {101}),
+              patch.object(rehearsal_host, '_wait_nginx_workers_exit', side_effect=lambda pids, **kw: calls.append(pids))):
+            rehearsal_host._prepare_managed_upload_locations(config, manifest)
+        self.assertEqual(calls, ['old workers', ['nginx', '-T'], ['nginx', '-t'], ['reload', 'nginx.service'], {101}])
 
     def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
         committed = {

@@ -2678,6 +2678,9 @@ def _verify_active_cms_pdf_release(config, session, publisher, request):
         if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
                 or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
             raise HostFailure("current release identity is invalid")
+        served = _read_served_release(config)
+        if served.get("commit") != meta["commit"] or served.get("snapshotId") != meta["snapshotId"]:
+            raise HostFailure("served /release.json does not identify the current CMS release")
         return {"releaseId": release_id, "commit": meta["commit"], "snapshotId": meta["snapshotId"]}
     except (OSError, ValueError, publisher.Refusal) as error:
         raise HostFailure(f"CMS managed PDF verification refused: {error}") from error
@@ -7637,14 +7640,21 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
     return dist, digest
 
 
-def _served_release_matches(config: dict[str, Any], source_sha: str, operation_id: str,
-                            digest: str) -> dict[str, Any]:
+def _read_served_release(config: dict[str, Any]) -> dict[str, Any]:
     result = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "15",
                  config["siteReleaseUrl"]], timeout=20)
     try:
         release = json.loads(result.stdout)
     except ValueError as error:
         raise HostFailure("served /release.json is malformed") from error
+    if not isinstance(release, dict):
+        raise HostFailure("served /release.json is malformed")
+    return release
+
+
+def _served_release_matches(config: dict[str, Any], source_sha: str, operation_id: str,
+                            digest: str) -> dict[str, Any]:
+    release = _read_served_release(config)
     if (release.get("commit") != source_sha or release.get("operationId") != operation_id or
             release.get("staticTreeSha256") != digest):
         raise HostFailure("served /release.json does not identify the admitted static candidate")
