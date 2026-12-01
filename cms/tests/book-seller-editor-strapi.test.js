@@ -286,6 +286,105 @@ test('private site documents are role-gated, versioned, and absent from the publ
   }
   assert.deepEqual(fs.readdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT).sort(), privateFilesBeforeFailure,
     'a failed metadata insert removes the durable PDF bytes');
+
+  const concurrent = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Concurrent local upload fixture', purpose: 'general',
+  });
+  assert.equal(concurrent.status, 201, concurrent.text);
+  const concurrentId = concurrent.body.document.id;
+  const removeVersionReadDelay = delayFindMany('api::site-document-version.site-document-version',
+    (params) => params?.where?.document?.id === concurrentId);
+  let concurrentUploads;
+  try {
+    concurrentUploads = await Promise.all([uploadFor(concurrentId, 'parallel-a.pdf'), uploadFor(concurrentId, 'parallel-b.pdf')]);
+  } finally { removeVersionReadDelay(); }
+  assert.deepEqual(concurrentUploads.map(({ status }) => status), [201, 201]);
+  const concurrentList = await call('GET', '/admin/site-documents', editorJwt);
+  const concurrentRecord = concurrentList.body.documents.find(({ id }) => id === concurrentId);
+  assert.deepEqual(concurrentRecord.versions.map(({ versionNumber }) => versionNumber), [1, 2],
+    'simultaneous uploads reserve distinct consecutive version numbers');
+  assert.equal(concurrentRecord.activeVersion, null, 'uploading versions does not change publication');
+  const firstVersion = concurrentRecord.versions[0];
+  const secondVersion = concurrentRecord.versions[1];
+  assert.equal((await call('POST', `/admin/site-documents/${concurrentId}/versions/${firstVersion.id}/publish`, editorJwt, {})).status, 200);
+  assert.equal((await call('POST', `/admin/site-documents/${concurrentId}/versions/${secondVersion.id}/publish`, editorJwt, {})).status, 200);
+  const restoreOld = await call('POST', `/admin/site-documents/${concurrentId}/versions/${firstVersion.id}/publish`, editorJwt, {});
+  assert.equal(restoreOld.status, 400, 'an inactive earlier version cannot be restored after a newer publication');
+  const remainsLatest = await call('GET', '/admin/site-documents', editorJwt);
+  assert.equal(remainsLatest.body.documents.find(({ id }) => id === concurrentId).activeVersion, secondVersion.id);
+
+  const signedConcurrent = await createPurposeDocument('payment_offer_signed', 'Concurrent signed offer');
+  const unsignedConcurrent = await createPurposeDocument('organization_offer_unsigned', 'Concurrent unsigned offer');
+  const signedRaceUpload = await uploadFor(signedConcurrent, 'same-bytes-signed.pdf');
+  const unsignedRaceUpload = await uploadFor(unsignedConcurrent, 'same-bytes-unsigned.pdf');
+  assert.equal(signedRaceUpload.status, 201, signedRaceUpload.text);
+  assert.equal(unsignedRaceUpload.status, 201, unsignedRaceUpload.text);
+  const removeCounterpartReadDelay = delayFindMany('api::site-document.site-document',
+    (params) => ['payment_offer_signed', 'organization_offer_unsigned'].includes(params?.where?.purpose));
+  let opposingPublishes;
+  try {
+    opposingPublishes = await Promise.all([
+      call('POST', `/admin/site-documents/${signedConcurrent}/versions/${signedRaceUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true }),
+      call('POST', `/admin/site-documents/${unsignedConcurrent}/versions/${unsignedRaceUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true }),
+    ]);
+  } finally { removeCounterpartReadDelay(); }
+  assert.deepEqual(opposingPublishes.map(({ status }) => status).sort(), [200, 400],
+    'opposing purposes cannot concurrently activate identical file bytes');
+
+  const syntheticFailure = app.db.lifecycles.subscribe({
+    models: ['api::site-document-version.site-document-version'],
+    afterCreate() { throw new Error('synthetic afterCreate failure'); },
+  });
+  const beforeAfterCreateFailure = fs.readdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT).sort();
+  try {
+    const failedAfterCreate = await uploadFor(concurrentId, 'after-create-failure.pdf');
+    assert.equal(failedAfterCreate.status, 500);
+  } finally { syntheticFailure(); }
+  assert.deepEqual(fs.readdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT).sort(), beforeAfterCreateFailure,
+    'a transactional afterCreate failure rolls back metadata before removing uploaded bytes');
+  const persistedAfterCreateFailure = await app.db.query('api::site-document-version.site-document-version').findMany({
+    where: { document: { id: concurrentId } },
+  });
+  assert.equal(persistedAfterCreateFailure.length, concurrentRecord.versions.length,
+    'the metadata row and relation roll back with the failing afterCreate hook');
+
+  const emptyUpload = await callMultipart(`/admin/site-documents/${concurrentId}/versions`, editorJwt, {
+    file: new File([], 'empty.pdf', { type: 'application/pdf' }),
+  });
+  assert.equal(emptyUpload.status, 400, 'empty PDFs are reported as user input errors');
+  const fakePdf = await callMultipart(`/admin/site-documents/${concurrentId}/versions`, editorJwt, {
+    file: new File([Buffer.from('not pdf')], 'fake.pdf', { type: 'application/pdf' }),
+  });
+  assert.equal(fakePdf.status, 400, 'PDF MIME and extension cannot make non-PDF bytes acceptable');
+
+  async function uploadFor(id, name) {
+    return callMultipart(`/admin/site-documents/${id}/versions`, editorJwt, {
+      file: new File([pdf], name, { type: 'application/pdf' }),
+    });
+  }
+  async function createPurposeDocument(documentPurpose, title) {
+    const response = await call('POST', '/admin/site-documents', editorJwt, {
+      name: title, purpose: documentPurpose, confirmPurpose: true,
+    });
+    assert.equal(response.status, 201, response.text);
+    return response.body.document.id;
+  }
+  function delayFindMany(uid, predicate) {
+    const originalQuery = app.db.query;
+    app.db.query = function delayedQuery(targetUid, ...args) {
+      const query = originalQuery.call(this, targetUid, ...args);
+      if (targetUid === uid) {
+        const findMany = query.findMany.bind(query);
+        query.findMany = async (params) => {
+          const result = await findMany(params);
+          if (predicate(params)) await new Promise((resolve) => setTimeout(resolve, 80));
+          return result;
+        };
+      }
+      return query;
+    };
+    return () => { app.db.query = originalQuery; };
+  }
 });
 
 test('real Strapi protects organization section keys across reordering, renaming, removal and reuse', async () => {
