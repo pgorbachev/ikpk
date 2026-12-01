@@ -17,6 +17,18 @@ const ALLOWED = new Map([
     table: 'pages', name: 'student_document_form_url', sqlType: /^varchar\s*\(\s*255\s*\)$/i,
     expected: { name: 'student_document_form_url', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
   }],
+  ...[
+    ['organization_seed_sha_256', /^varchar\s*\(\s*255\s*\)$/i, 'string', []],
+    ['privacy_seed_sha_256', /^varchar\s*\(\s*255\s*\)$/i, 'string', []],
+    ['organization_anchor_history', /^json$/i, 'jsonb', []],
+    ['show_privacy_previous_edition', /^boolean$/i, 'boolean', []],
+    ['seller_name', /^varchar\s*\(\s*255\s*\)$/i, 'string', []],
+    ['seller_inn', /^varchar\s*\(\s*255\s*\)$/i, 'string', []],
+    ['seller_ogrnip', /^varchar\s*\(\s*255\s*\)$/i, 'string', []],
+  ].map(([name, sqlType, type, args]) => [`pages.${name}`, {
+    table: 'pages', name, sqlType,
+    expected: { name, type, args, defaultTo: null, notNullable: false, unsigned: false },
+  }]),
   ['promotions.type', {
     table: 'promotions', name: 'type', sqlType: /^varchar\s*\(\s*255\s*\)$/i,
     expected: { name: 'type', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
@@ -32,6 +44,10 @@ const ALLOWED = new Map([
   ['course_groups.editor_label', {
     table: 'course_groups', name: 'editor_label', sqlType: /^varchar\s*\(\s*255\s*\)$/i,
     expected: { name: 'editor_label', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
+  }],
+  ['teachers.hidden_from_listings', {
+    table: 'teachers', name: 'hidden_from_listings', sqlType: /^boolean$/i,
+    expected: { name: 'hidden_from_listings', type: 'boolean', args: [], defaultTo: null, notNullable: false, unsigned: false },
   }],
 ]);
 
@@ -115,7 +131,7 @@ function validateDefinition(key, definition, physicalColumns, expectedColumns) {
  * approved additive fields, with valid Strapi storage hashes and matching
  * SQLite PRAGMA facts. It is deliberately synchronous and has no DB access.
  */
-export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumns, expectedColumns }) {
+export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumns, expectedColumns, allowedAddedTables = [] }) {
   if (!Array.isArray(sourceRows) || sourceRows.length !== 1 || !Array.isArray(candidateRows) || candidateRows.length !== 1) {
     fail('must contain exactly one source row and one candidate row');
   }
@@ -123,13 +139,19 @@ export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumn
   const candidate = parseRow(candidateRows[0], 'candidate');
   const sourceTables = tablesByName(source.schema, 'source');
   const candidateTables = tablesByName(candidate.schema, 'candidate');
-  if (sourceTables.size !== candidateTables.size || [...sourceTables.keys()].some((name) => !candidateTables.has(name))) {
+  if (!Array.isArray(allowedAddedTables) || allowedAddedTables.some((name) => typeof name !== 'string')
+      || new Set(allowedAddedTables).size !== allowedAddedTables.length) fail('added table allowlist is invalid');
+  const addedTables = [...candidateTables.keys()].filter((name) => !sourceTables.has(name)).sort();
+  const expectedAddedTables = [...allowedAddedTables].sort();
+  if (json(addedTables) !== json(expectedAddedTables)
+      || [...sourceTables.keys()].some((name) => !candidateTables.has(name))) {
     fail('table set changed');
   }
 
   const additions = [];
   for (const [tableName, candidateTable] of candidateTables) {
     const sourceTable = sourceTables.get(tableName);
+    if (!sourceTable) continue;
     const before = columnsByName(sourceTable, `source ${tableName}`);
     const after = columnsByName(candidateTable, `candidate ${tableName}`);
     for (const [name, definition] of before) {
@@ -147,13 +169,18 @@ export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumn
   const pending = [];
   for (const [key, meta] of ALLOWED) {
     const table = sourceTables.get(meta.table);
-    if (!table || (meta.occurrence && !Object.hasOwn(expectedColumns ?? {}, key))) continue;
+    if (!table || !Object.hasOwn(expectedColumns ?? {}, key)) continue;
     if (!columnsByName(table, `source ${meta.table}`).has(meta.name)) pending.push(key);
   }
   if (json(additions.sort()) !== json(pending.sort())) fail('does not contain exactly the approved column additions missing from the source');
-  if (json(withoutAllowedColumns(candidate.schema)) !== json(withoutAllowedColumns(source.schema))) {
+  const withoutAddedTables = (schema) => ({
+    ...schema,
+    tables: schema.tables.filter((table) => !expectedAddedTables.includes(table.name)),
+  });
+  if (json(withoutAllowedColumns(withoutAddedTables(candidate.schema)))
+      !== json(withoutAllowedColumns(withoutAddedTables(source.schema)))) {
     fail('non-column schema metadata changed, including indexes or foreign keys');
   }
 
-  return { valid: true, addedColumns: additions };
+  return { valid: true, addedColumns: additions, ...(addedTables.length ? { addedTables } : {}) };
 }

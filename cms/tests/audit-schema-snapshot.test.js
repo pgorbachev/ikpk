@@ -110,3 +110,26 @@ test('rejects unexpected additions, incorrect physical metadata, and invalid sto
   const invalidHash = { ...snapshot(candidateTables()), hash: '0'.repeat(64) };
   assert.throws(() => validateSchemaSnapshot({ sourceRows: [snapshot(sourceTables())], candidateRows: [invalidHash], actualColumns, expectedColumns }), /hash/i);
 });
+
+test('accepts only the exactly named seed successor tables while preserving the existing snapshot', () => {
+  const addedNames = ['site_document_versions', 'site_documents'];
+  const source = sourceTables();
+  const candidate = candidateTables();
+  candidate.push(table('site_documents', [{ name: 'id', type: 'increments', unsigned: true }]));
+  candidate.push(table('site_document_versions', [{ name: 'id', type: 'increments', unsigned: true }]));
+  assert.deepEqual(validateSchemaSnapshot({
+    sourceRows: [snapshot(source)], candidateRows: [snapshot(candidate)], actualColumns, expectedColumns,
+    allowedAddedTables: addedNames,
+  }), {
+    valid: true,
+    addedColumns: ['pages.center_phone', 'pages.manager_phone', 'pages.student_document_form_url', 'promotions.type', 'schedule_entries.is_event_collection'],
+    addedTables: addedNames,
+  });
+
+  const unexpected = structuredClone(candidate);
+  unexpected.push(table('unreviewed_table', [{ name: 'id', type: 'increments', unsigned: true }]));
+  assert.throws(() => validateSchemaSnapshot({
+    sourceRows: [snapshot(source)], candidateRows: [snapshot(unexpected)], actualColumns, expectedColumns,
+    allowedAddedTables: addedNames,
+  }), /table set|added table/i);
+});

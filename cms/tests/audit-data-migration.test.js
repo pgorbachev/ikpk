@@ -5,12 +5,55 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
-import { auditMigration } from '../scripts/audit-data-migration.mjs';
+import {
+  auditMigration, deriveBookSellerNormalization, organizationSeedRowChangeAllowed,
+  readOrganizationDocumentGrant, validOrganizationCoreConfiguration,
+} from '../scripts/audit-data-migration.mjs';
 
 const require = createRequire(new URL('../package.json', import.meta.url));
 const Database = require('better-sqlite3');
 const directory = mkdtempSync(join(tmpdir(), 'ikpk-migration-audit-'));
 after(() => rmSync(directory, { recursive: true, force: true }));
+
+test('organization document grants accept only the two exact super-admin read descriptors', () => {
+  const document = {
+    role: 'strapi-super-admin', action: 'plugin::content-manager.explorer.read',
+    subject: 'api::site-document.site-document', conditions: [], properties: {},
+    fields: ['active_version', 'description', 'migration_identity', 'name', 'purpose', 'versions'],
+    metadata: { action_parameters: '{}' }, linkMetadata: {},
+  };
+  assert.equal(readOrganizationDocumentGrant(document), 'strapi-super-admin\0plugin::content-manager.explorer.read\0api::site-document.site-document');
+  for (const mutate of [
+    (value) => ({ ...value, role: 'strapi-editor' }),
+    (value) => ({ ...value, action: 'plugin::content-manager.explorer.update' }),
+    (value) => ({ ...value, conditions: [{ name: 'not-empty' }] }),
+    (value) => ({ ...value, properties: { private: true } }),
+    (value) => ({ ...value, metadata: { action_parameters: '{"publish":true}' } }),
+    (value) => ({ ...value, fields: [...value.fields, 'unapproved'] }),
+  ]) assert.equal(readOrganizationDocumentGrant(mutate(document)), null);
+});
+
+test('organization core-store descriptors require the complete approved field set', () => {
+  const key = 'plugin_content_manager_configuration_content_types::api::site-document.site-document';
+  const fields = ['name', 'purpose', 'description', 'migration_identity', 'versions', 'active_version'];
+  const value = JSON.stringify({
+    uid: 'api::site-document.site-document', settings: { mainField: 'name', defaultSortBy: 'name' },
+    // Include a valid model field and a system field as the real Strapi list does.
+    layouts: { edit: fields.map((name) => [{ name, size: 6 }]), list: ['id', 'name'] },
+    metadatas: Object.fromEntries([...fields, 'id', 'documentId'].map((name) => [name, { edit: {}, list: {} }])),
+  });
+  assert.equal(validOrganizationCoreConfiguration(key, value), true);
+  const unapproved = JSON.parse(value);
+  unapproved.layouts.edit.push([{ name: 'public_url', size: 6 }]);
+  unapproved.metadatas.public_url = { edit: {}, list: {} };
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(unapproved)), false);
+  const badSort = JSON.parse(value);
+  badSort.settings.defaultSortBy = 'private_payload';
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(badSort)), false);
+  const badList = JSON.parse(value);
+  badList.layouts.list.push('unscoped_field');
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(badList)), false);
+});
 
 function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
 function createFixture(path, linkedTeacherId) {
@@ -180,6 +223,88 @@ test('preservation audit distinguishes adjacent 64-bit SQLite integers exactly',
   const report = auditMigration({ sourceDbPath, candidateDbPath, plan, receipt: boundReceipt(sourceDbPath, candidateDbPath, plan) });
   assert.equal(report.passed, false);
   assert.ok(report.differences.some(({ table, kind }) => table === 'identifiers' && ['row-content', 'row-added', 'row-removed'].includes(kind)));
+});
+
+test('organization seed row reconciliation is scoped to audited page, SEO, and relation identities', () => {
+  const transform = { postimage: {
+    pageIds: new Set(['7']), sourcePageIds: new Set(['6']),
+    seoIds: new Set(['17']), sourceSeoIds: new Set(['16']),
+    pageLinkIds: new Set(['27']), sourcePageLinkIds: new Set(['26']),
+    pageMutableFieldsById: new Map([['7', new Set(['body', 'updated_at'])]]),
+    candidatePageLinkOwners: new Map([['27', new Set(['7'])]]),
+    sourcePageLinkOwners: new Map([['26', new Set(['6'])]]),
+  } };
+  const key = id => [{ integer: String(id) }];
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), null, { id: 7 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(6), { id: 6 }, null, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['body', 'updated_at'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), null, { id: 17 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(16), { id: 16 }, null, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), null, { id: 27 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(26), { id: 26 }, null, ['id'], transform), true);
+
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(99), null, { id: 99 }, ['id'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['seller_inn'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(99), null, { id: 99 }, ['id'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(99), null, { id: 99 }, ['id'], transform), false);
+});
+
+test('organization seed row allowances bind both owners and each slug’s exact mutable fields', () => {
+  const key = id => [{ integer: String(id) }];
+  const transform = { postimage: {
+    pageIds: new Set(['7', '8']), sourcePageIds: new Set(['6', '5']),
+    pageMutableFieldsById: new Map([
+      ['7', new Set(['title', 'body', 'updated_at', 'published_at', 'organization_seed_sha_256', 'organization_anchor_history'])],
+      ['8', new Set(['title', 'body', 'updated_at', 'published_at', 'privacy_seed_sha_256', 'show_privacy_previous_edition'])],
+    ]),
+    seoIds: new Set(['17']), sourceSeoIds: new Set(['17']), existingSeoChangeIds: new Set(['17']),
+    sourceSeoOwners: new Map([['17', new Set(['6'])]]),
+    candidateSeoOwners: new Map([['17', new Set(['7'])]]),
+    pageLinkIds: new Set(['27']), sourcePageLinkIds: new Set(['27']),
+    sourcePageLinkOwners: new Map([['27', new Set(['6'])]]),
+    candidatePageLinkOwners: new Map([['27', new Set(['7'])]]),
+    pageLinkChangeBindings: new Map([['27', {
+      sourcePageId: '6', candidatePageId: '7', sourceCmpId: '17', candidateCmpId: '17',
+    }]]),
+  } };
+
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['organization_seed_sha_256'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['privacy_seed_sha_256'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['show_privacy_previous_edition'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(8), { id: 8 }, { id: 8 }, ['organization_anchor_history'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), { id: 17 }, { id: 17 }, ['og_title'], transform), true);
+
+  const unrelatedOwner = structuredClone(transform);
+  unrelatedOwner.postimage.candidateSeoOwners = new Map([['17', new Set(['7', '99'])]]);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), { id: 17 }, { id: 17 }, ['og_title'], unrelatedOwner), false);
+  const missingSourceOwner = structuredClone(transform);
+  missingSourceOwner.postimage.sourceSeoOwners = new Map();
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), { id: 17 }, { id: 17 }, ['og_title'], missingSourceOwner), false);
+
+  const before = { id: 27, entity_id: { integer: '6' }, cmp_id: { integer: '17' }, component_type: 'shared.seo', field: 'seo', order: 1 };
+  const after = { ...before, entity_id: { integer: '7' } };
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), before, after, ['entity_id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), { ...before, entity_id: 99 }, after, ['entity_id'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), before, { ...after, entity_id: 99 }, ['entity_id'], transform), false);
+});
+
+test('book seller ledger expectation keeps canonical row IDs and the admitted manifest binding', () => {
+  const path = join(directory, 'book-seller-result-identities.db');
+  const db = new Database(path);
+  db.exec(`CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, slug TEXT, legacy_id TEXT, body TEXT,
+    seller_name TEXT, seller_inn TEXT, seller_ogrnip TEXT, published_at INTEGER);
+    INSERT INTO pages VALUES (11, 'books-doc', 'knigi-i-uchebnye-materialy', 'knigi-i-uchebnye-materialy', 'Books', 'ИП Тучанфа В.А.', NULL, NULL, NULL);
+    INSERT INTO pages VALUES (12, 'books-doc', 'knigi-i-uchebnye-materialy', 'knigi-i-uchebnye-materialy', 'Books', 'ИП Тучанфа В.А.', NULL, NULL, 1);`);
+  db.defaultSafeIntegers(true);
+  const binding = { operationId: 'seed-operation', seedSha256: 'a'.repeat(64) };
+  const derived = deriveBookSellerNormalization(db, {
+    operationId: binding.operationId, organizationSeed: { effects: { seedSha256: 'b'.repeat(64) } },
+  }, binding, false, null);
+  db.close();
+  assert.equal(derived.result.organizationSeed.manifestSha256, binding.seedSha256);
+  assert.equal(derived.result.organizationSeed.seedSha256, 'b'.repeat(64));
+  assert.equal(typeof derived.result.bookPages[0].id, 'string');
+  assert.equal(derived.result.bookPages[0].id, '11');
 });
 
 test('preservation audit notices CHECK, partial-index predicate, and trigger changes', () => {

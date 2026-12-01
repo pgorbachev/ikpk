@@ -235,6 +235,87 @@ test('real Strapi SQLite capture preserves both page versions, order, trust, rep
     candidateDb.close();
     sourceDb.close();
   }
+
+  const ownershipSourcePath = path.join(tempRoot, 'seo-ownership-source.db');
+  const ownershipCandidatePath = path.join(tempRoot, 'seo-ownership-candidate.db');
+  const ownershipSnapshot = new Database(databaseFile);
+  await ownershipSnapshot.backup(ownershipSourcePath);
+  ownershipSnapshot.close();
+  const ownershipSourceWrite = new Database(ownershipSourcePath);
+  const unrelatedPage = ownershipSourceWrite.prepare(`INSERT INTO pages
+    (document_id,title,slug,body,created_at,updated_at,published_at) VALUES (?,?,?,?,?,?,?)`)
+    .run('unrelated-seo-owner', 'Unrelated page', 'unrelated-seo-owner', '<p>Fixture</p>', Date.now(), Date.now(), Date.now()).lastInsertRowid;
+  const unrelatedSeo = ownershipSourceWrite.prepare(`INSERT INTO components_shared_seos
+    (seo_title,seo_description,noindex,og_title,og_description) VALUES (?,?,0,NULL,NULL)`)
+    .run('Unrelated SEO', 'Unrelated description').lastInsertRowid;
+  ownershipSourceWrite.prepare(`INSERT INTO pages_cmps (entity_id,cmp_id,component_type,field,"order")
+    VALUES (?,?,'shared.seo','seo',1)`).run(unrelatedPage, unrelatedSeo);
+  ownershipSourceWrite.close();
+  fs.copyFileSync(ownershipSourcePath, ownershipCandidatePath);
+  const ownershipCandidateWrite = new Database(ownershipCandidatePath);
+  ownershipCandidateWrite.prepare("UPDATE pages_cmps SET cmp_id=? WHERE entity_id=? AND component_type='shared.seo' AND field='seo'")
+    .run(unrelatedSeo, organizationPublished.id);
+  ownershipCandidateWrite.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=? WHERE id=?')
+    .run(seed.organization.seo_title, seed.organization.seo_description, unrelatedSeo);
+  ownershipCandidateWrite.prepare('UPDATE pages SET organization_seed_sha_256=? WHERE id=?')
+    .run(applied.seedSha256, privacyDraft.id);
+  ownershipCandidateWrite.close();
+  const ownershipSource = new Database(ownershipSourcePath, { readonly: true, fileMustExist: true });
+  const ownershipCandidate = new Database(ownershipCandidatePath, { readonly: true, fileMustExist: true });
+  const emptySource = new Database(':memory:');
+  try {
+    const differences = [];
+    auditOrganizationSeedPostimage(ownershipSource, ownershipCandidate, { seed },
+      { writerSeedSha256: applied.seedSha256 }, privateDirectory, differences);
+    assert.ok(differences.some(({ kind }) => kind === 'organization-seed-candidate-seo-ownership-mismatch'),
+      'rejects reusing and rewriting another page’s SEO component');
+    const newPageDifferences = [];
+    auditOrganizationSeedPostimage(emptySource, ownershipCandidate, { seed },
+      { writerSeedSha256: applied.seedSha256 }, privateDirectory, newPageDifferences);
+    assert.ok(newPageDifferences.some(({ kind }) => kind === 'organization-seed-page-created-field-mismatch'),
+      'rejects an organization seed marker on a newly created privacy page');
+  } finally {
+    emptySource.close();
+    ownershipCandidate.close();
+    ownershipSource.close();
+  }
+
+  // A draft whose SEO differs only in Open Graph/visibility metadata is an
+  // independently edited draft. The audit must match the writer's decision
+  // and preserve that draft's complete SEO payload.
+  const draftParitySourcePath = path.join(tempRoot, 'draft-parity-source.db');
+  const draftParityCandidatePath = path.join(tempRoot, 'draft-parity-candidate.db');
+  const paritySourceWrite = new Database(databaseFile);
+  await paritySourceWrite.backup(draftParitySourcePath);
+  paritySourceWrite.close();
+  const paritySourceSetup = new Database(draftParitySourcePath);
+  const pageSeoId = (pageId) => paritySourceSetup.prepare(
+    "SELECT cmp_id FROM pages_cmps WHERE entity_id=? AND component_type='shared.seo' AND field='seo'",
+  ).get(pageId).cmp_id;
+  const draftSeoId = pageSeoId(organizationDraft.id);
+  const publishedSeoId = pageSeoId(organizationPublished.id);
+  paritySourceSetup.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=?,noindex=0,og_title=NULL,og_description=NULL WHERE id=?')
+    .run(null, 'Previous SEO description', publishedSeoId);
+  paritySourceSetup.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=?,noindex=1,og_title=?,og_description=NULL WHERE id=?')
+    .run(null, 'Previous SEO description', 'Draft Open Graph', draftSeoId);
+  paritySourceSetup.close();
+  fs.copyFileSync(draftParitySourcePath, draftParityCandidatePath);
+  const parityCandidateWrite = new Database(draftParityCandidatePath);
+  parityCandidateWrite.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=?,noindex=0,og_title=NULL,og_description=NULL WHERE id=?')
+    .run(seed.organization.seo_title, seed.organization.seo_description, publishedSeoId);
+  parityCandidateWrite.close();
+  const parityCandidate = new Database(draftParityCandidatePath, { readonly: true, fileMustExist: true });
+  const paritySource = new Database(draftParitySourcePath, { readonly: true, fileMustExist: true });
+  try {
+    const differences = [];
+    auditOrganizationSeedPostimage(paritySource, parityCandidate, { seed },
+      { writerSeedSha256: applied.seedSha256 }, privateDirectory, differences);
+    assert.deepEqual(differences, [], 'draft SEO metadata and its own SEO text remain consistent with the writer');
+  } finally {
+    parityCandidate.close();
+    paritySource.close();
+  }
+
   const firstDocument = documents[0];
   await app.db.connection.raw('UPDATE site_documents SET purpose = ? WHERE id = ?', ['unexpected-fixture-purpose', firstDocument.id]);
   const tamperedDb = new Database(databaseFile, { readonly: true, fileMustExist: true });
