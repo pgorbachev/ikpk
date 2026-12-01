@@ -10,11 +10,11 @@ function seed() {
   const signedBytes = Buffer.from('%PDF-signed seed');
   const unsignedBytes = Buffer.from('%PDF-unsigned seed');
   return {
-    source: { signedSha256: digest('signed source'), unsignedSha256: digest('unsigned source') },
+    source: { signedSha256: digest(signedBytes), unsignedSha256: digest(unsignedBytes) },
     documents: [
-      { key: 'offer-signed', name: 'Оферта с печатью', purpose: 'payment_offer_signed', sourceSha256: digest('signed source'), bytes: signedBytes, sha256: digest(signedBytes), originalName: 'offer.pdf', aliases: ['/old/offer.pdf'] },
-      { key: 'offer-unsigned', name: 'Оферта без печати', purpose: 'organization_offer_unsigned', sourceSha256: digest('unsigned source'), bytes: unsignedBytes, sha256: digest(unsignedBytes), originalName: 'offer-unsigned.pdf', aliases: [] },
-      { key: 'privacy-old', name: 'Предыдущая редакция политики', purpose: 'general', sourceSha256: digest('privacy source'), bytes: Buffer.from('%PDF-privacy seed'), sha256: digest('%PDF-privacy seed'), originalName: 'privacy-old.pdf', aliases: [] },
+      { key: 'offer-signed', name: 'Оферта с печатью', purpose: 'payment_offer_signed', sourceSha256: digest(signedBytes), bytes: signedBytes, sha256: digest(signedBytes), originalName: 'offer.pdf', aliases: ['/old/offer.pdf'] },
+      { key: 'offer-unsigned', name: 'Оферта без печати', purpose: 'organization_offer_unsigned', sourceSha256: digest(unsignedBytes), bytes: unsignedBytes, sha256: digest(unsignedBytes), originalName: 'offer-unsigned.pdf', aliases: [] },
+      { key: 'privacy-old', name: 'Предыдущая редакция политики', purpose: 'general', sourceSha256: digest('%PDF-privacy seed'), bytes: Buffer.from('%PDF-privacy seed'), sha256: digest('%PDF-privacy seed'), originalName: 'privacy-old.pdf', aliases: [] },
     ],
     organization: {
       title: 'Сведения', seo_title: 'SEO title', seo_description: 'SEO description',
@@ -81,7 +81,7 @@ test('writes seeded organization and privacy pages, ordered document relations, 
   });
 
   assert.equal(result.status, 'applied');
-  assert.equal(repository.pages.get('svedeniya-ob-obrazovatelnoy-organizatsii').draft.body, '<p>CMS placeholder</p>');
+  assert.equal(repository.pages.get('svedeniya-ob-obrazovatelnoy-organizatsii').draft.body, 'Вводный текст');
   assert.equal(repository.pages.get('svedeniya-ob-obrazovatelnoy-organizatsii').published.body, 'Вводный текст');
   assert.equal(repository.pages.get('politika-konfidencialnosti').draft.show_privacy_previous_edition, true);
   assert.equal(repository.pages.get('politika-konfidencialnosti').published.body, '<h2>Действующий текст</h2>');
@@ -177,10 +177,12 @@ test('rejects identical signed and unsigned source bytes before writes', async (
   const input = seed();
   input.documents[1].bytes = Buffer.from(input.documents[0].bytes);
   input.documents[1].sha256 = input.documents[0].sha256;
+  input.documents[1].sourceSha256 = input.documents[0].sourceSha256;
+  input.source.unsignedSha256 = input.source.signedSha256;
   await assert.rejects(() => applyOrganizationContentSeed(input, {
     repository,
     privateFiles: { async store() { throw new Error('must not store'); } },
-  }), /offer bytes must be different/i);
+  }), /signed and unsigned.*different/i);
   assert.equal(repository.calls.length, 0);
 });
 
