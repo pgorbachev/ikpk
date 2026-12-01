@@ -5774,7 +5774,7 @@ def _capture_migration_pause(root: Path, operation_id: str, source_sha: str, *, 
 
 def _verify_prepared_organization_seed(config: dict[str, Any], artifact: Path, dependencies: Path,
                                        candidate: Path, receipt: Path, operation_id: str,
-                                       seed_dir: Path, seed_sha: str, vault: Path) -> None:
+                                       seed_dir: Path, seed_sha: str, vault: Path) -> dict[str, Any]:
     candidate_digest = sha256_file(candidate)
     result = _run_as_cms(
         config, artifact, [config.get("nodeBinary", "/usr/bin/node"),
@@ -5793,6 +5793,7 @@ def _verify_prepared_organization_seed(config: dict[str, Any], artifact: Path, d
             or proof.get("candidateDatabaseSha256") != candidate_digest
             or sha256_file(candidate) != candidate_digest):
         raise HostFailure("prepared organization seed audit differs from the admitted operation or database")
+    return {key: proof[key] for key in ("passed", "operationId", "seedSha256", "candidateDatabaseSha256")}
 
 
 def _install_migrated_database(config: dict[str, Any], source_root: Path, operation_id: str,
@@ -5914,8 +5915,10 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
         database.close()
     _assert_no_database_handles(candidate)
     if organization_seed:
-        _verify_prepared_organization_seed(config, execution_artifact, dependencies, candidate, receipt,
-                                           operation_id, seed_dir, seed_sha, live.parent / LIVE_DIRECTORY)
+        audit = _verify_prepared_organization_seed(config, execution_artifact, dependencies, candidate, receipt,
+                                                   operation_id, seed_dir, seed_sha, live.parent / LIVE_DIRECTORY)
+        if inherited_cohort is not None:
+            inherited_result["organizationAudit"] = audit
     return candidate, artifact_dir, _cms_payload_sha256(artifact_dir, uploads_root, dependencies)
 
 
@@ -6801,6 +6804,52 @@ def _production_target_projection(snapshot: dict[str, Any], manifest_bytes: byte
             "contentSha256": sha256_file_bytes(json.dumps(content, sort_keys=True, separators=(",", ":")).encode())}
 
 
+def _organization_production_seed(state: RehearsalState, operation_id: str, source_sha: str, candidate: Path,
+                                  receipt: dict[str, Any], admission: dict[str, Any]) -> dict[str, Any]:
+    import sqlite3
+    rows = [r for r in state._operation_rows(operation_id) if r.get("record") == "organization-seed-admitted"]
+    seed = receipt.get("organizationSeed", {}).get("binding", {})
+    handlers = {"organization-content-seed": "data-steps/organization-content-seed.json",
+                "book-seller-normalize": "data-steps/book-seller-normalize.mjs"}
+    steps = [step for step in receipt.get("steps", []) if step.get("handler") in handlers]
+    digest = seed.get("seedSha256")
+    if (len(rows) != 1 or rows[0].get("operationId") != operation_id or rows[0].get("sourceSha") != source_sha
+            or not SHA256_RE.fullmatch(str(digest)) or rows[0].get("seedSha256") != digest
+            or seed.get("operationId") != operation_id or receipt.get("inheritedCohort") is None
+            or [step["handler"] for step in steps] != list(handlers)
+            or any(step.get("id") != step["handler"] + "-v1" or step.get("path") != handlers[step["handler"]]
+                   or (step.get("kind"), step.get("phase")) != ("data", "after-sync")
+                   or not SHA256_RE.fullmatch(str(step.get("sha256"))) for step in steps)):
+        raise HostFailure("production organization seed lacks its admitted operation, manifest or inherited steps")
+    digests = {step["id"]: step["sha256"] for step in steps}
+    expected = {"passed": True, "operationId": operation_id, "seedSha256": digest,
+                "candidateDatabaseSha256": admission["binding"]["candidateDatabaseSha256"]}
+    if admission.get("organizationAudit") != expected:
+        raise HostFailure("production organization seed lacks its protected candidate audit")
+    database = sqlite3.connect(candidate.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        current = database.execute("SELECT step_id,payload_sha256 FROM ikpk_data_migration_history WHERE operation_id=?",
+                                   (operation_id,)).fetchall()
+        sources = database.execute(
+            "SELECT source_snapshot_sha256 FROM ikpk_migration_operations WHERE operation_id=?", (operation_id,)
+        ).fetchall()
+        if sources != [(admission["binding"]["sourceDatabaseSha256"],)]:
+            raise HostFailure("production organization migration ledger differs from the admitted source")
+        slugs = ("svedeniya-ob-obrazovatelnoy-organizatsii", "politika-konfidencialnosti")
+        database.row_factory = sqlite3.Row
+        pages = [dict(row) for row in database.execute(
+            "SELECT slug,id,document_id AS documentId,created_at AS createdAt,updated_at AS updatedAt,"
+            "published_at AS publishedAt FROM pages WHERE published_at IS NOT NULL AND slug IN (?,?) ORDER BY id", slugs)]
+        if len(pages) != 2 or {row["slug"] for row in pages} != set(slugs):
+            raise HostFailure("production organization seed has ambiguous published page identities")
+    finally:
+        database.close()
+    if sorted(current) != sorted(digests.items()):
+        raise HostFailure("production organization seed cannot authorize overlapping migration steps")
+    return {"mode": "organization-content-seed-v1", "audit": expected, "stepDigests": digests,
+            "pageIdentities": pages, "sourceDatabaseSha256": sources[0][0]}
+
+
 def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, operation_id: str,
                                source_sha: str, cms_release: Path, candidate_db: Path,
                                cms_artifact: dict[str, Any], admission: dict[str, Any], *,
@@ -6865,7 +6914,10 @@ def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, op
         raise HostFailure('candidate database differs from approved registry cohort')
     fresh = None
     if config.get("profile") == "production-paired":
-        if receipt.get("inheritedCohort") is None:
+        if ("organizationSeed" in receipt or "organizationAudit" in admission
+                or any(row.get("record") == "organization-seed-admitted" for row in state._operation_rows(operation_id))):
+            fresh = _organization_production_seed(state, operation_id, source_sha, candidate_db, receipt, admission)
+        elif receipt.get("inheritedCohort") is None:
             fresh = _audit_fresh_production_composition(config, state, operation_id, source_sha, candidate_db, admission)
         elif any(step.get("id") in ("student-document-form-v1", "occurrence-start-time-v1")
                  and _content_step_current(candidate_db, operation_id, step["id"]) for step in receipt.get("steps", [])):
@@ -8932,30 +8984,44 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
     if receipt.get("inheritedCohort") is not None:
         if receipt.get("compositionAudit", {}).get("mode") != "inherited-cohort":
             raise HostFailure("inherited production migration lacks its sealed cohort audit")
+        records = [row for row in rows if row.get("record") == "organization-seed-admitted"]
+        has_organization_proof = isinstance(fresh, dict) and fresh.get("mode") == "organization-content-seed-v1"
+        if (bool(records) or "organizationSeed" in receipt) != has_organization_proof:
+            raise HostFailure("selected organization seed lacks its dedicated migration proof")
         if fresh is None:
             return None
-        is_book = fresh.get("mode") == "book-seller-seed-v1"
-        seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
-        expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
-        after_form = fresh.get("mode") == "occurrence-start-time-after-form-v1"
-        with_occurrence = after_form or fresh.get("mode") == "student-form-and-occurrence-start-time-v1"
-        if (with_occurrence != ("occurrenceStartTime" in fresh)
-                or (with_occurrence and not _reviewed_occurrence_ledger(fresh["occurrenceStartTime"]))
-                or not isinstance(seed, dict) or after_form != ("inheritedOperationId" in seed)
-                or (after_form and seed["inheritedOperationId"] in (None, "", operation_id))
-                or fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1",
-                                             "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1")
-                or seed.get("stepId") != expected_step
-                or seed.get("receiptSha256") != intent["receiptSha256"]
-                or seed.get("planSha256") != binding["migrationPlanDigest"]
-                or seed.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
-                or seed.get("candidateDatabaseSha256") != binding["candidateDatabaseSha256"]
-                or not SHA256_RE.fullmatch(str(seed.get("stepSha256", "")))
-                or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))
-                or (not is_book and (not isinstance(seed.get("ledgerResult"), dict)
-                    or type(seed["ledgerResult"].get("updatedRows")) is not int
-                    or seed["ledgerResult"]["updatedRows"] not in (0, 1, 2)))):
-            raise HostFailure("inherited content migration attestation differs from its source, plan, receipt, or candidate")
+        if has_organization_proof:
+            if (len(records) != 1 or records[0].get("operationId") != operation_id or records[0].get("sourceSha") != source_sha
+                    or not SHA256_RE.fullmatch(str(records[0].get("seedSha256")))
+                    or receipt.get("organizationSeed", {}).get("binding", {}).get("seedSha256") != records[0]["seedSha256"]
+                    or fresh.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
+                    or fresh.get("audit") != {"passed": True, "operationId": operation_id,
+                                             "seedSha256": records[0]["seedSha256"],
+                                             "candidateDatabaseSha256": binding["candidateDatabaseSha256"]}):
+                raise HostFailure("organization migration proof differs from the admitted seed and audited database")
+        else:
+            is_book = fresh.get("mode") == "book-seller-seed-v1"
+            seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
+            expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
+            after_form = fresh.get("mode") == "occurrence-start-time-after-form-v1"
+            with_occurrence = after_form or fresh.get("mode") == "student-form-and-occurrence-start-time-v1"
+            if (with_occurrence != ("occurrenceStartTime" in fresh)
+                    or (with_occurrence and not _reviewed_occurrence_ledger(fresh["occurrenceStartTime"]))
+                    or not isinstance(seed, dict) or after_form != ("inheritedOperationId" in seed)
+                    or (after_form and seed["inheritedOperationId"] in (None, "", operation_id))
+                    or fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1",
+                                                 "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1")
+                    or seed.get("stepId") != expected_step
+                    or seed.get("receiptSha256") != intent["receiptSha256"]
+                    or seed.get("planSha256") != binding["migrationPlanDigest"]
+                    or seed.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
+                    or seed.get("candidateDatabaseSha256") != binding["candidateDatabaseSha256"]
+                    or not SHA256_RE.fullmatch(str(seed.get("stepSha256", "")))
+                    or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))
+                    or (not is_book and (not isinstance(seed.get("ledgerResult"), dict)
+                        or type(seed["ledgerResult"].get("updatedRows")) is not int
+                        or seed["ledgerResult"]["updatedRows"] not in (0, 1, 2)))):
+                raise HostFailure("inherited content migration attestation differs from its source, plan, receipt, or candidate")
         if (fresh.get("backupArchiveSha256") != backup["archiveSha256"]
                 or fresh.get("backupDatabaseSha256") != backup["databaseSha256"]
                 or fresh.get("backupMediaManifestSha256") != backup["mediaManifestSha256"]):
@@ -8976,7 +9042,7 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
                 or not isinstance(target, dict)
                 or target != _production_target_projection(projected, capture_bytes,
                     _cohort_file(capture_manifest.with_name("media-manifest.json")))
-                or not isinstance(fresh.get("publicProjection"), dict)):
+                or (not has_organization_proof and not isinstance(fresh.get("publicProjection"), dict))):
             raise HostFailure("inherited migration capture differs from its audited public projection")
         composition = {**fresh, "backupArchiveSha256": backup["archiveSha256"],
             "backupDatabaseSha256": backup["databaseSha256"],
