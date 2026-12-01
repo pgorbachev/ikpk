@@ -599,11 +599,13 @@ export interface SellerDetails {
 }
 
 export function getSellerDetails(): SellerDetails | undefined {
-  const pages = getPages();
+  return getSellerDetailsFromPages(getPages());
+}
+
+export function getSellerDetailsFromPages(pages: readonly Partial<StaticPage>[]): SellerDetails | undefined {
   const books = pages.filter((page) => page.slug === 'knigi-i-uchebnye-materialy' || page.legacy_id === 'knigi-i-uchebnye-materialy');
-  const cooperation = pages.filter((page) => page.slug === 'sotrudnichestvo-s-nami' || page.legacy_id === 'sotrudnichestvo-s-nami');
-  if (books.length > 1 || cooperation.length > 1) throw new Error('Реквизиты продавца неоднозначны в снимке страниц.');
-  return validateSellerRecords([books[0], cooperation[0]].filter((page): page is StaticPage => Boolean(page)));
+  if (books.length > 1) throw new Error('Реквизиты продавца неоднозначны в снимке страниц.');
+  return validateSellerRecords(books);
 }
 
 export function validateSellerRecords(records: readonly Partial<StaticPage>[]): SellerDetails | undefined {

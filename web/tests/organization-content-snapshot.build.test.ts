@@ -294,6 +294,25 @@ describe('публичные страницы из опубликованног�
     expect(page.includes('ИП Редовый продавец') && page.includes('770000000001') && page.includes('320770000000001'), 'реквизиты продавца совпадают с опубликованной записью книг').toBe(true);
   });
 
+  it('uses Books as the sole seller source when Cooperation still has a legacy seller block', () => {
+    const built = build('books-seller-is-canonical', 'ci', true, (value) => {
+      const pages = value.content.types.static_pages as Record<string, unknown>[];
+      const cooperation = pages.find((page) => page.slug === COOPERATION)!;
+      cooperation.seller_name = 'ИП Пилявский Д.С.';
+      cooperation.seller_inn = '781138359556';
+      cooperation.seller_ogrnip = '324784700171664';
+    });
+    for (const slug of [BOOKS, COOPERATION]) {
+      const page = html(built, slug);
+      expect(page).toContain('ИП Редовый продавец');
+      expect(page).toContain('770000000001');
+      expect(page).toContain('320770000000001');
+      expect(page).not.toContain('ИП Пилявский Д.С.');
+      expect(page).not.toContain('781138359556');
+      expect(page).not.toContain('324784700171664');
+    }
+  });
+
   it('публикует актуальный текст политики из CMS, сохраняя обязательные сведения', () => {
     const current = html(enabled, PRIVACY);
     expect(current.includes('Редакция из опубликованного снимка') && current.includes('Битрикс24') && current.includes('57020224') && current.includes('39506315'), 'текст политики и обязательные сведения берутся из публикации').toBe(true);
@@ -306,10 +325,10 @@ describe('публичные страницы из опубликованног�
     })).toThrow();
   });
 
-  it.each(['knigi-i-uchebnye-materialy', 'sotrudnichestvo-s-nami'])('rejects partial seller fields on %s', (slug) => {
-    expect(() => build(`partial-seller-${slug}`, 'ci', true, (snapshot) => {
+  it('rejects partial seller fields on the canonical Books record', () => {
+    expect(() => build('partial-seller-books', 'ci', true, (snapshot) => {
       const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
-      delete pages.find((item) => item.slug === slug)!.seller_ogrnip;
+      delete pages.find((item) => item.slug === BOOKS)!.seller_ogrnip;
     })).toThrow();
   });
 
