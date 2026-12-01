@@ -9114,10 +9114,12 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
                            Path(config["staticReleaseRoot"]))
     if _current_target(Path(config["currentStatic"])) != release.resolve(strict=True):
         raise HostFailure("paired static candidate did not become currentStatic")
+    retired_routes = set()
     if managed_admission and managed_admission.get("managed"):
         _finish_paired_managed_pdf_commit(config, release, digest)
         pdf_state = pdf_session.managed_pdf_state_value()
         _verify_managed_pdf_serving(config, pdf_state["committed"])
+        retired_routes.update(pdf_state["committed"]["retired"])
         state._append({"version": 1, "record": "paired-static-switched", "operationKind": "paired",
                        "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
                        "staticTreeSha256": digest,
@@ -9143,6 +9145,8 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
         media_url = item.get("url") if isinstance(item, dict) else None
         if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
             raise HostFailure("sealed CMS media inventory has an invalid public URL")
+        if media_url in retired_routes:
+            continue
         response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
                         "--max-time", "15", config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")], timeout=20)
         if response.stdout.strip() not in ("200", "304"):
