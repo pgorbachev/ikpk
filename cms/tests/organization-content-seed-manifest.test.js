@@ -32,6 +32,7 @@ function fixture(t) {
 test('reads operation-bound JSON and exact PDF bytes from the fixed admitted layout', (t) => {
   const f = fixture(t);
   const result = readOrganizationSeedManifest({ directory: f.root, expectedSeedSha256: sha(f.bytes), operationId: 'org-seed-fixture-1' });
+  assert.equal(result.operationId, 'org-seed-fixture-1', 'parsed manifest retains the operation ID that was validated against its bytes');
   assert.equal(result.seedSha256, sha(f.bytes));
   assert.equal(result.seed.documents[0].bytes.toString(), f.pdf.toString());
   assert.deepEqual(result.documentDigests, [{ file: `pdfs/${sha(f.pdf)}.pdf`, sha256: sha(f.pdf) }]);
