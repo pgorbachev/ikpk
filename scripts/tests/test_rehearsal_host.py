@@ -4216,9 +4216,12 @@ class StaticMainAdmissionTests(unittest.TestCase):
             config, state, pointer, old, candidate, _foreign = self._committed_static_main_fixture(
                 Path(temporary), old_pdf_url=retired_url, candidate_pdf_url=active_url,
                 old_html=f'<a href="{retired_url}">Старая оферта</a>')
+            managed_state = Path(config["staticReleaseRoot"]).parent / ".managed-pdf-state.json"
+            managed_state_before = managed_state.read_bytes()
             with self.assertRaisesRegex(rehearsal_host.HostFailure, retired_url):
                 rehearsal_host._static_main_recover(config, state, "main-op", rollback_committed=True,
                     operator_name="release-operator", reason="Retained tree links to retired offer")
+            self.assertEqual(managed_state.read_bytes(), managed_state_before)
             self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
             self.assertFalse(any(row.get("record") == "static-main-rollback-intent"
                                  for row in state._operation_rows("main-op")))

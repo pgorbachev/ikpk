@@ -2497,7 +2497,7 @@ def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any]
     old_routes = session.managed_pdf_route_set(old_manifest["active"])
     incompatible = sorted(old_routes.intersection(admission["retired"]))
     if incompatible:
-        raise HostFailure("automatic static-main rollback refused because it would restore retired managed PDF routes: "
+        raise HostFailure("static-main rollback refused because it would restore retired managed PDF routes: "
                           + ", ".join(incompatible))
 
 
@@ -8119,6 +8119,9 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
             old = Path(start["oldStaticPath"]).resolve(strict=True)
             _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
         elif current == candidate_target:
+            if rollback_committed:
+                old = Path(start["oldStaticPath"]).resolve(strict=True)
+                _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old)
             _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
         elif not (rollback_committed or accept_expired_rollback):
             raise HostFailure("static-main recovery refused because currentStatic no longer points to this candidate")
