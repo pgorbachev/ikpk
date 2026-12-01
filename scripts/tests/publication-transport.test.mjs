@@ -43,7 +43,7 @@ function completeJsonLines(contents) {
   return lines.filter(Boolean).map((line) => JSON.parse(line));
 }
 
-function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, body = `${name} charter`, path = 'docs/charter.pdf', alias = '/media/charter-legacy.pdf' } = {}) {
+function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, body = `${name} charter`, path = 'docs/charter.pdf', alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf' } = {}) {
   const sourceDir = join(root, `managed-${name}`);
   mkdirSync(sourceDir, { recursive: true });
   writeFileSync(join(sourceDir, 'index.html'), `<a href="/uploads/signed-offer.pdf">Offer</a>`);
@@ -58,10 +58,12 @@ function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = 
     writeFileSync(join(sourceDir, 'uploads/signed-offer.pdf'), offerBytes);
   }
   const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const active = [{ url: `/${path}`, sha256: wrongPdfDigest ? sha256(Buffer.from('different PDF bytes')) : sha256(pdfBytes), aliases: [alias] },
+    { url: '/uploads/signed-offer.pdf', sha256: sha256(offerBytes), aliases: [] }];
   writeFileSync(join(sourceDir, '.ikpk-managed-pdfs.json'), JSON.stringify({
     version: 1,
-    active: [{ url: `/${path}`, sha256: wrongPdfDigest ? sha256(Buffer.from('different PDF bytes')) : sha256(pdfBytes), aliases: [alias] }],
-    offerUrl: '/uploads/signed-offer.pdf',
+    active,
+    offerUrl,
   }));
   return sourceDir;
 }
@@ -123,16 +125,20 @@ function setup(t, fault = {}) {
 for (const [caseName, optionsForCandidate] of [
   ['wrong digest for active PDF bytes', { wrongPdfDigest: true }],
   ['missing active PDF bytes', { pdf: false }],
-  ['missing signed offer route', { offer: false }],
+  ['missing signed offer route', {}],
 ]) test(`managed PDF admission refuses a sealed candidate with ${caseName} before switching`, options, async (t) => {
   const f = setup(t);
-  const sourceDir = managedSource(f.root, caseName.replaceAll(' ', '-'), optionsForCandidate);
+  const sourceDir = managedSource(f.root, caseName.replaceAll(' ', '-'), caseName === 'missing signed offer route'
+    ? { ...optionsForCandidate, offerUrl: '/uploads/unlisted-signed-offer.pdf' } : optionsForCandidate);
   const operation = managedOperation(f, sourceDir, 'candidate', `managed-${caseName.replaceAll(' ', '-')}`);
-  await assert.rejects(f.transport.withLock(async (session) => {
+  let admissionError;
+  await f.transport.withLock(async (session) => {
     await session.stage({ releaseId: operation.releaseId, sourceDir, expectedDigest: operation.treeDigest });
-    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} });
-  }), /PDF|offer|manifest|document|digest|route/i);
+    try { await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} }); }
+    catch (error) { admissionError = error; }
+  });
   assert.equal(f.active(), 'old', 'candidate refusal must leave the previous tree active');
+  assert.match(admissionError?.message ?? '', /PDF|offer|manifest|document|digest|route/i);
 });
 
 test('confirmed rollback refuses a prior generation whose managed PDF routes were retired by replacement', options, async (t) => {
@@ -141,15 +147,19 @@ test('confirmed rollback refuses a prior generation whose managed PDF routes wer
   const sourceB = managedSource(f.root, 'B', { path: 'docs/charter-b.pdf', alias: '/media/charter-b-legacy.pdf' });
   const operationA = managedOperation(f, sourceA, 'release-a', 'managed-publication-a');
   const operationB = managedOperation(f, sourceB, 'release-b', 'managed-publication-b');
+  let rollbackError;
   await f.transport.withLock(async (session) => {
     await session.stage({ releaseId: operationA.releaseId, sourceDir: sourceA, expectedDigest: operationA.treeDigest });
     await session.activate({ releaseId: operationA.releaseId, operation: operationA, recordIndex: async () => {} });
     await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
     await session.activate({ releaseId: operationB.releaseId, operation: operationB, recordIndex: async () => {} });
-    await assert.rejects(session.rollback({ releaseId: operationA.releaseId, expectedDigest: operationA.treeDigest,
-      operation: { ...operationA, publicationId: 'confirmed-rollback-a' }, recordIndex: async () => {} }), /retired|incompatib|managed|document|route/i);
+    try {
+      await session.rollback({ releaseId: operationA.releaseId, expectedDigest: operationA.treeDigest,
+        operation: { ...operationA, publicationId: 'confirmed-rollback-a' }, recordIndex: async () => {} });
+    } catch (error) { rollbackError = error; }
   });
   assert.equal(f.active(), operationB.releaseId, 'incompatible rollback must preserve the newer generation');
+  assert.match(rollbackError?.message ?? '', /retired|incompatib|managed|document|route/i);
 });
 
 function seedPending(f, overrides = {}) {
