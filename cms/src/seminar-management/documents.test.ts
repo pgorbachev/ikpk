@@ -153,6 +153,38 @@ test('automatic occurrence teacher selection cannot choose a hidden-only seminar
     'hidden-only roster must not be copied into an implicit teacher selection');
 });
 
+test('a pending unhide draft cannot be used for automatic teacher selection', async () => {
+  const { run } = makeStrapi({
+    draft: { teachers: [{ documentId: 'teacher-doc', hidden_from_listings: false }] },
+    teacherRows: [
+      { documentId: 'teacher-doc', hidden_from_listings: false },
+      { documentId: 'teacher-doc', hidden_from_listings: true, publishedAt: '2026-01-01' },
+    ],
+  });
+  const context: Context = {
+    uid: SCHEDULE_ENTRY_UID,
+    action: 'create',
+    params: { status: 'draft', data: { seminar: { documentId } } },
+  };
+  await run(context);
+  assert.equal(Object.hasOwn(context.params.data ?? {}, 'teachers'), false);
+});
+
+test('a legacy detached occurrence cannot acquire a hidden teacher through a draft edit', async () => {
+  const { run } = makeStrapi({
+    entries: [{ documentId: 'detached-draft', seminar: null, teachers: [] }],
+    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
+  });
+  await assert.rejects(() => run({
+    uid: SCHEDULE_ENTRY_UID,
+    action: 'update',
+    params: {
+      documentId: 'detached-draft', status: 'draft',
+      data: { teachers: [{ documentId: 'hidden-teacher' }] },
+    },
+  }), /Скрытого преподавателя нельзя назначить заново/);
+});
+
 test('inverse teacher.seminars cannot add a seminar to a hidden teacher, but removal and unrelated edits remain allowed', async () => {
   const options = {
     teacherDraft: { documentId: 'teacher-doc', hidden_from_listings: true, seminars: [{ documentId: 'seminar-old' }] },
