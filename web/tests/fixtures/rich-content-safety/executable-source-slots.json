@@ -968,11 +968,11 @@
     "identity": "style|body:d38013dcebc69356"
   },
   {
-    "slotId": "src:pages/politika-konfidencialnosti.astro:L240:C1:style",
+    "slotId": "src:pages/politika-konfidencialnosti.astro:L243:C1:style",
     "file": "pages/politika-konfidencialnosti.astro",
     "nodeKind": "element",
-    "locator": "pages/politika-konfidencialnosti.astro:L240:C1:style",
-    "fingerprint": "9aef70c936010bccbf43fbba8623dce0c728dd50b11b7733ad0aa595e621e77c",
+    "locator": "pages/politika-konfidencialnosti.astro:L243:C1:style",
+    "fingerprint": "e1687f6b98a8eeb5ad777d3cc1818b5a40e424ca8ab258830988e26ace1684d5",
     "identity": "style|body:ad25e17eddcb60c3"
   },
   {
