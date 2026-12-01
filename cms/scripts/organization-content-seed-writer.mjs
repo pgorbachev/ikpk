@@ -142,7 +142,7 @@ function pageData(seed, plan, slug, state, documentIds) {
  * details; this function validates provenance, preflights every target, and
  * coordinates a single transactional write.
  */
-export async function applyOrganizationContentSeed(seed, { repository, privateFiles, privateDirectory, maxBytes = MAX_PDF_BYTES } = {}) {
+export async function applyOrganizationContentSeed(seed, { repository, privateFiles, privateDirectory, maxBytes = MAX_PDF_BYTES, onApplied } = {}) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 5 || maxBytes > MAX_PDF_BYTES) fail('private PDF limit is invalid');
   const documents = validate(seed, maxBytes);
   if (!repository || typeof repository.transaction !== 'function' || typeof repository.getPage !== 'function'
@@ -160,7 +160,12 @@ export async function applyOrganizationContentSeed(seed, { repository, privateFi
     const marker = index === 0 ? 'organization_seed_sha256' : 'privacy_seed_sha256';
     return page && ['draft', 'published'].every((state) => page[state]?.[marker] === seedSha256);
   });
-  if (complete) return { status: 'already-applied', seedSha256 };
+  if (complete) {
+    const result = { status: 'already-applied', seedSha256, documentCount: documents.size,
+      documentDigests: [...documents.values()].map(({ key, sha256 }) => ({ key, sha256 })) };
+    if (onApplied) await repository.transaction(transaction => onApplied(transaction, result));
+    return result;
+  }
   const existingDocuments = new Map();
   for (const document of documents.values()) {
     const identity = `organization-seed:${document.key}`;
@@ -193,7 +198,7 @@ export async function applyOrganizationContentSeed(seed, { repository, privateFi
   }
   const createdFiles = [];
   try {
-    return await repository.transaction(async () => {
+    return await repository.transaction(async (transaction) => {
       const currentOrganizationPage = snapshot(await repository.getPage(ORGANIZATION_SLUG));
       const currentPrivacyPage = snapshot(await repository.getPage(PRIVACY_SLUG));
       if (!same(currentOrganizationPage, organizationPage) || !same(currentPrivacyPage, privacyPage)) fail('page state changed after seed preflight');
@@ -258,7 +263,10 @@ export async function applyOrganizationContentSeed(seed, { repository, privateFi
           await repository.savePageState(slug, state, data);
         }
       }
-      return { status: 'applied', seedSha256 };
+      const result = { status: 'applied', seedSha256, documentCount: documents.size,
+        documentDigests: [...documents.values()].map(({ key, sha256 }) => ({ key, sha256 })) };
+      await onApplied?.(transaction, result);
+      return result;
     });
   } catch (error) {
     if (typeof privateFiles.remove === 'function') {

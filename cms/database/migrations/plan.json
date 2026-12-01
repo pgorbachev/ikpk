@@ -539,6 +539,34 @@
       "readback": {
         "kind": "independent-physical-versions-zones-and-ledger"
       }
+    },
+    {
+      "id": "organization-content-seed-v1",
+      "phase": "after-sync",
+      "kind": "data",
+      "handler": "organization-content-seed",
+      "path": "data-steps/organization-content-seed.json",
+      "sha256": "cce69bfbe1af3760410c066fc75934b6d407d3879e869184025546f709c7d8c7",
+      "source": {
+        "strapiVersion": "5.51.2",
+        "schema": {
+          "engine": "sqlite",
+          "requiredTables": [
+            "pages",
+            "site_documents",
+            "site_document_versions"
+          ]
+        }
+      },
+      "preconditions": {
+        "identity": "The operation-bound JSON manifest and every hash-named PDF match independent admission; both page identities and every document target pass seed preflight."
+      },
+      "postconditions": {
+        "data": "Only the two organization pages, identified private document versions, their component links and this operation ledger row are written atomically."
+      },
+      "readback": {
+        "kind": "organization-seed-operation-ledger-and-private-file-hash-readback"
+      }
     }
   ],
   "integrity": {
@@ -548,8 +576,20 @@
         "sha256": "6e66be02dbf9650539f9c0f4dafa79aed4f94689006fbada23a1bef06582612a"
       },
       {
+        "path": "database/migrations/data-steps/occurrence-start-time.mjs",
+        "sha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8"
+      },
+      {
+        "path": "database/migrations/data-steps/organization-content-seed.json",
+        "sha256": "cce69bfbe1af3760410c066fc75934b6d407d3879e869184025546f709c7d8c7"
+      },
+      {
         "path": "database/migrations/data-steps/reviewed-schedule-v2.mjs",
         "sha256": "f12b5297fe54dc5e35faab4a082bda35e0367992f5307cb0ac42269af073c55b"
+      },
+      {
+        "path": "database/migrations/data-steps/student-document-form.mjs",
+        "sha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
       },
       {
         "path": "database/migrations/target-schema/seminar.json",
@@ -561,7 +601,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "0eef1c7b94a5c10e8907e73579e90e3b325623d2012b58c430c998ab67f449be"
+        "sha256": "540f31508accb873cb20d75cbb75a4a424a250b241fc4ac7102af30f34ba900a"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -570,6 +610,10 @@
       {
         "path": "scripts/audit-migration-stage-ledger.mjs",
         "sha256": "da45c499ad2e987cd94656bac85d62264a69825f947835a706885de3597357a1"
+      },
+      {
+        "path": "scripts/audit-occurrence-start-time.mjs",
+        "sha256": "fe4c1d67e3d3159c48b79d24da1cfb6a6b870c0e476d29ce0090c7c9d706d16e"
       },
       {
         "path": "scripts/audit-schedule-business-rules-v2.mjs",
@@ -628,8 +672,20 @@
         "sha256": "b316c88986bf08585abb4107b77d1a6bfd6b4dcb15cfdda06796cb5d8f5ca875"
       },
       {
+        "path": "scripts/organization-content-seed-manifest.mjs",
+        "sha256": "4d09e02ca513834b678750f1c47cc507248ecddf98db7fddc051fb93dfac8e99"
+      },
+      {
+        "path": "scripts/organization-content-seed-strapi.mjs",
+        "sha256": "6af9c19f05a8efbbb25462908e69b1f511ab7a32b41a05665e36ecf1abe6e5ef"
+      },
+      {
+        "path": "scripts/organization-content-seed-writer.mjs",
+        "sha256": "058ba957b6490605fd129bdf1e85698bf7fdc8a11c62bf288f7439502e582865"
+      },
+      {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "873065a2c9579df37e8a706d0264695e56442b188beeada0992adf1381059920"
+        "sha256": "1d0fd7d489f7503b85c8378dbd41cdad74ebb35f3389f019b627429fbc43de8b"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",
@@ -646,18 +702,6 @@
       {
         "path": "src/lib/demo193-source-empty-fields.json",
         "sha256": "b6a46a6138157cb77be55ecfbe8b05e962e827be6fc807fc8a34ded92e3916f5"
-      },
-      {
-        "path": "database/migrations/data-steps/student-document-form.mjs",
-        "sha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
-      },
-      {
-        "path": "database/migrations/data-steps/occurrence-start-time.mjs",
-        "sha256": "a571c7707ffff56151f3b2b4a458827b7c5a35a98498b7276564fb182c43cbe8"
-      },
-      {
-        "path": "scripts/audit-occurrence-start-time.mjs",
-        "sha256": "fe4c1d67e3d3159c48b79d24da1cfb6a6b870c0e476d29ce0090c7c9d706d16e"
       }
     ]
   }

@@ -23,6 +23,10 @@ const PHONE_LABELS = {
 };
 const STUDENT_FORM_FIELD = 'student_document_form_url';
 const STUDENT_FORM_LABEL = 'Ссылка на форму заполнения документов';
+const ORGANIZATION_SEED_PAGE_COLUMNS = [
+  { name: 'organization_seed_sha256', type: 'varchar(255)' },
+  { name: 'privacy_seed_sha256', type: 'varchar(255)' },
+];
 const ARTICLE_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::article.article';
 const SEO_COMPONENT_CONFIG_KEY = 'plugin_content_manager_configuration_components::shared.seo';
 const COURSE_GROUP_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::course-group.course-group';
@@ -285,6 +289,11 @@ function expectedColumns(sourceColumns, table, knownTransforms) {
   if (table === 'pages' && knownTransforms.studentDocumentForm && !columns.some(({ name }) => name === 'student_document_form_url')) {
     columns.push({ name: 'student_document_form_url', type: 'varchar(255)', notnull: 0, defaultValue: null, pk: 0 });
   }
+  if (table === 'pages' && knownTransforms.organizationSeed) {
+    for (const column of ORGANIZATION_SEED_PAGE_COLUMNS) {
+      if (!columns.some(({ name }) => name === column.name)) columns.push({ ...column, notnull: 0, defaultValue: null, pk: 0 });
+    }
+  }
   return columns;
 }
 function normalizeAddedTableDefinition(definition, table, column) {
@@ -295,7 +304,7 @@ function normalizeAddedTableDefinition(definition, table, column) {
   return { ...definition, sql: normalized };
 }
 function deriveKnownTransforms(sourceDb, plan, receipt) {
-  const transforms = { nativeRename: false, nativeRenameTables: new Set(), classification: null, documentsState: null, studentDocumentForm: null, nativeSteps: [] };
+  const transforms = { nativeRename: false, nativeRenameTables: new Set(), classification: null, documentsState: null, studentDocumentForm: null, organizationSeed: null, nativeSteps: [] };
   for (const step of plan.steps) {
     if (step.kind === 'strapi-native' && step.id === '2026.09.21T00.00.00.rename-status-columns'
       && step.path === '2026.09.21T00.00.00.rename-status-columns.js'
@@ -368,6 +377,16 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
       const recorded = tableNames(sourceDb).includes('ikpk_data_migration_history') &&
         sourceDb.prepare('SELECT 1 FROM ikpk_data_migration_history WHERE step_id=? AND payload_sha256=?').get(step.id, step.sha256);
       transforms.occurrence = inspectOccurrenceSource(sourceDb, recorded);
+    } else if (step.kind === 'data' && step.id === 'organization-content-seed-v1'
+      && step.handler === 'organization-content-seed' && step.path === 'data-steps/organization-content-seed.json') {
+      const binding = receipt?.organizationSeed?.binding;
+      if (!binding || binding.operationId !== receipt.operationId || !HASH.test(binding.seedSha256 ?? '')
+          || !Array.isArray(binding.documents) || !binding.documents.length
+          || binding.documents.some((item) => !item || item.file !== `pdfs/${item.sha256}.pdf` || !HASH.test(item.sha256 ?? ''))
+          || !binding.evidence || Object.values(binding.evidence).some(value => !HASH.test(value ?? ''))) {
+        throw new Error('organization seed audit receipt is missing exact operation, evidence, or document digest binding');
+      }
+      transforms.organizationSeed = binding;
     } else if (step.kind === 'data' && step.id === 'book-seller-page-v1' && step.handler === 'book-seller'
       && step.path === 'data-steps/book-seller.mjs') {
       const names = new Set(tableNames(sourceDb));
@@ -456,6 +475,14 @@ function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidate
   if (sourceTable === 'pages' && transforms.studentDocumentForm) {
     for (const row of rows) {
       row.student_document_form_url ??= row.slug === 'oplata' && transforms.studentDocumentForm.pending ? STUDENT_DOCUMENT_FORM_URL : null;
+    }
+  }
+  if (sourceTable === 'pages' && transforms.organizationSeed) {
+    for (const row of rows) {
+      row.organization_seed_sha256 ??= null;
+      row.privacy_seed_sha256 ??= null;
+      if (row.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii') row.organization_seed_sha256 = transforms.organizationSeed.seedSha256;
+      if (row.slug === 'politika-konfidencialnosti') row.privacy_seed_sha256 = transforms.organizationSeed.seedSha256;
     }
   }
   if (transforms.bookSeller?.pending && ['pages', 'components_shared_seos', 'pages_cmps'].includes(sourceTable)) {
@@ -1389,6 +1416,10 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
       ? { updatedRows: transforms.classification.changes.reduce((sum, person) => sum + person.rows.length, 0), noops: transforms.classification.noops.length }
       : step.handler === 'normalize-documents-state' && transforms.documentsState
         ? { updatedRows: transforms.documentsState.candidateRows.length, logicalDocuments: transforms.documentsState.logicalDocuments }
+        : step.handler === 'organization-content-seed' && transforms.organizationSeed && receipt.organizationSeed?.effects
+          ? { ...receipt.organizationSeed.effects, operationId: receipt.operationId,
+            seedManifestSha256: transforms.organizationSeed.seedSha256,
+            evidence: transforms.organizationSeed.evidence, documents: transforms.organizationSeed.documents }
         : null;
     const validHistoricalResult = step.handler === 'occurrence-start-time' ? json(result) === json(expectedResult)
       : step.handler === 'site-phones' || step.handler === 'student-document-form' ? Number.isInteger(result?.updatedRows) && result.updatedRows >= 0 && result.updatedRows <= 2
@@ -1397,6 +1428,8 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
         && result.updatedRows + result.noops <= 24
       : step.handler === 'normalize-documents-state'
         ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.logicalDocuments) && result.logicalDocuments >= 0
+        : step.handler === 'organization-content-seed'
+          ? json(result) === json(expectedResult)
         : step.handler === 'book-seller'
           ? Number(result?.createdPages) === 0 && Number(result?.createdSeoComponents) === 0 && Number(result?.createdPageLinks) === 0
             || Number(result?.createdPages) === 2 && Number(result?.createdSeoComponents) === 2 && Number(result?.createdPageLinks) === 2
@@ -1470,7 +1503,12 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     } catch { /* An unverified schema cannot authorize the exception. */ }
   }
   const identity = ({ id, phase, kind, handler, path, sha256 }) => [id, phase, kind, handler ?? null, path, sha256];
-  const exactSteps=json(plan.steps.map(identity))===json(manifest.steps?.map(identity));
+  const optionalSeed = (manifest.steps ?? []).find(step => step.id === 'organization-content-seed-v1'
+    && step.kind === 'data' && step.handler === 'organization-content-seed'
+    && step.path === 'data-steps/organization-content-seed.json');
+  const manifestSteps = !receipt.organizationSeed?.binding && optionalSeed
+    ? manifest.steps.filter(step => step !== optionalSeed) : manifest.steps;
+  const exactSteps=json(plan.steps.map(identity))===json(manifestSteps?.map(identity));
   const manifestVersions=(manifest.steps??[]).filter(step=>step.handler==='reviewed-schedule');
   const resolvedVersions=plan.steps.filter(step=>step.handler==='reviewed-schedule');
   const occurrencePair=manifestVersions.length===2 &&
@@ -1479,7 +1517,7 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     manifestVersions.some(step=>step.id==='seminar-occurrence-model-v2');
   const selectedOccurrence=resolvedVersions.length===1 && manifestVersions.some(step=>json(identity(step))===json(identity(resolvedVersions[0])));
   const sameOtherSteps=json(plan.steps.filter(step=>step.handler!=='reviewed-schedule').map(identity))===
-    json(manifest.steps?.filter(step=>step.handler!=='reviewed-schedule').map(identity));
+    json(manifestSteps?.filter(step=>step.handler!=='reviewed-schedule').map(identity));
   if (!exactSteps && !(occurrencePair && selectedOccurrence && sameOtherSteps)) throw new Error('resolved plan steps differ from the hash-bound manifest');
   if (json(receipt?.steps?.map(identity)) !== json(plan.steps.map(identity))) throw new Error('receipt steps differ from the hash-bound plan');
   if (!receipt || receipt.sourceDbPath !== sourceDbPath || receipt.candidateDbPath !== candidateDbPath) throw new Error('audit paths do not match the durable operation receipt');
@@ -1547,6 +1585,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const formAddition = table === 'pages' && transforms.studentDocumentForm
         && !before.some(({ name }) => name === STUDENT_FORM_FIELD)
         ? { name: STUDENT_FORM_FIELD, type: 'varchar(255)' } : null;
+      const organizationSeedAdditions = table === 'pages' && transforms.organizationSeed
+        ? ORGANIZATION_SEED_PAGE_COLUMNS.filter(({ name }) => !before.some((column) => column.name === name)
+          && after.some((column) => column.name === name)) : [];
+      expected.push(...organizationSeedAdditions.map(column => ({ ...column, notnull: 0, defaultValue: null, pk: 0 })));
       const bookPageAdditions = table === 'pages' && transforms.bookSeller
         ? BOOK_PAGE_SUCCESSOR_ADDITIONS.filter(({ name }) => !before.some((column) => column.name === name)
           && after.some((column) => column.name === name)) : [];
@@ -1582,6 +1624,8 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       for (const column of [...phoneAdditions, ...occurrenceColumns]) {
         afterRelations.definitions = afterRelations.definitions.map(item => normalizeAddedTableDefinition(item, table, column));
       }
+      for (const column of organizationSeedAdditions) afterRelations.definitions = afterRelations.definitions
+        .map(item => normalizeAddedTableDefinition(item, table, column));
       if (formAddition) afterRelations.definitions = afterRelations.definitions
         .map(item => normalizeAddedTableDefinition(item, table, formAddition));
       for (const column of bookPageAdditions) afterRelations.definitions = afterRelations.definitions
@@ -1614,6 +1658,7 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const expectedNames = new Set(expectedColumns(before, table, transforms).map(({ name }) => name));
       const rename = KNOWN_RENAMES.get(table);
       const changed = (table === 'pages' && (transforms.sitePhones || transforms.studentDocumentForm || transforms.bookSeller))
+        || (table === 'pages' && transforms.organizationSeed)
         || (transforms.bookSeller && ['components_shared_seos', 'pages_cmps'].includes(table))
         || (transforms.classification && table === 'teachers')
         || (transforms.documentsState && table === 'seminars')

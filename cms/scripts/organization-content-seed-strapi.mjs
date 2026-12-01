@@ -46,7 +46,7 @@ export function createOrganizationSeedRepository(strapi) {
 
   return {
     async transaction(operation) {
-      return strapi.db.transaction(operation);
+      return strapi.db.transaction(({ trx }) => operation(trx));
     },
     async getPage(slug) {
       const [draft, published] = await Promise.all([
@@ -149,6 +149,7 @@ export async function applyOrganizationContentSeedToStrapi(seed, {
   privateDirectory,
   privateFiles,
   maxBytes,
+  onApplied,
 } = {}) {
   if (!strapi) fail('a loaded Strapi application is required');
   if (typeof privateDirectory !== 'string' || !privateDirectory) fail('an explicit private PDF directory is required');
@@ -158,8 +159,50 @@ export async function applyOrganizationContentSeedToStrapi(seed, {
     repository,
     privateFiles: files,
     privateDirectory,
+    ...(typeof onApplied === 'function' ? { onApplied } : {}),
     ...(maxBytes === undefined ? {} : { maxBytes }),
   }));
+}
+
+/** Use and remove a full-access key that exists only in the fenced candidate database. */
+export async function applyOrganizationContentSeedWithTemporaryToken(seed, {
+  strapi, privateDirectory, privateFiles, maxBytes, operationId, onApplied,
+} = {}) {
+  if (!strapi || typeof operationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(operationId)) {
+    fail('a loaded candidate and stable operationId are required');
+  }
+  const tokens = strapi.service('admin::api-token');
+  const token = await tokens.create({
+    name: `ikpk-org-seed-${operationId}`,
+    description: 'Short-lived key for one fenced organization seed migration',
+    type: 'full-access',
+    kind: 'content-api',
+    lifespan: null,
+  });
+  if (!Number.isInteger(token?.id)) {
+    fail('candidate Strapi did not create an identifiable temporary full-access token');
+  }
+  if (typeof token.accessKey !== 'string' || !token.accessKey) {
+    await strapi.db.query('admin::api-token').delete({ where: { id: token.id } });
+    fail('candidate Strapi did not return the temporary full-access key');
+  }
+  let result, applyError;
+  try {
+    result = await applyOrganizationContentSeedToStrapi(seed, {
+      strapi, fullAccessToken: token.accessKey, privateDirectory, privateFiles, maxBytes, onApplied,
+    });
+  } catch (error) {
+    applyError = error;
+  }
+  try { await strapi.db.query('admin::api-token').delete({ where: { id: token.id } }); }
+  catch (cleanupError) {
+    const failure = new AggregateError(applyError ? [applyError, cleanupError] : [cleanupError],
+      'organization seed candidate token cleanup failed');
+    failure.code = 'IKPK_ORGANIZATION_SEED_TOKEN_CLEANUP_FAILED';
+    throw failure;
+  }
+  if (applyError) throw applyError;
+  return result;
 }
 
 /** Resolve the requested module, then apply only its explicit default seed. */
