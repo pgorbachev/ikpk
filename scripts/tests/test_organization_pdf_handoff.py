@@ -240,6 +240,22 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
             rehearsal_host._prepare_managed_upload_locations(config, manifest)
         self.assertEqual(calls, ['old workers', ['nginx', '-T'], ['nginx', '-t'], ['reload', 'nginx.service'], {101}])
 
+    def test_rejects_adopting_an_untracked_raw_media_route_after_first_managed_release(self):
+        active, _, _ = self.candidate(132)
+        self.switch(active, 'releases/legacy-static')
+        candidate, _, pdf = self.candidate(133)
+        raw = '/uploads/newly-managed.pdf'
+        file = candidate / raw.removeprefix('/')
+        file.parent.mkdir()
+        file.write_bytes(pdf)
+        path = candidate / '.ikpk-managed-pdfs.json'
+        manifest = json.loads(path.read_bytes())
+        manifest['active'][0]['aliases'].append(raw)
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(rehearsal_host.HostFailure, 'new raw PDF routes'):
+            self.switch(candidate, 'releases/' + active.name)
+        self.assertEqual(self.current.resolve(), self.release_root / active.name)
+
     def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
         committed = {
             'active': [{'url': '/documents/site/version.pdf', 'aliases': ['/uploads/legacy.pdf', '/media/uploads/legacy.pdf']}],
