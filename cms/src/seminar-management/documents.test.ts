@@ -114,7 +114,7 @@ test('draft rich-text update accepts unchanged migration fields in a full-form p
     'unchanged protected fields are not sent to persistence');
 });
 
-test('a direct new assignment of a hidden teacher is rejected by the CMS middleware', async () => {
+test('a direct new assignment of a published-only hidden teacher is rejected by the CMS middleware', async () => {
   const { run } = makeStrapi({
     draft: {
       teachers: [
@@ -122,7 +122,7 @@ test('a direct new assignment of a hidden teacher is rejected by the CMS middlew
         { documentId: 'hidden-teacher', hidden_from_listings: true },
       ],
     },
-    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
+    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true, publishedAt: '2026-01-01' }],
   });
 
   await assert.rejects(() => run({
@@ -136,6 +136,21 @@ test('a direct new assignment of a hidden teacher is rejected by the CMS middlew
       },
     },
   }), /скрыт|назнач|преподав/i);
+});
+
+test('automatic occurrence teacher selection cannot choose a hidden-only seminar teacher', async () => {
+  const { run } = makeStrapi({
+    draft: { teachers: [{ documentId: 'hidden-teacher', hidden_from_listings: true }] },
+    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
+  });
+  const context: Context = {
+    uid: SCHEDULE_ENTRY_UID,
+    action: 'create',
+    params: { status: 'draft', data: { seminar: { documentId } } },
+  };
+  await run(context);
+  assert.equal(Object.hasOwn(context.params.data ?? {}, 'teachers'), false,
+    'hidden-only roster must not be copied into an implicit teacher selection');
 });
 
 test('inverse teacher.seminars cannot add a seminar to a hidden teacher, but removal and unrelated edits remain allowed', async () => {
