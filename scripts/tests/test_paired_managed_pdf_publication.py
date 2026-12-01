@@ -154,7 +154,7 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
         capture.mkdir(parents=True)
         (capture / "manifest.json").write_text("{}")
         (capture / "media-manifest.json").write_text(json.dumps({
-            "media": [{"url": "/uploads/image.jpg"}],
+            "media": [{"url": "/uploads/image.jpg"}, {"url": old_url}],
         }))
         (source / "web/.snapshot").mkdir(parents=True)
         (source / "web/.snapshot/snapshot.json").write_text('{"snapshotId":"snap:test"}')
@@ -222,7 +222,7 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
              patch.object(rehearsal_host, "_cms_payload_sha256", return_value="9" * 64), \
              patch.object(rehearsal_host, "_served_release_matches", return_value={"snapshotId": "snap:test"}), \
              patch.object(rehearsal_host, "_verify_managed_pdf_serving", side_effect=verify_pdf) as probe, \
-             patch.object(rehearsal_host, "run", return_value=type("Result", (), {"stdout": "200", "returncode": 0})()), \
+             patch.object(rehearsal_host, "run", return_value=type("Result", (), {"stdout": "200", "returncode": 0})()) as run, \
              patch.object(rehearsal_host, "_reopen"):
             result = rehearsal_host._static_publish(config, State(), rehearsal_host.argparse.Namespace(
                 operation_id=operation_id, source_sha=source_sha, browser_digest=digest))
@@ -230,6 +230,9 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
         self.assertEqual(result["phase"], "committed")
         self.assertEqual(self.current.resolve(), candidate.resolve())
         probe.assert_called_once()
+        raw_media_probes = [call.args[0][-1] for call in run.call_args_list if call.args[0][0] == "/usr/bin/curl"]
+        self.assertIn("https://ikpk.su/uploads/image.jpg", raw_media_probes)
+        self.assertNotIn("https://ikpk.su" + old_url, raw_media_probes)
         committed = session.managed_pdf_state_value()["committed"]
         self.assertEqual(committed["active"][0]["url"], new_url)
         self.assertEqual(committed["retired"], [old_url])
