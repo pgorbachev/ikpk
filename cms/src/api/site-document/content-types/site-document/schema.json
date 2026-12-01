@@ -1,0 +1,36 @@
+{
+  "kind": "collectionType",
+  "collectionName": "site_documents",
+  "info": {
+    "singularName": "site-document",
+    "pluralName": "site-documents",
+    "displayName": "Site document",
+    "description": "Служебная карточка документа; публичной выдачи и редакторского доступа нет"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "name": { "type": "string", "required": true },
+    "purpose": {
+      "type": "enumeration",
+      "enum": ["payment_offer_signed", "organization_offer_unsigned", "general"],
+      "required": true
+    },
+    "description": { "type": "text" },
+    "migration_identity": { "type": "string", "unique": true, "private": true },
+    "versions": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::site-document-version.site-document-version",
+      "mappedBy": "document"
+    },
+    "active_version": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::site-document-version.site-document-version"
+    }
+  }
+}

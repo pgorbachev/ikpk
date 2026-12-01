@@ -9,8 +9,10 @@ const DOCUMENT_ID = createHash('sha256').update('ikpk:book-seller-page:v1').dige
 const CREATED_AT = 1795766400000;
 const PUBLISHED_AT = CREATED_AT + 1;
 
+const PAGE_COLUMNS = ['id', 'document_id', 'title', 'slug', 'body', 'legacy_id', 'center_phone', 'manager_phone', 'student_document_form_url', 'created_at', 'updated_at', 'published_at', 'created_by_id', 'updated_by_id', 'locale'];
+const SUCCESSOR_PAGE_COLUMNS = ['seller_name', 'seller_inn', 'seller_ogrnip', 'show_privacy_previous_edition', 'organization_anchor_history'];
 const EXPECTED_COLUMNS = {
-  pages: ['id', 'document_id', 'title', 'slug', 'body', 'legacy_id', 'center_phone', 'manager_phone', 'student_document_form_url', 'created_at', 'updated_at', 'published_at', 'created_by_id', 'updated_by_id', 'locale'],
+  pages: PAGE_COLUMNS,
   components_shared_seos: ['id', 'seo_title', 'seo_description', 'noindex'],
   pages_cmps: ['id', 'entity_id', 'cmp_id', 'component_type', 'field', 'order'],
 };
@@ -70,7 +72,8 @@ export function apply(db, { onApplied } = {}) {
   for (const [table, expected] of Object.entries(EXPECTED_COLUMNS)) {
     const columns = db.prepare(`PRAGMA table_xinfo("${table}")`).all();
     const found = columns.map(({ name }) => name);
-    if (!exactColumnSet(found, expected) || columns.some(({ hidden }) => hidden !== 0)) {
+    const supportedSchemas = table === 'pages' ? [expected, [...expected, ...SUCCESSOR_PAGE_COLUMNS]] : [expected];
+    if (!supportedSchemas.some((schema) => exactColumnSet(found, schema)) || columns.some(({ hidden }) => hidden !== 0)) {
       fail(`unsupported Strapi postimage schema for ${table}`);
     }
   }

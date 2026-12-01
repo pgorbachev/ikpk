@@ -13,6 +13,8 @@ site_build_archive() {
     scripts/lib/seal-staging193-capture.mjs \
     scripts/lib/staging193-capture-bundle.mjs \
     scripts/lib/server-capture-sqlite.mjs \
+    scripts/lib/private_document_files.py \
+    scripts/publication-launcher.mjs \
     fixtures/content-snapshot/collapsible_panels.json \
     fixtures/content-snapshot/url_map.csv
 }

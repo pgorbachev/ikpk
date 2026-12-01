@@ -1,3 +1,4 @@
+import { checkBookSellerDetails } from '../../../cms/src/lib/book-seller.ts';
 import { siteContactPhones } from './site-contact-phones';
 import { resolveSeminar } from './seminar-identity';
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,15 +33,16 @@ function panelsFor(path?: string): Record<string, string> | undefined {
  */
 export function cleanBodyHtml(
   html: string,
-  pathOrSource?: string | { type: string; id: string; path?: string },
+  pathOrSource?: string | { type: string; id: string; path?: string; includeLegacyPanels?: boolean },
   legacyCtaHref?: string,
 ): SafeRichHtml {
   const source = typeof pathOrSource === 'object' && pathOrSource
     ? pathOrSource
     : { type: 'page', id: pathOrSource ?? 'unknown', path: pathOrSource };
   const path = source.path ?? (typeof pathOrSource === 'string' ? pathOrSource : undefined);
+  const includeLegacyPanels = typeof pathOrSource !== 'object' || pathOrSource === null || pathOrSource.includeLegacyPanels !== false;
   return cleanHtml(html, {
-    panels: panelsFor(path),
+    panels: includeLegacyPanels ? panelsFor(path) : undefined,
     organizationPhones: path?.replace(/\/+$/, '') === '/svedeniya-ob-obrazovatelnoy-organizatsii'
       ? siteContactPhones(getPages()) : undefined,
     legacyCtaHref,
@@ -58,7 +60,7 @@ type SnapshotFile = {
   fingerprint?: string;
   snapshotId?: string;
   origin?: { url?: string };
-  content: { types: Record<string, unknown> };
+  content: { types: Record<string, unknown>; site_documents?: unknown };
 };
 
 let _snapshot: SnapshotFile | null = null;
@@ -262,6 +264,7 @@ export interface Teacher {
   bio_html: string;
   bio_text: string;
   photo: string;
+  hidden_from_listings?: boolean;
   /** Порядок с живого сайта (priority); отсутствует у записей, снятых с сайта. */
   order?: number;
 }
@@ -289,7 +292,7 @@ export function groupTeachersByTrait(teachers: readonly Teacher[]): Record<Perso
 }
 
 export function pedagogicalStaff(teachers: readonly Teacher[]): Teacher[] {
-  return teachers.filter((teacher) => teacher.trait === 'teacher');
+  return teachers.filter((teacher) => teacher.trait === 'teacher' && teacher.hidden_from_listings !== true);
 }
 
 export interface Article {
@@ -380,6 +383,31 @@ export interface StaticPage {
   seo_description: string;
   body_html: string;
   body_text: string;
+  organization_sections?: OrganizationSection[];
+  seller_name?: string | null;
+  seller_inn?: string | null;
+  seller_ogrnip?: string | null;
+  show_privacy_previous_edition?: boolean;
+  privacy_previous_edition?: { title?: string; url?: string } | null;
+}
+
+export interface OrganizationSection {
+  anchor: string;
+  legacy_anchor?: string | null;
+  title: string;
+  visible: boolean;
+  kind: 'basic' | 'education' | 'pedagogical_staff' | 'content' | string;
+  details?: { label: string; value: string; phone_source?: 'center' | 'center_and_manager' }[];
+  programs?: { name: string; duration?: string; format?: string }[];
+  body_html?: string;
+  documents?: { title: string; url: string }[];
+}
+
+export interface SiteDocument {
+  id?: string;
+  title: string;
+  purpose: string;
+  url: string;
 }
 
 // ---------- Data accessors ----------
@@ -442,11 +470,7 @@ export function getTeacher(slug: string): Teacher | undefined {
   return getTeachers().find((t) => t.slug === slug);
 }
 
-export function teacherPageHref(teacher: Pick<Teacher, 'slug' | 'institute_legacy_id'> | undefined): string | null {
-  return teacher?.institute_legacy_id && teacher.slug
-    ? `/${teacher.institute_legacy_id}/prepodavatel/${teacher.slug}`
-    : null;
-}
+export { teacherPageHref } from './teacher-page-href.ts';
 
 /** Resolve a teacher ref without guessing from a potentially shared display name. */
 export function resolveTeacherReference(
@@ -525,6 +549,135 @@ export function getPages(): StaticPage[] {
 
 export function getPage(slug: string): StaticPage | undefined {
   return getPages().find((p) => p.slug === slug);
+}
+
+export function getVisibleTeachers(instituteSlug?: string): Teacher[] {
+  return getTeachers(instituteSlug).filter((teacher) => teacher.hidden_from_listings !== true);
+}
+
+export function getSiteDocuments(): SiteDocument[] | undefined {
+  return validateSiteDocumentCollection(loadSnapshot().content.site_documents);
+}
+
+export function validateSiteDocumentCollection(documents: unknown): SiteDocument[] | undefined {
+  if (documents === undefined) return undefined;
+  if (!Array.isArray(documents)) throw new Error('В снимке content.site_documents должен быть списком документов.');
+  return documents.map((document, index) => {
+    if (!document || typeof document !== 'object') throw new Error(`content.site_documents[${index}] имеет неверный формат.`);
+    const item = document as Partial<SiteDocument>;
+    if (typeof item.title !== 'string' || !item.title.trim() || typeof item.purpose !== 'string' || !item.purpose.trim()) {
+      throw new Error(`content.site_documents[${index}] должен содержать название и назначение.`);
+    }
+    if (item.id !== undefined && (typeof item.id !== 'string' || !item.id.trim())) {
+      throw new Error(`content.site_documents[${index}] содержит неверный id.`);
+    }
+    const url = managedPdfHref(item.url, `content.site_documents[${index}]`);
+    return { ...item, title: item.title, purpose: item.purpose, url } as SiteDocument;
+  });
+}
+
+export function getSiteDocumentHref(purpose: string): string | undefined {
+  return selectSiteDocumentHref(getSiteDocuments(), purpose);
+}
+
+export function selectSiteDocumentHref(documents: readonly SiteDocument[] | undefined, purpose: string): string | undefined {
+  if (!documents) return undefined;
+  const matches = documents.filter((document) => document.purpose === purpose);
+  if (matches.length > 1) throw new Error(`В снимке несколько документов назначения ${purpose}.`);
+  return matches[0]?.url;
+}
+
+const SELLER_FIELDS = ['seller_name', 'seller_inn', 'seller_ogrnip'] as const;
+
+export interface SellerDetails {
+  seller_name: string;
+  seller_inn: string;
+  seller_ogrnip: string;
+}
+
+export function getSellerDetails(): SellerDetails | undefined {
+  return getSellerDetailsFromPages(getPages());
+}
+
+export function getSellerDetailsFromPages(pages: readonly Partial<StaticPage>[]): SellerDetails | undefined {
+  const books = pages.filter((page) => page.slug === 'knigi-i-uchebnye-materialy' || page.legacy_id === 'knigi-i-uchebnye-materialy');
+  if (books.length > 1) throw new Error('Реквизиты продавца неоднозначны в снимке страниц.');
+  return validateSellerRecords(books);
+}
+
+export function validateSellerRecords(records: readonly Partial<StaticPage>[]): SellerDetails | undefined {
+  const managedRecords = records.filter((page) => SELLER_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(page, field)));
+  if (managedRecords.length === 0) return undefined;
+  const details = managedRecords.map((page) => {
+    const error = checkBookSellerDetails(page.seller_name, page.seller_inn, page.seller_ogrnip);
+    if (error) throw new Error(error);
+    return { seller_name: page.seller_name!.trim(), seller_inn: page.seller_inn?.trim() ?? '',
+      seller_ogrnip: page.seller_ogrnip?.trim() ?? '' };
+  });
+  if (details.some((item) => item.seller_name !== details[0].seller_name || item.seller_inn !== details[0].seller_inn || item.seller_ogrnip !== details[0].seller_ogrnip)) {
+    throw new Error('Реквизиты продавца на страницах книг и сотрудничества различаются.');
+  }
+  return details[0];
+}
+
+export function hasManagedContentPayload(): boolean {
+  const pages = getPages();
+  const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+  return own(loadSnapshot().content, 'site_documents') || pages.some((page) => (
+    page.slug === 'politika-konfidencialnosti' ||
+    (page.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' && own(page, 'organization_sections')) ||
+    SELLER_FIELDS.some((field) => own(page, field))
+  ));
+}
+
+export function getOrganizationSections(): OrganizationSection[] | undefined {
+  const page = getPage('svedeniya-ob-obrazovatelnoy-organizatsii');
+  if (!page || !Object.prototype.hasOwnProperty.call(page, 'organization_sections')) return undefined;
+  if (!Array.isArray(page.organization_sections)) throw new Error('organization_sections должен быть списком разделов.');
+  return page.organization_sections.map((section, index) => {
+    if (!section || typeof section !== 'object' || typeof section.anchor !== 'string' || !section.anchor.trim() ||
+        typeof section.title !== 'string' || !section.title.trim() || typeof section.visible !== 'boolean' ||
+        typeof section.kind !== 'string' || !section.kind.trim()) {
+      throw new Error(`organization_sections[${index}] имеет неверный формат.`);
+    }
+    for (const detail of section.details ?? []) {
+      if (detail.phone_source !== undefined &&
+          (section.kind !== 'basic' || !['center', 'center_and_manager'].includes(detail.phone_source))) {
+        throw new Error(`organization_sections[${index}].details имеет неизвестный phone_source.`);
+      }
+    }
+    return section;
+  });
+}
+
+function hasUnsafePdfPathCharacters(path: string): boolean {
+  return /[\\?#]/.test(path) || [...path].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+
+export function managedPdfHref(value: unknown, context: string): string {
+  if (typeof value !== 'string' || value !== value.trim() || !value.startsWith('/') || value.startsWith('//') ||
+      hasUnsafePdfPathCharacters(value) || /%(?:2f|5c|00|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
+      value.split('/').some((part) => part === '.' || part === '..')) {
+    throw new Error(`${context}: нужен безопасный origin-relative адрес PDF.`);
+  }
+  let url: URL;
+  let decodedPath: string;
+  try {
+    url = new URL(value, 'https://ikpk.su');
+    decodedPath = decodeURIComponent(value);
+  } catch {
+    throw new Error(`${context}: некорректный адрес PDF.`);
+  }
+  if (url.origin !== 'https://ikpk.su' || url.username || url.password || url.search || url.hash ||
+      hasUnsafePdfPathCharacters(decodedPath) ||
+      decodedPath.split('/').some((part) => part === '.' || part === '..') || !decodedPath.toLowerCase().endsWith('.pdf')) {
+    throw new Error(`${context}: адрес PDF должен быть каноническим локальным путём к PDF.`);
+  }
+  return value;
+}
+
+export function managedPdfPath(value: string): string {
+  return new URL(value, 'https://ikpk.su').pathname;
 }
 
 // Helper: find institute slug for a course group

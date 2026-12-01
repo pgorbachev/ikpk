@@ -60,6 +60,9 @@ interface Staging193Capture {
   schemaRoot: string;
   profile: 'staging194' | 'initial-prod' | 'production-static';
   media: SealedCaptureMedia[];
+  managedPdfs: { title: string; purpose: string; url: string; sha256: string; aliases?: string[]; bytes: Uint8Array }[];
+  managedLegacyAliases: string[];
+  managedSignedOfferAliases: string[];
   readback: { collections: Record<string, unknown[]>; schemaDigest: string };
   manifest: { capturedAt: string };
   proof: DemoCaptureProof | InitialProductionCaptureProof | ProductionStaticCaptureProof;
@@ -90,7 +93,7 @@ async function serverInput(): Promise<Staging193Capture | undefined> {
     : profile === 'initial-prod'
       ? verifier.verifyInitialProdBundle(bundle!, schemaRoot)
       : verifier.verifyProductionStaticBundle(bundle!, schemaRoot);
-  return { ...capture, profile, schemaRoot } as Staging193Capture;
+  return { ...capture, profile, schemaRoot } as unknown as Staging193Capture;
 }
 
 // Digest emitted by the sealed capture verifier for the pinned pre-OG CMS schema. This is the
@@ -352,6 +355,87 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
   for (const entry of FIELD_MAP) {
     if (entry.type === type) applyEntry(record, entry, out);
   }
+  if (type === 'static_pages' && record.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' &&
+      Array.isArray(out.organization_sections) && out.organization_sections.length === 0 &&
+      record.__captureOrganizationSectionsInitialized !== true) {
+    // REST hides the private history field, so an empty collection there is ambiguous. Preserve
+    // the legacy body until a non-private readiness signal exists; sealed SQLite carries a
+    // private, in-memory-only witness from the backend history.
+    delete out.organization_sections;
+  }
+  if (type === 'static_pages' && Array.isArray(out.organization_sections)) {
+    out.organization_sections = out.organization_sections.map((section, index) => {
+      if (!section || typeof section !== 'object' || Array.isArray(section)) {
+        throw new Error(`organization_sections[${index}] must be an object (${recordKey(record)})`);
+      }
+      const source = section as Record<string, unknown>;
+      if (serverCapture && !Array.isArray(source.documents)) {
+        throw new Error(`organization_sections[${index}].documents is missing from the sealed capture`);
+      }
+      if (source.documents !== undefined && !Array.isArray(source.documents)) {
+        throw new Error(`organization_sections[${index}].documents must be a list (${recordKey(record)})`);
+      }
+      if (!serverCapture && hasValue(source.documents)) {
+        throw new Error(`Page ${String(record.slug)} has managed documents without verified sealed PDF bytes`);
+      }
+      for (const field of ['details', 'programs'] as const) {
+        if (!Object.hasOwn(source, field)) {
+          throw new Error(`organization_sections[${index}].${field} is missing; deep populate is required, refusing an incomplete snapshot`);
+        }
+        if (source[field] !== null && !Array.isArray(source[field])) {
+          throw new Error(`organization_sections[${index}].${field} must be an explicit array or null`);
+        }
+      }
+      const details = Array.isArray(source.details) ? source.details.map((detail, rowIndex) => {
+        if (!detail || typeof detail !== 'object' || Array.isArray(detail)) throw new Error(`organization detail must be an object (${recordKey(record)})`);
+        const row = detail as Record<string, unknown>;
+        if (typeof row.label !== 'string' || typeof row.value !== 'string' ||
+            (row.phone_source != null && !['center', 'center_and_manager'].includes(String(row.phone_source)))) {
+          throw new Error(`organization detail ${rowIndex} has an invalid shape (${recordKey(record)})`);
+        }
+        return { label: row.label, value: row.value, phone_source: row.phone_source ?? null };
+      }) : [];
+      const programs = Array.isArray(source.programs) ? source.programs.map((program, rowIndex) => {
+        if (!program || typeof program !== 'object' || Array.isArray(program)) throw new Error(`organization program must be an object (${recordKey(record)})`);
+        const row = program as Record<string, unknown>;
+        if (typeof row.name !== 'string' ||
+            (row.duration != null && typeof row.duration !== 'string') ||
+            (row.format != null && typeof row.format !== 'string')) {
+          throw new Error(`organization program ${rowIndex} has an invalid shape (${recordKey(record)})`);
+        }
+        return { name: row.name, duration: row.duration ?? null, format: row.format ?? null };
+      }) : [];
+      const documents = Array.isArray(source.documents) ? source.documents.map((document, documentIndex) => {
+        if (!document || typeof document !== 'object' || Array.isArray(document)) {
+          throw new Error(`organization document ${documentIndex} has an invalid shape (${recordKey(record)})`);
+        }
+        const item = document as Record<string, unknown>;
+        if (typeof item.title !== 'string' || !item.title.trim() || typeof item.url !== 'string' ||
+            !/^\/documents\/site\/[a-f0-9]{64}\.pdf$/.test(item.url)) {
+          throw new Error(`organization document ${documentIndex} is missing a verified public PDF URL (${recordKey(record)})`);
+        }
+        return { title: item.title.trim(), url: item.url };
+      }) : [];
+      return {
+        anchor: source.anchor,
+        legacy_anchor: source.legacy_anchor ?? null,
+        title: source.title,
+        visible: source.visible,
+        kind: source.kind,
+        body_html: source.body ?? null,
+        details,
+        programs,
+        documents,
+      };
+    });
+  }
+  if (type === 'static_pages' && hasValue(record.privacy_previous_edition)) {
+    const document = record.privacy_previous_edition as Record<string, unknown>;
+    if (!serverCapture || !document || typeof document !== 'object' || typeof document.title !== 'string' ||
+        !document.title.trim() || typeof document.url !== 'string' || !/^\/documents\/site\/[a-f0-9]{64}\.pdf$/.test(document.url)) {
+      throw new Error(`Page ${String(record.slug)} has a previous privacy PDF without verified sealed bytes`);
+    }
+  }
   // This dedicated Page stores plain text in `body`. Preserve angle brackets and
   // ampersands verbatim for Astro's escaped text interpolation.
   if (type === 'static_pages' && record.slug === 'knigi-i-uchebnye-materialy') {
@@ -422,6 +506,8 @@ async function fetchAllPages(endpoint: string): Promise<Record<string, unknown>[
     assertWithinBudget(`${endpoint}, страница ${page}`);
     const populate = endpoint === 'seminars'
       ? 'populate[seo][populate][og_image]=true&populate[image]=true&populate[course_group]=true&populate[teachers]=true&populate[documents][populate][registry]=true&populate[training_registries]=true&populate[nmo]=true'
+      : endpoint === 'pages'
+        ? 'populate[seo][populate][og_image]=true&populate[organization_sections][populate][details]=true&populate[organization_sections][populate][programs]=true&populate[organization_sections][populate][documents]=true&populate[privacy_previous_edition]=true'
       : endpoint === 'course-groups'
         ? 'populate[seo][populate][og_image]=true&populate[image]=true&populate[institute]=true'
       : endpoint === 'articles'
@@ -616,6 +702,12 @@ async function liveCapture(): Promise<void> {
   const filledUnmapped = new Map<string, number>();
   for (const st of SOURCE_TYPES) {
     for (const record of rawByType[st.type]!) {
+      if (st.type === 'static_pages' && record.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' &&
+          !serverCapture &&
+          Array.isArray(record.organization_sections) && record.organization_sections.some((section) =>
+            section && typeof section === 'object' && hasValue((section as Record<string, unknown>).documents))) {
+        throw new Error('organization page has managed documents without verified sealed PDF bytes');
+      }
       for (const name of unknownRecordFields(st.type, record)) unknown.add(name);
       for (const name of missingSourceFields(st.type, record, !legacyOgTextSchema)) missing.push(`${name} (запись ${recordKey(record)})`);
       for (const name of filledUnshownContentFields(st.type, record)) unshown.push(`${name} (запись ${recordKey(record)})`);
@@ -748,6 +840,13 @@ async function liveCapture(): Promise<void> {
   const { media, skippedUploads } = await captureMedia(types);
   const history = historicalExceptionsFromEnvironment();
   const content: SnapshotContent = { types, media };
+  if (serverCapture?.managedPdfs.length) {
+    content.site_documents = serverCapture.managedPdfs.map(({ title, purpose, url, sha256, aliases }) => ({
+      title, purpose, url, sha256, ...(aliases?.length ? { aliases } : {}),
+    }));
+    if (serverCapture.managedLegacyAliases.length) content.managed_legacy_pdf_aliases = serverCapture.managedLegacyAliases;
+    if (serverCapture.managedSignedOfferAliases.length) content.managed_signed_offer_aliases = serverCapture.managedSignedOfferAliases;
+  }
   if (historyAuditOutput) {
     if (!serverCapture) throw new Error('history audit needs a verified server capture');
     const proposed = proposeHistoricalExceptions(content);
@@ -824,6 +923,24 @@ async function liveCapture(): Promise<void> {
       ? serverCapture.profile : undefined);
 
   mkdirSync(outDir, { recursive: true });
+  const managedDir = join(outDir, 'managed-pdfs');
+  if (existsSync(managedDir)) {
+    const stat = lstatSync(managedDir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('managed PDF output path is not a real directory');
+    rmSync(managedDir, { recursive: true, force: true });
+  }
+  if (serverCapture?.managedPdfs.length) {
+    mkdirSync(managedDir, { mode: 0o700 });
+    for (const pdf of serverCapture.managedPdfs) {
+      const match = /^\/documents\/site\/([a-f0-9]{64})\.pdf$/.exec(pdf.url);
+      if (!match || createHash('sha256').update(pdf.bytes).digest('hex') !== pdf.sha256 ||
+          !Buffer.from(pdf.bytes).subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+        throw new Error(`managed PDF export failed source verification: ${pdf.title}`);
+      }
+      writeFileSync(join(managedDir, `${match[1]}.pdf`), pdf.bytes, { flag: 'wx', mode: 0o600 });
+    }
+  }
+
   writeFileSync(join(outDir, 'snapshot.json'), JSON.stringify(snap, null, 2));
 
   // Задача 3.5: `url_map.csv` и `collapsible_panels.json` — артефакты легаси-скрейпа (карта

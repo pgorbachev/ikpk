@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "input": {
+    "manifest": "seed.json",
+    "documents": "pdfs/<sha256>.pdf",
+    "operationId": "must-equal-operation-receipt",
+    "manifestSha256": "must-match-independent-host-admission"
+  },
+  "writeBoundary": {
+    "pages": [
+      "svedeniya-ob-obrazovatelnoy-organizatsii",
+      "politika-konfidencialnosti"
+    ],
+    "documentMigrationIdentityPrefix": "organization-seed:",
+    "privateFilesOnly": true
+  }
+}

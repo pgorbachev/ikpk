@@ -1,0 +1,31 @@
+{
+  "kind": "collectionType",
+  "collectionName": "site_document_versions",
+  "info": {
+    "singularName": "site-document-version",
+    "pluralName": "site-document-versions",
+    "displayName": "Site document version",
+    "description": "Служебная метаинформация о версии; приватная загрузка и выдача подключаются отдельным workflow"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "document": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::site-document.site-document",
+      "inversedBy": "versions",
+      "required": true
+    },
+    "version_number": { "type": "integer", "required": true, "min": 1 },
+    "sha256": { "type": "string", "required": true, "minLength": 64, "maxLength": 64 },
+    "storage_key": { "type": "string", "required": true, "private": true },
+    "legacy_aliases": { "type": "json", "private": true },
+    "original_name": { "type": "string", "required": true },
+    "mime_type": { "type": "string", "required": true, "default": "application/pdf" },
+    "file_size": { "type": "biginteger", "required": true, "min": 1 }
+  }
+}

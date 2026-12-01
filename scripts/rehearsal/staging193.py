@@ -425,6 +425,8 @@ HOST_HELPER_ARTIFACT_FILES = frozenset({
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
     "scripts/lib/rehearsal_host.py",
+    "scripts/lib/publication-remote.py",
+    "scripts/lib/private_document_files.py",
     "scripts/lib/rehearsal_config.py",
     "scripts/staging193-rehearsal.json",
     "scripts/initial-prod-rehearsal.json",
@@ -435,6 +437,8 @@ HOST_HELPER_RUNTIME_FILES = (
     "scripts/lib/rehearsal_host.py",
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
+    "scripts/lib/publication-remote.py",
+    "scripts/lib/private_document_files.py",
 )
 
 
@@ -675,6 +679,8 @@ def admit_seminar_proof(path: str, digest: str, sha: str, provenance: dict) -> b
         "fixtures/content-snapshot/collapsible_panels.json", "fixtures/content-snapshot/url_map.csv",
         *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
         *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in capture_types)]
+    capture_paths.extend(capture(["git", "ls-tree", "--full-tree", "--name-only", sha,
+                                  "--", *MANAGED_PDF_SCHEMA_PATHS, *MANAGED_CONTENT_VALIDATORS]).splitlines())
     expected = capture_bytes(["git", "archive", "--format=tar", sha, *capture_paths])
     members = _proof_members(payload)
     if members != _proof_members(expected):
@@ -727,6 +733,55 @@ def migration_review_payload(path: Optional[str], digest: Optional[str], sha: st
     if len(payload) > MIGRATION_REVIEW_TRANSPORT_LIMIT:
         raise Refusal("migration review transport exceeds the 64 MiB limit")
     return payload
+
+
+def _organization_seed_manifest(directory: Path, expected_digest: str, operation_id: str) -> tuple[dict, bytes]:
+    if not directory.is_absolute() or directory.resolve(strict=True) != directory or not directory.is_dir():
+        raise Refusal("organization seed directory must be an absolute real directory")
+    seed = directory / "seed.json"
+    if seed.is_symlink() or not seed.is_file() or seed.stat().st_size > 4 * 1024 * 1024:
+        raise Refusal("organization seed manifest is missing or oversized")
+    raw = seed.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise Refusal("organization seed manifest differs from the independently supplied digest")
+    try:
+        manifest = json.loads(raw)
+    except ValueError as error:
+        raise Refusal("organization seed manifest is not JSON") from error
+    if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
+            or manifest.get("operationId") != operation_id or not isinstance(manifest.get("documents"), list)
+            or not manifest["documents"]):
+        raise Refusal("organization seed manifest has the wrong operation or document inventory")
+    return manifest, raw
+
+
+def organization_seed_payload(directory: Path, expected_digest: str, operation_id: str) -> dict:
+    manifest, raw = _organization_seed_manifest(directory, expected_digest, operation_id)
+    files = {"seed.json": raw}
+    for document in manifest["documents"]:
+        digest = document.get("sha256") if isinstance(document, dict) else None
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise Refusal("organization seed has an invalid document digest")
+        name = f"pdfs/{digest}.pdf"
+        file = directory / name
+        if (document.get("file") != name or file.resolve(strict=True) != file or not file.is_file()
+                or not 5 <= file.stat().st_size <= 10 * 1024 * 1024):
+            raise Refusal("organization seed references an unsafe PDF file")
+        if name not in files:
+            pdf = file.read_bytes()
+            if not pdf.startswith(b"%PDF-") or hashlib.sha256(pdf).hexdigest() != digest:
+                raise Refusal("organization seed PDF differs from its manifest digest")
+            files[name] = pdf
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, payload in sorted(files.items()):
+            info = tarfile.TarInfo(name)
+            info.mode = 0o600
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+    payload = buffer.getvalue()
+    return {"seedSha256": expected_digest, "archiveSha256": hashlib.sha256(payload).hexdigest(),
+            "archiveBase64": base64.b64encode(payload).decode("ascii")}
 
 
 def make_archive(sha: str, provenance: dict, *, cms_artifact: Optional[bytes] = None, seminar_proof: Optional[bytes] = None) -> tuple[bytes, str]:
@@ -996,6 +1051,9 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
                 name = path.as_posix()
                 if name in files or name in directories:
                     raise Refusal("host backup contains duplicate paths")
+                if path.parts[:1] == (".managed-pdf-state.json",) and (
+                        len(path.parts) != 1 or not member.isfile() or member.size > 4 * 1024 * 1024):
+                    raise Refusal("host backup managed PDF history is not a bounded regular file")
                 if member.isdir():
                     directories.add(name)
                 else:
@@ -1023,6 +1081,11 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
     if (registry is not None or registry_sha is not None) and (
             registry is None or hashlib.sha256(registry).hexdigest() != registry_sha):
         raise Refusal("host backup historical registry differs from the captured manifest")
+    managed_pdf_state = files.get(".managed-pdf-state.json")
+    managed_pdf_digest = manifest.get("managedPdfStateSha256")
+    if (managed_pdf_state is not None or "managedPdfStateSha256" in manifest) and (
+            managed_pdf_state is None or hashlib.sha256(managed_pdf_state).hexdigest() != managed_pdf_digest):
+        raise Refusal("host backup managed PDF history differs from its manifest digest")
     for item in media:
         if not isinstance(item, dict) or not isinstance(item.get("file"), str):
             raise Refusal("host backup media inventory is malformed")
@@ -1034,6 +1097,22 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
             raise Refusal("host backup media bytes do not match the captured inventory")
         if len(files[name]) != item.get("size"):
             raise Refusal("host backup media size does not match the captured inventory")
+    private = manifest.get("privateDocuments", [])
+    if not isinstance(private, list):
+        raise Refusal("host backup private PDF inventory is malformed")
+    expected = set()
+    for version in private:
+        key = version.get("storageKey") if isinstance(version, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", key):
+            raise Refusal("host backup private PDF key is malformed")
+        name = f"private-pdfs/{key}"
+        data = files.get(name, b"")
+        if (name in expected or not data.startswith(b"%PDF-") or len(data) != version.get("size")
+                or hashlib.sha256(data).hexdigest() != version.get("sha256")):
+            raise Refusal("host backup private PDF bytes do not match the captured inventory")
+        expected.add(name)
+    if {name for name in files if name.startswith("private-pdfs/")} != expected:
+        raise Refusal("host backup includes unexpected private PDF bytes")
 
 
 CMS_CAPTURE_SCHEMA_PATHS = tuple(
@@ -1045,6 +1124,10 @@ CMS_CAPTURE_MIGRATION_SCHEMA_PATHS = (
     "cms/src/components/seminar/registry-fact.json",
     "cms/src/components/seminar/nmo-fact.json",
 )
+MANAGED_PDF_SCHEMA_PATHS = tuple(f"cms/src/api/{name}/content-types/{name}/schema.json"
+                                for name in ("site-document", "site-document-version"))
+ORGANIZATION_SCHEMA_PATHS = tuple(f"cms/src/components/organization/{name}.json"
+                                  for name in ("detail", "program", "section"))
 
 
 def production_paired_schema_from_commit(source_sha: str, schema_root: Path) -> str:
@@ -1054,7 +1137,8 @@ def production_paired_schema_from_commit(source_sha: str, schema_root: Path) -> 
     # Older admitted sources lack these component files. Archive only the paths tracked
     # in the bound commit. The capture reader requires referenced component schemas.
     migration_paths = capture(["git", "ls-tree", "--full-tree", "--name-only", source_sha,
-                               "--", *CMS_CAPTURE_MIGRATION_SCHEMA_PATHS]).splitlines()
+                               "--", *CMS_CAPTURE_MIGRATION_SCHEMA_PATHS, *MANAGED_PDF_SCHEMA_PATHS,
+                               *ORGANIZATION_SCHEMA_PATHS]).splitlines()
     schema_paths = set(CMS_CAPTURE_SCHEMA_PATHS) | set(migration_paths)
     archive = capture_bytes(["git", "archive", "--format=tar", source_sha, *sorted(schema_paths)])
     schema_root.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -1197,6 +1281,8 @@ def production_projector_node_version() -> str:
 
 
 OCCURRENCE_CLOCK_MODULE = "cms/src/seminar-management/occurrence-time.js"
+MANAGED_CONTENT_VALIDATORS = ("cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
+                              "cms/src/api/page/organization-page-markdown.ts")
 
 
 def production_projector_contract(projector_sha: str, schema_sha: str) -> str:
@@ -1631,9 +1717,9 @@ def validate_ordinary_projector_equivalence(original: dict, candidate: dict, *,
         raise Refusal("ordinary production projector public projection differs")
 
 
-def _strict_archive_json(archive: tarfile.TarFile, name: str) -> tuple[dict, bytes]:
+def _strict_archive_json(archive: tarfile.TarFile, name: str, *, maximum: int = 16 * 1024 * 1024) -> tuple[dict, bytes]:
     entries = [member for member in archive.getmembers() if member.name == name]
-    if len(entries) != 1 or not entries[0].isfile() or entries[0].size > 16 * 1024 * 1024:
+    if len(entries) != 1 or not entries[0].isfile() or entries[0].size > maximum:
         raise Refusal(f"candidate archive has no unique regular {name}")
     stream = archive.extractfile(entries[0])
     if stream is None:
@@ -1808,8 +1894,9 @@ def _static_tree_sha256(root: Path) -> str:
 def registration_checker_workspace(source_sha: str, destination: Path) -> Path:
     if not SHA.fullmatch(source_sha):
         raise Refusal("registration checker requires an exact source commit")
-    clock_module = capture(["git", "ls-tree", "--name-only", source_sha, "--", OCCURRENCE_CLOCK_MODULE]).splitlines()
-    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--", *clock_module,
+    checker_helpers = capture(["git", "ls-tree", "--name-only", source_sha, "--",
+                               OCCURRENCE_CLOCK_MODULE, *MANAGED_CONTENT_VALIDATORS]).splitlines()
+    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--", *checker_helpers,
                             "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/scripts", "web/src/lib",
                             "scripts/publication-launcher.mjs"])
     destination.mkdir()
@@ -1831,7 +1918,8 @@ def registration_checker_workspace(source_sha: str, destination: Path) -> Path:
     return web
 
 
-def _expected_public_media(types: dict, source_media: list[dict]) -> dict[str, str]:
+def _expected_public_media(types: dict, source_media: list[dict], *, cms_origin: Optional[str] = "https://ikpk.su",
+                           skipped: Optional[set[str]] = None) -> dict[str, str]:
     from urllib.parse import urlsplit
     inventory = {item["url"]: item["sha256"] for item in source_media}
     if len(inventory) != len(source_media):
@@ -1845,10 +1933,12 @@ def _expected_public_media(types: dict, source_media: list[dict]) -> dict[str, s
                 ref = match.group(1)
                 if not ref.startswith("/"):
                     parsed = urlsplit(ref)
-                    if parsed.scheme != "https" or parsed.netloc != "ikpk.su" or not parsed.path.startswith("/uploads/"):
+                    if f"{parsed.scheme}://{parsed.netloc}" != cms_origin or not parsed.path.startswith("/uploads/"):
                         continue
                     ref = parsed.path
                 if PurePosixPath(ref).suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".pdf"):
+                    if skipped is not None:
+                        skipped.add(ref)
                     continue
                 digest = inventory.get(ref)
                 if not re.fullmatch(r"[a-f0-9]{64}", str(digest)):
@@ -2206,9 +2296,65 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
             raise Refusal("production migration changes the independently approved historical exemptions")
 
 
+def _validate_organization_projection(original: dict, projected: dict, source_sha: str, manifest: dict,
+                                      capture: dict, proof: dict, candidate_archive: bytes, source_media: list[dict]) -> None:
+    plan_bytes = capture_bytes(["git", "show", f"{source_sha}:cms/database/migrations/plan.json"])
+    expected_steps = {"organization-content-seed": "data-steps/organization-content-seed.json",
+                      "book-seller-normalize": "data-steps/book-seller-normalize.mjs"}
+    steps = [step for step in json.loads(plan_bytes)["steps"] if step.get("handler") in expected_steps]
+    if (hashlib.sha256(plan_bytes).hexdigest() != proof["migrationPlanDigest"]
+            or [step["handler"] for step in steps] != list(expected_steps)
+            or any(step.get("id") != step["handler"] + "-v1" or step.get("path") != expected_steps[step["handler"]]
+                   or (step.get("phase"), step.get("kind")) != ("after-sync", "data") for step in steps)
+            or {step["id"]: step["sha256"] for step in steps} != proof["composition"].get("stepDigests")):
+        raise Refusal("production organization proof differs from the exact release migration plan")
+    documents = projected["content"].get("site_documents")
+    if not isinstance(documents, list):
+        raise Refusal("production organization proof has no managed document inventory")
+    expected = {}
+    for document in documents:
+        url = document["url"]
+        if (not re.fullmatch(r"/documents/site/[a-f0-9]{64}\.pdf", url) or url in expected
+                or not re.fullmatch(r"[a-f0-9]{64}", str(document.get("sha256")))):
+            raise Refusal("production organization proof has an invalid managed document")
+        expected["static" + url] = document["sha256"]
+    found = set()
+    with tarfile.open(fileobj=io.BytesIO(candidate_archive), mode="r:") as archive:
+        for member in archive:
+            if member.isdir() or not member.name.startswith("static/documents/site/"):
+                continue
+            if (not member.isfile() or member.name not in expected or member.name in found
+                    or not 0 < member.size <= 10 * 1024 * 1024
+                    or hashlib.sha256(archive.extractfile(member).read()).hexdigest() != expected[member.name]):
+                raise Refusal("production managed PDF bytes differ from the accepted inventory")
+            found.add(member.name)
+    if found != set(expected):
+        raise Refusal("production candidate is missing a managed PDF")
+    # The independent reconstruction below checks these mapped records in full.
+    # Preserve their projector encounter order, binding every referenced byte to the backup.
+    skipped: set[str] = set()
+    media = _expected_public_media(projected["content"]["types"], source_media, cms_origin=None, skipped=skipped)
+    with tempfile.TemporaryDirectory(prefix="ikpk-organization-projection-") as directory:
+        identity = Path(directory) / "identity.mts"
+        normalizer = Path(directory) / "seller.mjs"
+        identity.write_bytes(capture_bytes(["git", "show", f"{source_sha}:web/scripts/lib/content-snapshot.ts"]))
+        normalizer.write_bytes(capture_bytes(["git", "show",
+            f"{source_sha}:cms/database/migrations/data-steps/book-seller-normalize.mjs"]))
+        result = subprocess.run(["node", "--experimental-strip-types", str(Path(__file__).with_name(
+            "verify-organization-projection.mjs")), str(identity), str(normalizer)],
+            input=json.dumps({"original": original, "target": projected, "seed": manifest,
+                              "capture": capture, "captureSha256": proof["captureSha256"],
+                              "pageIdentities": proof["composition"]["pageIdentities"],
+                              "media": [{"ref": ref, "contentId": digest} for ref, digest in media.items()],
+                              "skippedUploads": sorted(skipped)}).encode(),
+            capture_output=True, check=False, env={"PATH": os.environ.get("PATH", os.defpath)})
+        if result.returncode:
+            raise Refusal("candidate differs from the independently reconstructed organization publication")
+
+
 def validate_production_content_acceptance(candidate_archive: bytes, static_digest: str, snapshot_fingerprint: str,
                                            backup_path: Path, backup: dict, operation_id: str, source_sha: str,
-                                           admitted_run: dict) -> None:
+                                           admitted_run: dict, *, organization_seed: Optional[tuple[Path, str]] = None) -> None:
     if (not isinstance(admitted_run, dict)
             or any(type(admitted_run.get(key)) is not int or admitted_run[key] < 1 for key in ("runId", "attempt"))
             or backup.get("operationId") != operation_id or backup.get("sourceSha") != source_sha
@@ -2222,8 +2368,12 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                 raise Refusal("unexpected production migration proof archive member")
             proof = json.load(archive.extractfile(names[0])) if names else None
             if names:
-                capture_bytes = archive.extractfile("snapshot/capture-manifest.json").read()
-                projected = json.load(archive.extractfile("snapshot/snapshot.json"))
+                if isinstance(proof, dict) and isinstance(proof.get("composition"), dict) and proof["composition"].get("mode") == "organization-content-seed-v1":
+                    _, capture_bytes = _strict_archive_json(archive, "snapshot/capture-manifest.json")
+                    projected, _ = _strict_archive_json(archive, "snapshot/snapshot.json", maximum=100 * 1024 * 1024)
+                else:
+                    capture_bytes = archive.extractfile("snapshot/capture-manifest.json").read()
+                    projected = json.load(archive.extractfile("snapshot/snapshot.json"))
             else:
                 og_source_transition = reviewed_og_transition(source_sha, backup) is not None
                 if (snapshot_fingerprint != backup.get("snapshotFingerprint") and not og_source_transition
@@ -2242,6 +2392,8 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
         og_transition = reviewed_og_transition(source_sha, backup)
         og_source_transition = og_transition is not None
         if proof is None:
+            if organization_seed is not None:
+                raise Refusal("admitted organization seed has no selected migration proof")
             candidate_contract = production_projector_contract(source_sha, source_sha)
             if old_contract != candidate_contract:
                 if (backup.get("oldProjectorContractSha256") is None
@@ -2381,12 +2533,30 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
         composition = proof.get("composition")
         if not isinstance(composition, dict) or composition.get("backupArchiveSha256") != backup.get("sha256"):
             raise Refusal("production migration proof belongs to another verified backup")
+        org_mode = composition.get("mode") == "organization-content-seed-v1"
+        if org_mode != (organization_seed is not None):
+            raise Refusal("organization migration proof requires its independently supplied seed")
+        if org_mode:
+            if (set(composition) != {"mode", "audit", "stepDigests", "pageIdentities", "sourceDatabaseSha256", "backupArchiveSha256", "backupDatabaseSha256",
+                    "backupMediaManifestSha256", "targetProjection", "targetRegistryBase64", "sourceLiveSha256"}
+                    or composition["sourceDatabaseSha256"] != proof.get("sourceDatabaseSha256")
+                    or backup.get("oldProjectorContractSha256") != old_contract
+                    or not isinstance(composition["audit"], dict) or composition["audit"].get("passed") is not True
+                    or any(type(proof.get(key)) is not int for key in ("runId", "attempt"))
+                    or composition["audit"] != {"passed": True, "operationId": operation_id,
+                         "seedSha256": organization_seed[1], "candidateDatabaseSha256": capture.get("databaseSha256")}
+                    or capture.get("sourceSha") != source_sha or capture.get("operationId") != operation_id
+                    or capture.get("profile") != "production-static" or projected.get("fingerprint") != snapshot_fingerprint
+                    or any(type(capture.get(key)) is not int or capture[key] != admitted_run[key] for key in ("runId", "attempt"))
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(proof.get("sourceDatabaseSha256")))):
+                raise Refusal("organization migration proof is not bound to the exact seed, capture and release")
+            manifest, _ = _organization_seed_manifest(*organization_seed, operation_id)
         after_form = composition.get("mode") == "occurrence-start-time-after-form-v1"
         with_occurrence = after_form or composition.get("mode") == "student-form-and-occurrence-start-time-v1"
         occurrence = composition.get("occurrenceStartTime")
         if with_occurrence != ("occurrenceStartTime" in composition) or (with_occurrence and not isinstance(occurrence, dict)):
             raise Refusal("occurrence evidence requires its dedicated proof mode")
-        if composition.get("mode") not in (None, "book-seller-seed-v1", "student-document-form-v1",
+        if composition.get("mode") not in (None, "organization-content-seed-v1", "book-seller-seed-v1", "student-document-form-v1",
                                            "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1"):
             raise Refusal("production migration proof uses an unsupported composition mode")
         book_seed = composition.get("bookSellerSeed")
@@ -2447,7 +2617,7 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                     or not re.fullmatch(r"[a-f0-9]{64}", post_checkpoint_live_sha)
                     or source_live_sha != post_checkpoint_live_sha):
                 raise Refusal("migration source live digest differs from the verified backup manifest")
-        if (not isinstance(composition.get("publicProjection"), dict)
+        if (not org_mode and not isinstance(composition.get("publicProjection"), dict)
                 or backup.get("oldProjectorNodeVersion") != production_projector_node_version()):
             raise Refusal("production migration has no complete independent public comparison")
         with tempfile.TemporaryDirectory(prefix="ikpk-original-public-projection-") as directory:
@@ -2465,6 +2635,18 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
             if not isinstance(registry, list) or not isinstance(source_media, list):
                 raise Refusal("production source media or target registry has an invalid shape")
             original_projection = json.loads(original.read_bytes())
+            if org_mode:
+                uploads = {row["url"]: [row["sha256"], row["size"]] for row in source_media
+                           if isinstance(row.get("url"), str) and row["url"].startswith("/uploads/")}
+                uploads_digest = hashlib.sha256(json.dumps(uploads, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                if (target.get("uploadsDigest") != uploads_digest or source.get("postCheckpointLiveSha256") != composition["sourceLiveSha256"]
+                        or not re.fullmatch(r"[a-f0-9]{64}", str(composition["sourceLiveSha256"]))
+                        or source.get("historicalRegistrySha256") != proof["registrySha256"]
+                        or backup.get("oldHistoricalRegistrySha256") != proof["registrySha256"]):
+                    raise Refusal("organization migration changed the inherited source or registry")
+                _validate_organization_projection(original_projection, projected, source_sha, manifest,
+                                                  capture, proof, candidate_archive, source_media)
+                return
             allow_verified_og = False
             if form_proof is not None:
                 og_transition = None if with_occurrence else reviewed_og_transition(source_sha, backup)
@@ -2694,6 +2876,11 @@ def report_static_cleanup(result: dict) -> None:
         print(f"warning: static source kept, remove by hand if unneeded: {path}", file=sys.stderr)
 
 
+def verified_forward_commit(result: dict) -> bool:
+    return (result.get("phase") == "committed"
+            and result.get("recoveryOutcome") == "verified-forward-commit")
+
+
 def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Optional[dict]:
     profile = getattr(args, "profile", "staging194")
     install_host_helper = getattr(args, "install_host_helper", False)
@@ -2733,9 +2920,29 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
     if not OP.fullmatch(args.operation_id):
         raise Refusal("operation ID has invalid characters")
     review_payload = None
+    organization_seed = None
+    if args.command == "static-publish":
+        seed_dir = getattr(args, "organization_seed_dir", None)
+        seed_sha = getattr(args, "organization_seed_sha256", None)
+        if seed_dir is not None or seed_sha is not None:
+            if profile != "production-paired" or not seed_dir or not re.fullmatch(r"[a-f0-9]{64}", seed_sha or ""):
+                raise Refusal("static organization acceptance requires the production pair, seed directory and SHA-256")
+            organization_seed = (Path(seed_dir), seed_sha)
+            _organization_seed_manifest(*organization_seed, args.operation_id)
     if args.command == "cms-update":
         review_payload = migration_review_payload(getattr(args, "migration_review", None),
             getattr(args, "migration_review_sha256", None), getattr(args, "source_sha", None), args.operation_id)
+        seed_dir = getattr(args, "organization_seed_dir", None)
+        seed_sha = getattr(args, "organization_seed_sha256", None)
+        if seed_dir is not None or seed_sha is not None:
+            if (profile not in ("staging194", "production-paired") or not seed_dir
+                    or not re.fullmatch(r"[a-f0-9]{64}", seed_sha or "") or not SHA.fullmatch(args.source_sha or "")):
+                raise Refusal("organization seed requires the explicit paired operation, source SHA, directory and digest")
+            combined = json.loads(review_payload) if review_payload else {"operationId": args.operation_id, "sourceSha": args.source_sha}
+            combined["organizationSeed"] = organization_seed_payload(Path(seed_dir), seed_sha, args.operation_id)
+            review_payload = json.dumps(combined, sort_keys=True, separators=(",", ":")).encode()
+            if len(review_payload) > MIGRATION_REVIEW_TRANSPORT_LIMIT:
+                raise Refusal("organization seed exceeds the paired migration transport limit")
     automatic_static_capacity = profile == "production-static" and args.command == "static-main"
     helper_install_capacity = install_host_helper and profile == "staging194"
     if args.command == "space-preflight" or automatic_static_capacity or helper_install_capacity:
@@ -2930,7 +3137,8 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
             except (OSError, ValueError) as error:
                 raise Refusal("production backup provenance sidecar is unavailable before static acceptance") from error
             validate_production_content_acceptance(candidate_bytes, digest, snapshot_fingerprint,
-                backup_dir / f"{args.operation_id}.tar", backup_metadata, args.operation_id, args.source_sha, admitted_run)
+                backup_dir / f"{args.operation_id}.tar", backup_metadata, args.operation_id, args.source_sha, admitted_run,
+                **({"organization_seed": organization_seed} if organization_seed else {}))
         current_run = (validate_production_paired_admission(args.source_sha) if profile == "production-paired"
                        else validate_sha_and_ci(args.source_sha, profile))
         if profile == "staging194" and current_run != admitted_run:
@@ -3043,6 +3251,9 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                 else:
                     if no_mutation.get("phase") == "recovered":
                         return
+                    if verified_forward_commit(no_mutation):
+                        report_static_cleanup(no_mutation)
+                        return
                     raise Refusal("production pre-activation recovery returned an unexpected phase")
         backup_dir = backup_root(args.backup_dir, profile)
         target = backup_dir / f"{args.operation_id}.tar"
@@ -3092,7 +3303,10 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                 restored = parse_host_json(ssh_remote(["restore", "--operation-id", args.operation_id,
                     "--backup-sha256", record["sha256"], "--restore-fingerprint", fingerprint],
                     profile=profile, input_bytes=payload))
-                if restored.get("phase") == "recovered" and restored.get("dataRestored") is False:
+                if ((restored.get("phase") == "recovered" and restored.get("dataRestored") is False)
+                        or verified_forward_commit(restored)):
+                    if verified_forward_commit(restored):
+                        report_static_cleanup(restored)
                     return
                 if restored.get("phase") != "restore-staged":
                     raise Refusal("production backup restore did not remain fenced for provenance")
@@ -3108,8 +3322,10 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
             # final post-fence backup and before any DB/code switch.
             result_bytes = ssh_remote(["recover", "--operation-id", args.operation_id], profile=profile)
         result = parse_host_json(result_bytes)
-        if result.get("phase") != "recovered":
+        if result.get("phase") != "recovered" and not verified_forward_commit(result):
             raise Refusal(f"explicit recovery did not complete: {result.get('phase')}")
+        if verified_forward_commit(result):
+            report_static_cleanup(result)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -3139,6 +3355,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--seminar-proof-sha256")
             command.add_argument("--migration-review")
             command.add_argument("--migration-review-sha256")
+        if action in ("cms-update", "static-publish"):
+            command.add_argument("--organization-seed-dir")
+            command.add_argument("--organization-seed-sha256")
         if action == "space-preflight":
             command.add_argument("--for", dest="preflight_for", required=True,
                                  choices=("cms-update", "static-main"))

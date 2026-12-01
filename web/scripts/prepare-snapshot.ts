@@ -93,6 +93,12 @@ for (const dest of [join(webRoot, '.snapshot'), join(webRoot, 'dist-snapshot')])
   if (existsSync(store) && !samePath(store, join(dest, 'media'))) {
     cpSync(store, join(dest, 'media'), { recursive: true });
   }
+  const managedPdfStore = join(source, 'managed-pdfs');
+  const managedPdfDest = join(dest, 'managed-pdfs');
+  if (!samePath(managedPdfStore, managedPdfDest)) {
+    rmSync(managedPdfDest, { recursive: true, force: true });
+    if (existsSync(managedPdfStore)) cpSync(managedPdfStore, managedPdfDest, { recursive: true });
+  }
 }
 
 // CMS originals are an input to the same derivative generator as repository originals, but

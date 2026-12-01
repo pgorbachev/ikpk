@@ -1,11 +1,13 @@
 // @ts-check
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
+import { teacherPageHref } from './src/lib/teacher-page-href.ts';
+import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
 const demoProfile = String(process.env.DEMO_PROFILE ?? '').trim();
@@ -13,7 +15,15 @@ const demoSite = process.env.DEMO_SITE_URL ?? 'https://194.226.99.10';
 const initialProdProfile = process.env.INITIAL_PROD_PROFILE === '1';
 const initialProdChatLoader = 'https://cdn-ru.bitrix24.ru/b35315886/crm/site_button/loader_2_siutnh.js';
 const staging194StaticMainChat = process.env.CHAT_LOADER_PROFILE === 'staging194-static-main';
+const staging194ManagedPdfReceiver = process.env.STAGING194_MANAGED_PDF_RECEIVER;
 const registrationLinks = process.env.STAGING194_REGISTRATION_LINKS;
+if (staging194ManagedPdfReceiver !== undefined &&
+    (staging194ManagedPdfReceiver !== '1' || demoProfile !== 'demo193' ||
+     demoSite !== 'https://194.226.99.10' || process.env.DEMO_OUTPUT || initialProdProfile ||
+     process.env.PAYMENT_ROLE !== 'ci' || process.env.DEPLOY_MODE !== 'stand' ||
+     process.env.DEMO_FORMS !== 'stub' || process.env.CHAT_OFFLINE_MESSAGE !== 'absent')) {
+  throw new Error('payment-disabled managed PDF receiver is restricted to the approved staging194 CI build');
+}
 if (registrationLinks !== undefined &&
     (registrationLinks !== '1' || demoProfile !== 'demo193' || demoSite !== DEMO193_ORIGIN ||
      process.env.DEMO_OUTPUT || initialProdProfile || process.env.PAYMENT_ROLE !== 'ci' ||
@@ -62,23 +72,40 @@ if (initialProdProfile) {
 }
 
 const webRoot = dirname(fileURLToPath(import.meta.url));
+const snapshotPath = [process.env.CONTENT_SNAPSHOT_DIR, join(webRoot, '.snapshot'), join(webRoot, '..', 'fixtures', 'content-snapshot')]
+  .map((directory) => directory && join(directory, 'snapshot.json'))
+  .find((file) => file && existsSync(file));
+/** @type {{hidden_from_listings?: boolean, slug?: string, institute_legacy_id?: string}[]} */
+const teachers = snapshotPath ? JSON.parse(readFileSync(snapshotPath, 'utf8')).content?.types?.teachers ?? [] : [];
+const hiddenCanonicalTeacherPaths = new Set(teachers
+  .filter((teacher) => teacher.hidden_from_listings === true)
+  .map(teacherPageHref)
+  .filter((path) => path !== null));
+/** @param {string} page */
+const isHiddenCanonicalTeacher = (page) => {
+  try { return hiddenCanonicalTeacherPaths.has(new URL(page).pathname.replace(/\/$/, '') || '/'); }
+  catch { return false; }
+};
 
 // Сборка без оплаты (роль `ci`, в том числе обычный `npm run build`) форму не
 // рисует, и ссылки на экземпляр с печатью в ней нет. Файл при этом копируется
 // из public/ в вывод и остаётся недостижимым — гейт «PDF без ссылки» это
 // краснит. На стенде и в preview форма есть, файл остаётся.
 /** @param {{ dir: URL }} options */
-function dropStampedOffer(options) {
+function preparePdfRelease(options) {
   const role = String(process.env.PAYMENT_ROLE ?? '').trim();
-  if (role !== '' && role !== 'ci') return;
-  rmSync(join(fileURLToPath(options.dir), 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
+  const paymentEnabled = role !== '' && role !== 'ci';
+  const dist = fileURLToPath(options.dir);
+  if (!snapshotPath) throw new Error('PDF release requires a content snapshot');
+  if (publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, siteUrl: new URL(demoProfile || demoOutput ? demoSite : 'https://ikpk.su') })) return;
+  if (!paymentEnabled) rmSync(join(dist, 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
 }
 
-function omitStampedOfferWithoutPaymentForm() {
+function preparePdfReleaseIntegration() {
   return {
-    name: 'omit-stamped-offer-without-payment-form',
+    name: 'prepare-pdf-release',
     hooks: {
-      'astro:build:done': dropStampedOffer,
+      'astro:build:done': preparePdfRelease,
     },
   };
 }
@@ -99,7 +126,7 @@ const isNoindexFlatDetail = (page) => /\/(instituty|programmy|seminary|specialis
 export default defineConfig({
   site: demoProfile === 'demo193' || demoOutput ? demoSite : 'https://ikpk.su',
   integrations: [
-    omitStampedOfferWithoutPaymentForm(),
+    preparePdfReleaseIntegration(),
     sitemap({
       // Вне карты сайта:
       // - /preview/* — noindex-черновики вариантов;
@@ -123,6 +150,7 @@ export default defineConfig({
         !page.includes('/preview/') &&
         !page.includes('/demo-zayavka') &&
         !page.includes('/rich-content-canary') &&
+        !isHiddenCanonicalTeacher(page) &&
         !isNoindexFlatDetail(page),
       serialize: (item) => serializeSitemapEntry(item),
     }),

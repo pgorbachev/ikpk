@@ -8,7 +8,7 @@ import PageHeader from '../../components/ui/PageHeader.astro';
 import { getArticles, formatDate, cleanBodyHtml } from '../../lib/data';
 import { buildOpenGraphMetadata, DEFAULT_OG_IMAGE } from '../../lib/media.js';
 import { prepareArticleImages } from '../../lib/article-images';
-import { renderArticleBody } from '../../lib/article-body-render';
+import { renderRichText } from '../../lib/rich-text-render';
 import RichContent from '../../components/RichContent.astro';
 import type { Article } from '../../lib/data';
 import type { GetStaticPaths } from 'astro';
@@ -129,7 +129,7 @@ const articleSchema = {
         </PageHeader>
 
         <div class="article-body rich-content">
-          <RichContent html={cleanBodyHtml(renderArticleBody(articleImages.bodyHtml), { type: 'article', id: article.slug })} sinkId="article-body" />
+          <RichContent html={cleanBodyHtml(renderRichText(articleImages.bodyHtml), { type: 'article', id: article.slug })} sinkId="article-body" />
         </div>
       </article>
 

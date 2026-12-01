@@ -23,6 +23,9 @@ export interface SnapshotOrigin {
 export interface SnapshotContent {
   types: Record<string, Record<string, unknown>[]>;
   media: SnapshotMedia[];
+  site_documents?: { title: string; purpose: string; url: string; sha256: string; aliases?: string[] }[];
+  managed_legacy_pdf_aliases?: string[];
+  managed_signed_offer_aliases?: string[];
   historicalExceptions?: HistoricalException[];
 }
 
@@ -149,7 +152,17 @@ function canonicalContent(content: SnapshotContent): unknown {
       if (byId !== 0) return byId;
       return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
     });
-  return { types, media, ...(content.historicalExceptions === undefined ? {} : {
+  const siteDocuments = content.site_documents === undefined ? undefined : [...content.site_documents]
+    .map(sortValue)
+    .sort((a, b) => {
+      const left = JSON.stringify(a);
+      const right = JSON.stringify(b);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  return { types, media, ...(siteDocuments === undefined ? {} : { site_documents: siteDocuments }),
+    ...(content.managed_legacy_pdf_aliases === undefined ? {} : { managed_legacy_pdf_aliases: [...content.managed_legacy_pdf_aliases].sort() }),
+    ...(content.managed_signed_offer_aliases === undefined ? {} : { managed_signed_offer_aliases: [...content.managed_signed_offer_aliases].sort() }),
+    ...(content.historicalExceptions === undefined ? {} : {
     historicalExceptions: [...content.historicalExceptions].map(sortValue)
       .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0),
   }) };

@@ -25,6 +25,30 @@
       "type": "richtext",
       "required": false
     },
+    "organization_seed_sha256": {
+      "type": "string",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "svedeniya-ob-obrazovatelnoy-organizatsii"
+          ]
+        }
+      }
+    },
+    "privacy_seed_sha256": {
+      "type": "string",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "politika-konfidencialnosti"
+          ]
+        }
+      }
+    },
     "legacy_id": {
       "type": "string",
       "unique": true
@@ -64,6 +88,68 @@
     "student_document_form_url": {
       "type": "string",
       "conditions": { "visible": { "==": [{ "var": "slug" }, "oplata"] } }
+    },
+    "organization_sections": {
+      "type": "component",
+      "component": "organization.section",
+      "repeatable": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "svedeniya-ob-obrazovatelnoy-organizatsii"
+          ]
+        }
+      }
+    },
+    "organization_anchor_history": {
+      "type": "json",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "svedeniya-ob-obrazovatelnoy-organizatsii"
+          ]
+        }
+      }
+    },
+    "privacy_previous_edition": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::site-document.site-document",
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "politika-konfidencialnosti"
+          ]
+        }
+      }
+    },
+    "show_privacy_previous_edition": {
+      "type": "boolean",
+      "default": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "politika-konfidencialnosti"
+          ]
+        }
+      }
+    },
+    "seller_name": {
+      "type": "string",
+      "conditions": { "visible": { "==": [{ "var": "slug" }, "knigi-i-uchebnye-materialy"] } }
+    },
+    "seller_inn": {
+      "type": "string",
+      "conditions": { "visible": { "==": [{ "var": "slug" }, "knigi-i-uchebnye-materialy"] } }
+    },
+    "seller_ogrnip": {
+      "type": "string",
+      "conditions": { "visible": { "==": [{ "var": "slug" }, "knigi-i-uchebnye-materialy"] } }
     }
   },
   "config": {
@@ -83,6 +169,33 @@
         "edit": {
           "label": "Ссылка на форму заполнения документов"
         }
+      },
+      "organization_sections": {
+        "edit": {
+          "label": "Разделы страницы",
+          "description": "Добавляйте разделы и задавайте порядок. Черновик попадёт на сайт после публикации страницы и отдельного обновления сайта. При скрытии или удалении раздела проверьте ссылки, ведущие на его адрес."
+        }
+      },
+      "privacy_previous_edition": {
+        "edit": {
+          "label": "Предыдущая редакция политики",
+          "description": "Выберите ранее опубликованный документ. Ссылка отображается только при включённом поле ниже."
+        }
+      },
+      "show_privacy_previous_edition": {
+        "edit": {
+          "label": "Показывать ссылку на прежнюю редакцию",
+          "description": "Снимите отметку, чтобы убрать ссылку, не меняя основной текст политики."
+        }
+      },
+      "seller_name": {
+        "edit": { "label": "Продавец: имя или наименование", "description": "Общие реквизиты продавца для страниц книг и сотрудничества." }
+      },
+      "seller_inn": {
+        "edit": { "label": "Продавец: ИНН", "description": "Укажите ИНН без лишнего текста." }
+      },
+      "seller_ogrnip": {
+        "edit": { "label": "Продавец: ОГРНИП", "description": "Укажите ОГРНИП без лишнего текста." }
       }
     }
   }

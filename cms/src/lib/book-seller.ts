@@ -11,3 +11,18 @@ export function checkBookIntroduction(value: unknown) {
   })) return 'Текст содержит недопустимые управляющие символы.';
   return null;
 }
+
+export function checkBookSellerDetails(name: unknown, inn: unknown, ogrnip: unknown): string | null {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 300) {
+    return 'Укажите имя или наименование продавца длиной до 300 символов.';
+  }
+  if ([inn, ogrnip].some((value) => value != null && typeof value !== 'string')) {
+    return 'Введите ИНН и ОГРНИП цифрами.';
+  }
+  const normalizedInn = typeof inn === 'string' ? inn.trim() : '';
+  const normalizedOgrnip = typeof ogrnip === 'string' ? ogrnip.trim() : '';
+  if (!normalizedInn && !normalizedOgrnip) return null;
+  if (!/^\d{10}(?:\d{2})?$/.test(normalizedInn)) return 'Введите ИНН из 10 или 12 цифр.';
+  if (!/^\d{15}$/.test(normalizedOgrnip)) return 'Введите ОГРНИП из 15 цифр.';
+  return null;
+}

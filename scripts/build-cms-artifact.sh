@@ -90,6 +90,9 @@ cp scripts/run-data-migrations.mjs \
   scripts/audit-data-migration.mjs \
   scripts/audit-occurrence-start-time.mjs \
   scripts/audit-schema-snapshot.mjs \
+  scripts/organization-content-seed-manifest.mjs \
+  scripts/organization-content-seed-strapi.mjs \
+  scripts/organization-content-seed-writer.mjs \
   scripts/institute-method-author-classification.mjs \
   scripts/normalize-null-documents-state.mjs "$OUT/scripts/"
 

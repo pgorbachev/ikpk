@@ -8,6 +8,7 @@ unit names, executable paths, or filesystem destinations from an SSH caller.
 from __future__ import annotations
 
 import argparse
+import array
 import base64
 import secrets
 import io
@@ -15,17 +16,22 @@ import hashlib
 import json
 import errno
 import fcntl
+from html.parser import HTMLParser
+import importlib.util
 import os
 import pwd
 import re
 import shutil
 import shlex
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 import time
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -34,8 +40,10 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote, urlsplit
 
 try:
+    from .private_document_files import LIVE_DIRECTORY, copy_private_pdfs, restore_private_pdfs, verify_private_pdf_backup
     from .rehearsal_state import RehearsalRefusal, RehearsalState, durable_json
 except ImportError:  # Installed wrapper places both files in one private module directory.
+    from private_document_files import LIVE_DIRECTORY, copy_private_pdfs, restore_private_pdfs, verify_private_pdf_backup
     from rehearsal_state import RehearsalRefusal, RehearsalState, durable_json
 
 
@@ -72,7 +80,8 @@ SHA256_RE = re.compile(r"[a-f0-9]{64}\Z")
 # Covers one 50,000,000-byte review after base64 plus its bounded control envelope.
 MIGRATION_REVIEW_TRANSPORT_LIMIT = 64 * 1024 * 1024
 STAGING194_PAIRED_HELPER_IDENTITY_CAPABILITY = "paired-helper-identity-v1"
-HOST_HELPER_RUNTIME_MODULES = ("rehearsal_host.py", "rehearsal_state.py", "housekeeping_journal.py")
+HOST_HELPER_RUNTIME_MODULES = ("rehearsal_host.py", "rehearsal_state.py", "housekeeping_journal.py",
+                              "publication-remote.py", "private_document_files.py")
 DESTINATION_LOCKED_ACTIONS = frozenset({
     "cms-update", "static-publish", "static-main", "static-main-recover",
     "recover", "restore", "finalize-recover", "cleanup-site",
@@ -2028,6 +2037,22 @@ def _cleanup_after_commit(config: dict[str, Any], state: RehearsalState, operati
     return {**result, "cleanupPending": True, "cleanupError": workspace_error[:500]}
 
 
+def _finish_recovery_terminal(config: dict[str, Any], state: RehearsalState,
+                              operation_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    if result.get("phase") == "recovered":
+        marker = _read_site_publication_marker(config)
+        if marker and marker["operationId"] == operation_id:
+            _clear_site_publication_marker(config, operation_id)
+    elif (result.get("phase") == "committed"
+          and result.get("recoveryOutcome") == "verified-forward-commit"):
+        result.update(_cleanup_after_commit(config, state, operation_id))
+        if not result.get("cleanupPending"):
+            marker = _read_site_publication_marker(config)
+            if marker and marker["operationId"] == operation_id:
+                _clear_site_publication_marker(config, operation_id)
+    return result
+
+
 def _save_bytes(path: Path, payload: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.parent.is_symlink():
@@ -2109,6 +2134,10 @@ def _write_gate(config: dict[str, Any], enabled: bool) -> None:
     # The fixed setup binds this server-level include to every CMS-proxy vhost; no locations are added.
     server_bytes = ("# managed by ikpk-rehearsal; included from each configured CMS-proxy vhost\n"
                     "if ($ikpk_rehearsal_write_block) { return 503; }\n").encode()
+    if config.get("sitePublicationMarker"):
+        managed_locations = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+        if managed_locations.exists():
+            server_bytes += f"include {managed_locations};\n".encode()
     map_path = Path(config["nginxMapFile"])
     server_path = Path(config["nginxServerGateFile"])
     old_map = map_path.read_bytes() if map_path.exists() else None
@@ -2338,6 +2367,62 @@ def _capture_media(config: dict[str, Any], destination: Path) -> list[dict[str, 
     return inventory
 
 
+MANAGED_PDF_BACKUP_STATE = ".managed-pdf-state.json"
+
+
+def _capture_backup_managed_pdf_state(config: dict[str, Any], destination: Path) -> Optional[str]:
+    if not {"staticReleaseRoot", "currentStatic"}.issubset(config):
+        return None
+    current = Path(config["currentStatic"])
+    state_path = Path(config["staticReleaseRoot"]).parent / MANAGED_PDF_BACKUP_STATE
+    if not os.path.lexists(current) and not os.path.lexists(state_path):
+        return None
+    session = _static_main_managed_pdf_session(config)
+    publisher = _PUBLICATION_REMOTE_MODULE
+    try:
+        state = session.managed_pdf_state_value()
+        release = _current_target(current) if os.path.lexists(current) else None
+        manifest = session.managed_pdf_manifest(str(release)) if release is not None else None
+        if state is None:
+            if manifest is not None:
+                raise HostFailure("managed PDF backup history is missing for the active release")
+            return None
+        if state["intent"] is not None:
+            raise HostFailure("managed PDF backup has an unfinished activation")
+        committed = state["committed"]
+        if committed["generation"] > 0:
+            if (manifest is None or session.current_release_path() != str(release)
+                    or publisher.tree_digest(str(release)) != committed["digest"]
+                    or manifest["active"] != committed["active"]
+                    or any(os.path.lexists(release / route.lstrip("/")) for route in committed["retired"])):
+                raise HostFailure("managed PDF backup history does not match the active release")
+        elif manifest is not None:
+            raise HostFailure("managed PDF backup has no committed history for the active release")
+        raw = _cohort_file(state_path, maximum=publisher.MAX_MANAGED_PDF_STATE_BYTES)
+        if json.loads(raw) != state:
+            raise HostFailure("managed PDF backup history changed during capture")
+        _save_bytes(destination / MANAGED_PDF_BACKUP_STATE, raw)
+        return sha256_file_bytes(raw)
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"managed PDF backup history could not be captured: {error}") from error
+
+
+def _verify_backup_managed_pdf_state(directory: Path, manifest: dict[str, Any]) -> None:
+    path = directory / MANAGED_PDF_BACKUP_STATE
+    digest = manifest.get("managedPdfStateSha256")
+    if "managedPdfStateSha256" not in manifest and not os.path.lexists(path):
+        return
+    failure = "managed PDF backup history differs from its manifest digest"
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise HostFailure(failure)
+    try:
+        raw = _cohort_file(path, maximum=4 * 1024 * 1024)
+    except (OSError, HostFailure) as error:
+        raise HostFailure(failure) from error
+    if sha256_file_bytes(raw) != digest:
+        raise HostFailure(failure)
+
+
 def _backup(config: dict[str, Any], operation_id: str) -> dict[str, Any]:
     import sqlite3
     live = Path(config["cmsDatabase"]).resolve(strict=True)
@@ -2382,6 +2467,12 @@ def _backup(config: dict[str, Any], operation_id: str) -> dict[str, Any]:
                 "postCheckpointLiveSha256": post_checkpoint_live_sha,
                 "databaseSha256": sha256_file(database_copy), "mediaManifestSha256": sha256_file(backup_dir / "media-manifest.json"),
                 "media": media}
+    private_documents = _capture_private_documents(config, database_copy, backup_dir)
+    if private_documents:
+        manifest["privateDocuments"] = private_documents
+    managed_state_digest = _capture_backup_managed_pdf_state(config, backup_dir)
+    if managed_state_digest is not None:
+        manifest["managedPdfStateSha256"] = managed_state_digest
     if config.get("profile") == "production-paired":
         prior = _current_historical_manifest(config)
         if prior is not None:
@@ -2440,6 +2531,624 @@ def _tree_sha256(root: Path) -> str:
         digest.update(relative)
         digest.update(bytes.fromhex(sha256_file(path)))
     return digest.hexdigest()
+
+
+_PUBLICATION_REMOTE_MODULE = None
+
+
+def _static_main_managed_pdf_session(config: dict[str, Any]):
+    """Load the trusted shared managed-PDF journal/parser from the installed helper set."""
+    global _PUBLICATION_REMOTE_MODULE
+    if _PUBLICATION_REMOTE_MODULE is None:
+        module_path = Path(__file__).resolve().with_name("publication-remote.py")
+        if module_path.is_symlink() or not module_path.is_file():
+            raise HostFailure("shared managed-PDF publication helper is unavailable")
+        spec = importlib.util.spec_from_file_location("ikpk_publication_remote", module_path)
+        if spec is None or spec.loader is None:
+            raise HostFailure("shared managed-PDF publication helper could not be loaded")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PUBLICATION_REMOTE_MODULE = module
+    profile = config.get("profile", "staging194")
+    destination = "prod" if profile in ("production-static", "production-paired") else "stand"
+    root = Path(config["staticReleaseRoot"]).parent
+    allow_payment_disabled_offer = (
+        profile == "staging194"
+        and config.get("siteBaseUrl") == "https://194.226.99.10"
+        and config.get("staticMainReleasePolicy") == "ci-only-approved")
+    try:
+        return _PUBLICATION_REMOTE_MODULE.PublicationSession(
+            str(root), destination, allow_payment_disabled_offer=allow_payment_disabled_offer,
+            managed_upload_locations=True)
+    except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
+        raise HostFailure(f"shared managed-PDF journal is unavailable: {error}") from error
+
+
+def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    session = _static_main_managed_pdf_session(config)
+    publisher = _PUBLICATION_REMOTE_MODULE
+    keys = set(request) if isinstance(request, dict) else set()
+    if keys == {"recoverPending"} and request["recoverPending"] is True:
+        return _recover_cms_pdf_release(config, session, publisher)
+    verifying = keys == {"verifyActiveReleaseId", "expectedCurrent"}
+    if verifying:
+        return _verify_active_cms_pdf_release(config, session, publisher, request)
+    restoring = keys == {"restoreReleaseId", "expectedCurrent"}
+    if not restoring and keys != {"releaseId", "expectedCurrent", "treeDigest"}:
+        raise HostFailure("invalid CMS managed PDF activation request")
+    release_id = request["restoreReleaseId" if restoring else "releaseId"]
+    if not isinstance(release_id, str) or not re.fullmatch(r"(?:content-\d{1,20}|[a-f0-9]{40}-[A-Za-z0-9][A-Za-z0-9._-]{0,80})", release_id):
+        raise HostFailure("invalid CMS managed PDF release identifier")
+    root = Path(session.root)
+    release_root = Path(session.releases)
+    if Path(config["currentStatic"]) != Path(session.current):
+        raise HostFailure("CMS managed PDF publication paths are inconsistent")
+    target = release_root / release_id
+    source = target if restoring else root / ".cms-publication-candidates" / release_id
+    try:
+        previous = session.current_identity()
+        if (previous or {}).get("target") != request["expectedCurrent"]:
+            raise HostFailure("current release changed before CMS managed PDF activation")
+        session.no_pending()
+        if not restoring:
+            inbox = source.parent
+            info = inbox.lstat()
+            if (inbox.resolve(strict=True) != inbox or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != pwd.getpwnam(config["cmsUser"]).pw_uid or stat.S_IMODE(info.st_mode) != 0o700):
+                raise HostFailure("CMS managed PDF publication inbox is unsafe")
+            if os.path.lexists(target):
+                raise HostFailure("CMS managed PDF staged release already exists")
+            digest = publisher.valid_digest(request["treeDigest"])
+            # Validate an independent protected copy before changing the serving policy.
+            scratch_parent = Path(config["sitePublicationMarker"]).parent if config.get("sitePublicationMarker") else None
+            with tempfile.TemporaryDirectory(prefix="ikpk-cms-activation-", dir=scratch_parent) as scratch:
+                sealed = Path(scratch) / release_id
+                session.copy_sealed_tree(str(source), str(sealed), digest)
+                _validate_managed_payment_tree(session, sealed)
+                meta = publisher.read_json(str(sealed / "release.json"))
+                if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
+                        or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
+                    raise HostFailure("CMS managed PDF release identity is invalid")
+                for path in (root, release_root):
+                    info = path.lstat()
+                    if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+                        raise HostFailure("CMS managed PDF serving directory is not protected")
+                    path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
+                try:
+                    os.rename(sealed, target)
+                except OSError as error:
+                    if error.errno != errno.EXDEV:
+                        raise
+                    session.copy_sealed_tree(str(sealed), str(target), digest)
+                publisher.sync_dir(session.releases)
+                session.mark_candidate(release_id)
+        else:
+            digest = publisher.tree_digest(str(target))
+            _validate_managed_payment_tree(session, target)
+        meta = publisher.read_json(str(target / "release.json"))
+        operation = session.operation({
+            "publicationId": "cms-pdf-" + uuid.uuid4().hex,
+            "destinationId": session.destination,
+            "commit": meta.get("commit"), "snapshotId": meta.get("snapshotId"),
+            "releaseId": release_id, "treeDigest": digest,
+        })
+        session.staged[release_id] = digest
+        session.prepare({"operation": operation, "releaseId": release_id,
+                         "expectedDigest": digest, "rollback": restoring})
+        intent = session.managed_pdf_state_value()["intent"]
+        _prepare_managed_upload_locations(config, {"active": intent["nextActive"], "retired": intent["nextRetired"]})
+        session.activate({"operation": operation})
+        session.complete_recovery({"operation": operation})
+        if config.get("siteBaseUrl"):
+            _verify_managed_pdf_serving(config, session.managed_pdf_state_value()["committed"])
+        session.clear_pending()
+        return {"releaseId": release_id, "commit": operation["commit"], "snapshotId": operation["snapshotId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF activation refused: {error}") from error
+
+
+def _verify_active_cms_pdf_release(config, session, publisher, request):
+    release_id = request["verifyActiveReleaseId"]
+    try:
+        session.no_pending()
+        proof = session.current_release_proof()
+        if (proof is None or proof["identity"]["target"] != request["expectedCurrent"]
+                or proof["releaseId"] != release_id
+                or Path(config["currentStatic"]) != Path(session.current)):
+            raise HostFailure("current release changed before CMS managed PDF verification")
+        release = Path(session.release(release_id))
+        state = session.managed_pdf_state_value()
+        committed = state["committed"] if state and state["intent"] is None else None
+        if not committed or not committed["generation"]:
+            raise HostFailure("current release is missing a protected, committed managed PDF state")
+        for directory in (Path(session.root), Path(session.releases), release):
+            info = directory.lstat()
+            if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o022):
+                raise HostFailure("current release directory is not protected")
+        if publisher.tree_digest(str(release)) != committed["digest"]:
+            raise HostFailure("current release digest differs from the committed managed PDF state")
+        _validate_managed_payment_tree(session, release)
+        if session.managed_pdf_manifest(str(release))["active"] != committed["active"]:
+            raise HostFailure("current release changes the active managed PDF inventory")
+        if not config.get("siteBaseUrl"):
+            raise HostFailure("current release cannot be verified without a site URL")
+        _verify_managed_pdf_serving(config, committed)
+        meta = publisher.read_json(str(release / "release.json"))
+        if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
+                or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
+            raise HostFailure("current release identity is invalid")
+        served = _read_served_release(config)
+        if served.get("commit") != meta["commit"] or served.get("snapshotId") != meta["snapshotId"]:
+            raise HostFailure("served /release.json does not identify the current CMS release")
+        return {"releaseId": release_id, "commit": meta["commit"], "snapshotId": meta["snapshotId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF verification refused: {error}") from error
+
+
+def _validate_managed_payment_tree(session, release: Path) -> None:
+    manifest = session.managed_pdf_manifest(str(release))
+    if manifest is None:
+        raise HostFailure("managed PDF activation requires an admitted release manifest")
+    for entry in manifest["active"]:
+        for alias in entry["aliases"]:
+            file = release / alias.removeprefix("/")
+            if not file.is_file() or file.is_symlink() or sha256_file(file) != entry["sha256"]:
+                raise HostFailure(f"managed PDF alias differs from the admitted bytes: {alias}")
+    payment = release / "oplata/index.html"
+    if not payment.is_file() or payment.is_symlink():
+        raise HostFailure("managed PDF release is missing the payment dialog page")
+    signed_route = manifest["offerUrl"]
+    if session.allow_payment_disabled_offer and signed_route is not None:
+        raise HostFailure("payment-disabled staging release unexpectedly contains a signed offer")
+
+    class PaymentConsent(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.consent = False
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == "label":
+                self.consent = fields.get("for") == "payment-offer"
+            if tag == "a" and self.consent:
+                self.links.append(fields.get("href"))
+
+        def handle_endtag(self, tag):
+            if tag == "label":
+                self.consent = False
+
+    parser = PaymentConsent()
+    parser.feed(payment.read_text(encoding="utf-8"))
+    if parser.links != ([signed_route] if signed_route else []):
+        raise HostFailure("managed PDF link in the payment dialog differs from the admitted offer")
+
+
+def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict[str, Any]:
+    try:
+        if not os.path.lexists(session.pending):
+            if os.path.lexists(session.preparation):
+                raise HostFailure("CMS managed PDF activation has incomplete preparation evidence")
+            return {"status": "idle"}
+        operation = session.read_pending()
+        if not operation["publicationId"].startswith("cms-pdf-"):
+            raise HostFailure("pending publication is not a CMS managed PDF activation")
+        preparation = session.read_preparation(operation)
+        operation_data = {"operation": operation}
+        state = session.managed_pdf_state_value()
+        intent = state["intent"] if state else None
+        old_pointer = preparation and session.current_identity() == preparation["previousCurrent"]
+        old_intent_pointer = intent and intent["op"] == operation and session.current_release_proof() == intent["old"]
+        if old_pointer or old_intent_pointer:
+            session.cancel_recovery(operation_data)
+            return {"status": "cancelled", "releaseId": operation["releaseId"]}
+        session.complete_recovery(operation_data)
+        if config.get("siteBaseUrl"):
+            _verify_managed_pdf_serving(config, session.managed_pdf_state_value()["committed"])
+        session.clear_pending()
+        return {"status": "completed", "releaseId": operation["releaseId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF recovery refused: {error}") from error
+
+
+def _managed_upload_locations(config: dict[str, Any], manifest: dict[str, Any],
+                              retained_routes: set[str] | None = None) -> bytes:
+    current = config["currentStatic"]
+    if current != "/var/www/ikpk/current":
+        raise HostFailure("managed raw PDF routes require the fixed static pointer")
+    routes = set(manifest["retired"]) | (retained_routes or set())
+    for item in manifest["active"]:
+        routes.update([item["url"], *item["aliases"]])
+    uploads = sorted(route for route in routes if route.startswith("/uploads/"))
+    lines = ["# Managed legacy upload PDFs follow the same active release pointer as pages."]
+    if uploads:
+        roots = [item["path"] for item in config["mediaRoots"] if item.get("prefix") == "/uploads/"]
+        if len(roots) != 1 or not re.fullmatch(r"/[A-Za-z0-9._/-]+", roots[0]):
+            raise HostFailure("managed raw PDF routes require one literal legacy upload directory")
+        legacy = roots[0].rstrip("/")
+        for route in uploads:
+            if any(not (char.isalnum() or char in "/._~-") for char in route):
+                raise HostFailure("invalid legacy upload PDF route in committed history")
+            relative = route.removeprefix("/uploads/")
+            lines.extend([
+                f'location = "{route}" {{',
+                "    open_file_cache off;",
+                f"    set $ikpk_managed_pdf_base {current}/uploads;",
+                f"    if (!-f {current}/.ikpk-managed-pdfs.json) {{",
+                f"        set $ikpk_managed_pdf_base {legacy};",
+                "    }",
+                f'    alias "$ikpk_managed_pdf_base/{relative}";',
+                '    add_header Cache-Control "no-cache" always;',
+                '    add_header X-Robots-Tag "noindex, nofollow" always;',
+                "}",
+            ])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _prepare_managed_upload_locations(config: dict[str, Any], manifest: dict[str, Any]) -> None:
+    if "sitePublicationMarker" not in config:
+        return
+    path = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+    desired = _managed_upload_locations(config, manifest)
+    if not os.path.lexists(path) and b'location =' not in desired:
+        return
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o644):
+        raise HostFailure("managed raw PDF locations file is not protected")
+    previous = path.read_bytes()
+    retained = {route.decode("utf-8") for route in re.findall(rb'^location = "([^"\n]+)"', previous, re.MULTILINE)}
+    expected = _managed_upload_locations(config, manifest, retained)
+    if b'location =' not in expected:
+        return
+    old_workers = _nginx_worker_pids(config)
+    try:
+        if previous != expected:
+            _save_bytes(path, expected, 0o644)
+        probe = run([config["nginxBinary"], "-T"], timeout=30)
+        if f"# configuration file {path}:" not in probe.stdout + probe.stderr:
+            raise HostFailure("nginx does not include managed raw PDF locations")
+        run([config["nginxBinary"], "-t"], timeout=30)
+        # Reapply on retry even if the file is unchanged: a prior process may
+        # have died between replacing the include and reloading nginx.
+        run(["/usr/bin/systemctl", "reload", config["nginxService"]], timeout=30)
+        _wait_nginx_workers_exit(old_workers, timeout=120)
+    except Exception:
+        if previous != expected:
+            _save_bytes(path, previous, 0o644)
+        raise
+
+
+def _verify_managed_pdf_serving(config: dict[str, Any], committed: dict[str, Any]) -> None:
+    site = config["siteBaseUrl"].rstrip("/")
+    with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-probes-") as temporary:
+        pdf = Path(temporary) / "response.pdf"
+        for document in committed["active"]:
+            for route in [document["url"], *document["aliases"]]:
+                result = run(["/usr/bin/curl", "--silent", "--show-error", "--max-time", "15",
+                              "--max-filesize", str(10 * 1024 * 1024), "--output", str(pdf),
+                              "--write-out", "%{http_code} %{content_type}", site + quote(route, safe="/")],
+                             check=False, timeout=20)
+                if (result.returncode != 0 or result.stdout.split(";", 1)[0].strip() != "200 application/pdf"
+                        or not pdf.is_file() or sha256_file(pdf) != document["sha256"]):
+                    raise HostFailure(f"active managed PDF bytes are not served: {route}")
+                pdf.unlink()
+        for route in committed["retired"]:
+            result = run(["/usr/bin/curl", "--silent", "--show-error", "--max-time", "15", "--output", "/dev/null",
+                          "--write-out", "%{http_code}", site + quote(route, safe="/")], check=False, timeout=20)
+            if result.returncode != 0 or result.stdout.strip() not in ("404", "410"):
+                raise HostFailure(f"retired managed PDF remains accessible: {route}")
+
+
+def _read_cms_handoff(peer: socket.socket) -> tuple[dict[str, Any], int]:
+    descriptors = array.array("i")
+    payload, ancillary, flags, _ = peer.recvmsg(8193, socket.CMSG_SPACE(2 * descriptors.itemsize))
+    try:
+        for level, kind, value in ancillary:
+            if level != socket.SOL_SOCKET or kind != socket.SCM_RIGHTS:
+                raise HostFailure("CMS managed PDF activation received an unknown socket attachment")
+            descriptors.frombytes(value[:len(value) - (len(value) % descriptors.itemsize)])
+        if flags & socket.MSG_CTRUNC or len(descriptors) != 1:
+            raise HostFailure("CMS managed PDF activation must carry one publication lock descriptor")
+        while len(payload) <= 8192:
+            more = peer.recv(8193 - len(payload))
+            if not more:
+                break
+            payload += more
+        if not payload or len(payload) > 8192:
+            raise HostFailure("CMS managed PDF activation request has invalid size")
+        return json.loads(payload), descriptors.pop()
+    finally:
+        for fd in descriptors:
+            os.close(fd)
+
+
+def cms_publication_main(profile: str) -> int:
+    if sys.argv[1:] == ["serve"] and os.geteuid() == 0:
+        with socket.socket(fileno=0) as peer:
+            peer.settimeout(30)
+            try:
+                config = _root_config(_config_path_for_profile(profile), expected_profile=profile)
+                credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                _, uid, _ = struct.unpack("3i", credentials)
+                if uid != pwd.getpwnam(config["cmsUser"]).pw_uid:
+                    raise HostFailure("CMS managed PDF publication caller is not the configured CMS user")
+                request, lock_fd = _read_cms_handoff(peer)
+                try:
+                    with _destination_publication_lock(config, prelocked_fd=lock_fd):
+                        if _read_site_publication_marker(config) is not None:
+                            raise HostFailure("host publication must be recovered before CMS activation")
+                        result = _activate_cms_pdf_release(config, request)
+                finally:
+                    os.close(lock_fd)
+            except (OSError, ValueError, HostFailure) as error:
+                result = {"error": str(error)}
+            peer.sendall(json.dumps(result, sort_keys=True).encode("utf-8"))
+            return 0
+
+    try:
+        if len(sys.argv) != 1:
+            raise HostFailure("CMS managed PDF publication uses a fixed local socket")
+        request = sys.stdin.buffer.read(8193)
+        if not request or len(request) > 8192:
+            raise HostFailure("CMS managed PDF activation request has invalid size")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.settimeout(50 * 60)
+            peer.connect("/run/ikpk-cms-publication.sock")
+            credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            _, uid, _ = struct.unpack("3i", credentials)
+            if uid != 0:
+                raise HostFailure("CMS managed PDF publication socket is not root-owned")
+            sent = peer.sendmsg([request], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [3]))])
+            if sent < len(request):
+                peer.sendall(request[sent:])
+            peer.shutdown(socket.SHUT_WR)
+            with peer.makefile("rb") as response:
+                payload = response.read(8193)
+        if len(payload) > 8192:
+            raise HostFailure("CMS managed PDF publication response has invalid size")
+        result = json.loads(payload)
+        if "error" in result:
+            raise HostFailure(result["error"])
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (OSError, ValueError, HostFailure) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+
+
+def _static_main_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        return session, session.validate_static_main_managed_pdf_admission(
+            str(candidate.resolve(strict=True)), reconcile=reconcile)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _finish_static_main_managed_pdf_commit(config: dict[str, Any], candidate: Path, digest: str):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        return session.finish_static_main_managed_pdf_commit(str(candidate.resolve(strict=True)), digest)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any], candidate: Path,
+                                                          old: Path) -> None:
+    session, admission = _static_main_managed_pdf_admission(config, candidate, reconcile=False)
+    if not admission or not admission.get("managed"):
+        return
+    old_manifest = session.managed_pdf_manifest(str(old))
+    if old_manifest is None:
+        raise HostFailure("static-main rollback refused because the previous release has no managed PDF proof")
+    old_routes = session.managed_pdf_route_set(old_manifest["active"])
+    incompatible = sorted(old_routes.intersection(admission["retired"]))
+    if incompatible:
+        raise HostFailure("static-main rollback refused because it would restore retired managed PDF routes: "
+                          + ", ".join(incompatible))
+
+
+def _assert_paired_managed_pdf_release_protected(config: dict[str, Any], candidate: Path,
+                                                 digest: str, *, legacy_parents: bool = False) -> None:
+    """Require a static release to be immutable to CMS before it seeds PDF history."""
+    release_root = Path(config["staticReleaseRoot"])
+    try:
+        publication_root = release_root.parent
+        publication_root_info = publication_root.lstat()
+        root_info = release_root.lstat()
+        candidate_info = candidate.lstat()
+        owner = os.geteuid()
+        if (publication_root.resolve(strict=True) != publication_root
+                or not stat.S_ISDIR(publication_root_info.st_mode) or publication_root_info.st_uid != owner
+                or (not legacy_parents and publication_root_info.st_mode & 0o022)
+                or release_root.resolve(strict=True) != release_root or candidate.resolve(strict=True) != candidate
+                or not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != owner
+                or (not legacy_parents and root_info.st_mode & 0o022)
+                or not stat.S_ISDIR(candidate_info.st_mode) or candidate_info.st_uid != owner
+                or stat.S_IMODE(candidate_info.st_mode) & 0o022
+                or candidate.parent != release_root):
+            raise HostFailure("paired managed PDF candidate is not a protected root-owned static release")
+        before = _tree_sha256(candidate)
+        if before != digest:
+            raise HostFailure("paired managed PDF candidate differs from the accepted static tree")
+        for path in (candidate, *candidate.rglob("*")):
+            info = path.lstat()
+            if (info.st_uid != owner or info.st_mode & 0o022
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))):
+                raise HostFailure("paired managed PDF candidate contains a writable or unsupported object")
+        if _tree_sha256(candidate) != before:
+            raise HostFailure("paired managed PDF candidate changed during protection checks")
+    except OSError as error:
+        raise HostFailure("paired managed PDF candidate could not be protected") from error
+
+
+def _paired_pdf_directory_modes(config: dict[str, Any]) -> list[dict[str, int]]:
+    releases = Path(config["staticReleaseRoot"])
+    modes = []
+    for path in (releases.parent, releases):
+        info = path.lstat()
+        if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise HostFailure("paired PDF publication directories are not controlled by the host helper")
+        modes.append({"device": info.st_dev, "inode": info.st_ino, "mode": stat.S_IMODE(info.st_mode)})
+    return modes
+
+
+def _set_paired_pdf_directory_modes(config: dict[str, Any], modes: list[dict[str, int]], *, restore: bool) -> None:
+    releases = Path(config["staticReleaseRoot"])
+    if len(modes) != 2:
+        raise HostFailure("paired PDF publication directory evidence is invalid")
+    for path, saved in zip((releases.parent, releases), modes):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            current = os.fstat(fd)
+            original = saved["mode"]
+            protected = original & ~0o022
+            if ((current.st_dev, current.st_ino) != (saved["device"], saved["inode"])
+                    or current.st_uid != os.geteuid()
+                    or stat.S_IMODE(current.st_mode) not in (original, protected)):
+                raise HostFailure("paired PDF publication directory identity changed")
+            os.fchmod(fd, original if restore else protected)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _paired_pdf_directory_record(state: RehearsalState, operation_id: str) -> Optional[dict]:
+    return next((row for row in state._operation_rows(operation_id)
+                 if row.get("record") == "paired-pdf-directory-protection"), None)
+
+
+def _prepare_paired_pdf_directories(config: dict[str, Any], state: RehearsalState,
+                                     operation_id: str, candidate: Path, digest: str) -> None:
+    if config.get("profile") not in ("staging194", "production-paired"):
+        return
+    session = _static_main_managed_pdf_session(config)
+    if session.managed_pdf_manifest(str(candidate)) is None:
+        return
+    evidence = _paired_pdf_directory_record(state, operation_id)
+    if evidence is not None:
+        if evidence.get("candidateDigest") != digest:
+            raise HostFailure("paired PDF directory transition names a different candidate")
+        _set_paired_pdf_directory_modes(config, evidence["directories"], restore=False)
+        return
+    modes = _paired_pdf_directory_modes(config)
+    if not any(item["mode"] & 0o022 for item in modes):
+        return
+    _assert_paired_managed_pdf_release_protected(config, candidate, digest, legacy_parents=True)
+    _validate_managed_payment_tree(session, candidate)
+    history = session.managed_pdf_state_value()
+    if history is not None and (history["committed"]["generation"] != 0 or history["intent"] is not None):
+        raise HostFailure("existing managed PDF history has unexpectedly writable publication directories")
+    state._append({"version": 1, "record": "paired-pdf-directory-protection", "operationKind": "paired",
+                   "operationId": operation_id, "candidateDigest": digest, "directories": modes})
+    _set_paired_pdf_directory_modes(config, modes, restore=False)
+
+
+def _restore_paired_pdf_directories(config: dict[str, Any], state: RehearsalState,
+                                     operation_id: str, active: Path) -> None:
+    evidence = _paired_pdf_directory_record(state, operation_id)
+    if evidence is None:
+        return
+    session = _static_main_managed_pdf_session(config)
+    if session.managed_pdf_manifest(str(active)) is not None:
+        return
+    history = session.managed_pdf_state_value()
+    if (history is not None and (history["committed"]["generation"] != 0 or history["intent"] is not None)
+            or _current_target(Path(config["currentStatic"])) != active):
+        raise HostFailure("cannot restore legacy publication directories after managed PDF activation")
+    _set_paired_pdf_directory_modes(config, evidence["directories"], restore=True)
+
+
+def _paired_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):
+    session = _static_main_managed_pdf_session(config)
+    try:
+        candidate_manifest = session.managed_pdf_manifest(str(candidate.resolve(strict=True)))
+        if candidate_manifest is not None:
+            _validate_managed_payment_tree(session, candidate)
+        state = session.managed_pdf_state_value()
+        if candidate_manifest is None and state is None:
+            current = session.current_identity()
+            if current is None:
+                return session, None
+            current_path = os.path.realpath(session.current)
+            if session.managed_pdf_manifest(current_path) is None:
+                return session, None
+        return session, session.validate_managed_pdf_admission(
+            str(candidate.resolve(strict=True)), reconcile=reconcile)
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+
+
+def _admit_paired_managed_pdf_candidate(config: dict[str, Any], candidate: Path, digest: str, *, reconcile: bool = True):
+    if config.get("profile") not in ("staging194", "production-paired"):
+        return None, None
+    session = _static_main_managed_pdf_session(config)
+    try:
+        candidate_manifest = session.managed_pdf_manifest(str(candidate.resolve(strict=True)))
+        state = session.managed_pdf_state_value()
+        if candidate_manifest is None and (state is None or state["committed"]["generation"] == 0):
+            current = session.current_identity()
+            if current is None or session.managed_pdf_manifest(os.path.realpath(session.current)) is None:
+                return session, None
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+    _assert_paired_managed_pdf_release_protected(config, candidate, digest)
+    return _paired_managed_pdf_admission(config, candidate, reconcile=reconcile)
+
+
+def _assert_paired_automatic_rollback_pdf_compatible(config: dict[str, Any], candidate: Path,
+                                                     old: Path) -> None:
+    session, admission = _paired_managed_pdf_admission(config, candidate, reconcile=False)
+    if not admission or not admission.get("managed"):
+        state = session.managed_pdf_state_value()
+        old_manifest = session.managed_pdf_manifest(str(old))
+        if old_manifest is not None and (state is None or state["committed"]["generation"] == 0):
+            raise HostFailure("paired recovery refused because the previous release has managed PDFs but no committed history")
+        return
+    old_manifest = session.managed_pdf_manifest(str(old))
+    if old_manifest is None:
+        raise HostFailure("paired recovery refused because the previous release has no managed PDF proof")
+    old_routes = session.managed_pdf_route_set(old_manifest["active"])
+    incompatible = sorted(old_routes.intersection(admission["retired"]))
+    if incompatible:
+        raise HostFailure("paired recovery refused because it would restore retired managed PDF routes: "
+                          + ", ".join(incompatible))
+
+
+def _finish_paired_managed_pdf_commit(config: dict[str, Any], candidate: Path, digest: str):
+    if (config.get("profile") not in ("staging194", "production-paired")
+            or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
+        return None
+    session = _static_main_managed_pdf_session(config)
+    try:
+        manifest = session.managed_pdf_manifest(str(candidate))
+        state = session.managed_pdf_state_value()
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
+    if manifest is None and (state is None or state["committed"]["generation"] == 0):
+        return None
+    return _finish_static_main_managed_pdf_commit(config, candidate, digest)
+
+
+def _reconcile_paired_managed_pdf_state(config: dict[str, Any]) -> None:
+    if (config.get("profile") not in ("staging194", "production-paired")
+            or not {"staticReleaseRoot", "currentStatic"}.issubset(config)):
+        return
+    session = _static_main_managed_pdf_session(config)
+    try:
+        state = session.reconcile_managed_pdf_state()
+        if state is not None and state["intent"] is not None:
+            raise HostFailure("managed PDF activation remains pending; recover it before paired CMS update")
+        current = session.current_identity()
+        if current is not None:
+            current_path = session.current_release_path()
+            manifest = session.managed_pdf_manifest(current_path)
+            if manifest is not None and (state is None or state["committed"]["generation"] == 0):
+                raise HostFailure("current managed PDF release has no committed history; repair it before paired CMS update")
+    except (_PUBLICATION_REMOTE_MODULE.Refusal, OSError, ValueError) as error:
+        raise HostFailure(str(error)) from error
 
 
 PAIRED_CMS_ENV_KEYS = ("IKPK_BUILD_WORKSPACE", "IKPK_INSTALLED_COMMIT", "INITIAL_PROD_PROFILE",
@@ -2591,6 +3300,8 @@ def _assert_staging194_workspace_ready(config: dict[str, Any], workspace: str | 
         "cms/scripts/capture-staging194.py", "scripts/lib/seal-staging193-capture.mjs",
         "scripts/lib/staging193-capture-bundle.mjs", "scripts/lib/server-capture-sqlite.mjs",
     )
+    if b"from private_document_files import" in (workspace_path / "cms/scripts/capture-staging194.py").read_bytes():
+        required += ("scripts/lib/private_document_files.py",)
     code = ("import os,sys; root=sys.argv[1]; files=sys.argv[2:]; "
             "sys.exit(0 if all(os.path.isfile(os.path.join(root,p)) and "
             "os.access(os.path.join(root,p), os.R_OK) for p in files) else 1)")
@@ -4226,6 +4937,7 @@ def _create_capture_bundle(config: dict[str, Any], operation_id: str, source_sha
     shutil.copy2(database, capture / "database.sqlite")
     media = _capture_media(config, capture)
     durable_json(capture / "media-manifest.json", {"media": media})
+    _capture_private_documents(config, capture / "database.sqlite", capture, active_only=True)
     user = pwd.getpwnam(config["cmsUser"])
     if operation_root.stat().st_uid != user.pw_uid or stat.S_IMODE(operation_root.stat().st_mode) & 0o077:
         raise HostFailure("rehearsal work directory must be private and owned by the CMS service user")
@@ -4411,6 +5123,12 @@ SEMINAR_PROOF_REQUIRED = {"web/package.json", "web/package-lock.json", "web/astr
     *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
     *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")),
     *(f"cms/src/components/{name}.json" for name in ("shared/seo", "seminar/document-record", "seminar/registry-fact", "seminar/nmo-fact"))}
+SEMINAR_PROOF_MANAGED_PDF_SCHEMAS = {f"cms/src/api/{name}/content-types/{name}/schema.json"
+                                     for name in ("site-document", "site-document-version")}
+SEMINAR_PROOF_MANAGED_CONTENT = SEMINAR_PROOF_MANAGED_PDF_SCHEMAS | {
+    "cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
+    "cms/src/api/page/organization-page-markdown.ts",
+}
 
 
 def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict[str, Any]:
@@ -4422,14 +5140,16 @@ def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict
     if path.is_symlink() or not path.is_file() or sha256_file(path) != proof["payloadSha256"]:
         raise HostFailure("seminar proof archive differs from independently admitted digest")
     seen, source_members = set(), set()
+    required = SEMINAR_PROOF_REQUIRED | {name for name in SEMINAR_PROOF_MANAGED_CONTENT
+                                        if os.path.lexists(source_root / name)}
     try:
         with tarfile.open(path, mode="r:*") as archive:
             for member in archive.getmembers():
                 relative = Path(member.name)
                 if (relative.is_absolute() or not relative.parts or ".." in relative.parts or relative.as_posix() in seen
                         or not (member.isfile() or member.isdir())
-                        or not (relative.parts[0] == "web" or relative.as_posix().startswith("cms/src/components/") or relative.as_posix() in SEMINAR_PROOF_REQUIRED
-                                or (member.isdir() and any(name.startswith(relative.as_posix() + "/") for name in SEMINAR_PROOF_REQUIRED)))):
+                        or not (relative.parts[0] == "web" or relative.as_posix().startswith("cms/src/components/") or relative.as_posix() in required
+                                or (member.isdir() and any(name.startswith(relative.as_posix() + "/") for name in required)))):
                     raise HostFailure("seminar proof archive contains unsafe or duplicate source members")
                 seen.add(relative.as_posix())
                 target = source_root / relative
@@ -4451,7 +5171,7 @@ def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict
     archived_components = {name for name in seen if name.startswith("cms/src/components/") and (source_root / name).is_file()}
     if actual_components != archived_components:
         raise HostFailure("seminar proof component source set differs from admitted archive")
-    if not SEMINAR_PROOF_REQUIRED.issubset(seen) or not source_members or source_members != actual_source:
+    if not required.issubset(seen) or not source_members or source_members != actual_source:
         raise HostFailure("seminar proof is missing admitted render source files")
     return proof
 
@@ -4621,6 +5341,100 @@ def _migration_review_arguments(config: dict[str, Any], operation_root: Path, op
         if digest_key:
             result += [flags[2], binding[digest_key]]
     return result
+
+
+def _store_organization_seed(operation_root: Path, user: Any, binding: dict[str, Any], operation_id: str) -> Path:
+    if (not isinstance(binding, dict) or set(binding) != {"seedSha256", "archiveSha256", "archiveBase64"}
+            or not SHA256_RE.fullmatch(str(binding["seedSha256"]))
+            or not SHA256_RE.fullmatch(str(binding["archiveSha256"]))):
+        raise HostFailure("organization seed archive binding is invalid")
+    if not operation_root.is_dir() or operation_root.resolve(strict=True) != operation_root:
+        raise HostFailure("organization seed operation directory is unsafe")
+    try:
+        data = base64.b64decode(binding["archiveBase64"], validate=True)
+        if sha256_file_bytes(data) != binding["archiveSha256"]:
+            raise HostFailure("organization seed archive differs from the admitted digest")
+        files = {}
+        total = 0
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            for member in archive:
+                name = member.name
+                pdf_match = re.fullmatch(r"pdfs/([a-f0-9]{64})\.pdf", name)
+                if (not member.isfile() or name in files or (name != "seed.json" and not pdf_match)
+                        or not 1 <= member.size <= (4 if name == "seed.json" else 10) * 1024 * 1024):
+                    raise HostFailure("organization seed archive has an invalid or repeated member")
+                total += member.size
+                if total > MIGRATION_REVIEW_TRANSPORT_LIMIT:
+                    raise HostFailure("organization seed archive is too large when expanded")
+                stream = archive.extractfile(member)
+                if stream is None:
+                    raise HostFailure("organization seed archive member is unreadable")
+                payload = stream.read(member.size + 1)
+                if (len(payload) != member.size or
+                        sha256_file_bytes(payload) != (pdf_match[1] if pdf_match else binding["seedSha256"]) or
+                        (pdf_match and not payload.startswith(b"%PDF-"))):
+                    raise HostFailure("organization seed archive member differs from the admitted bytes")
+                files[name] = payload
+        manifest = json.loads(files.get("seed.json", b""))
+        if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
+                or manifest.get("operationId") != operation_id or not isinstance(manifest.get("documents"), list)
+                or not manifest["documents"]):
+            raise HostFailure("organization seed manifest does not describe this operation and its PDFs")
+        reviewed = {"seed.json"}
+        for document in manifest["documents"]:
+            digest = document.get("sha256") if isinstance(document, dict) else None
+            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest) or document.get("file") != f"pdfs/{digest}.pdf":
+                raise HostFailure("organization seed archive has an invalid document member reference")
+            reviewed.add(document["file"])
+        if set(files) != reviewed:
+            raise HostFailure("organization seed archive members differ from the admitted inventory")
+    except (OSError, ValueError, tarfile.TarError, TypeError) as error:
+        raise HostFailure(f"organization seed archive is invalid: {error}") from error
+
+    selected = operation_root / "organization-seed"
+    if os.path.lexists(selected):
+        info = selected.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != user.pw_uid or stat.S_IMODE(info.st_mode) != 0o700
+                or selected.resolve(strict=True) != selected):
+            raise HostFailure("existing organization seed directory is unsafe")
+        for name, payload in files.items():
+            path = selected / name
+            info = path.lstat()
+            if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != user.pw_uid or path.read_bytes() != payload):
+                raise HostFailure("existing organization seed differs from the admitted bytes")
+        return selected
+
+    temporary = Path(tempfile.mkdtemp(prefix=".organization-seed-", dir=operation_root))
+    try:
+        (temporary / "pdfs").mkdir(mode=0o700)
+        for name, payload in files.items():
+            path = temporary / name
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                if os.geteuid() == 0:
+                    os.fchown(handle.fileno(), user.pw_uid, user.pw_gid)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+        for directory in (temporary / "pdfs", temporary):
+            if os.geteuid() == 0:
+                os.chown(directory, user.pw_uid, user.pw_gid)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        os.rename(temporary, selected)
+        fd = os.open(operation_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return selected
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
 
 
 def _effective_migration_reviews(controls: list[dict], receipt_path: Path, current: Optional[dict] = None) -> list[dict]:
@@ -5102,10 +5916,35 @@ def _capture_migration_pause(root: Path, operation_id: str, source_sha: str, *, 
         os.close(root_fd)
 
 
+def _verify_prepared_organization_seed(config: dict[str, Any], artifact: Path, dependencies: Path,
+                                       candidate: Path, receipt: Path, operation_id: str,
+                                       seed_dir: Path, seed_sha: str, vault: Path) -> dict[str, Any]:
+    candidate_digest = sha256_file(candidate)
+    result = _run_as_cms(
+        config, artifact, [config.get("nodeBinary", "/usr/bin/node"),
+                           str(artifact / "scripts/run-data-migrations.mjs"), "verify-organization-seed",
+                           "--operation-id", operation_id, "--candidate-db", str(candidate),
+                           "--artifact-dir", str(artifact), "--receipt", str(receipt)],
+        timeout=300, read_only_path=[artifact, dependencies, seed_dir, vault, candidate, receipt],
+        environment={"IKPK_PRIVATE_DOCUMENTS_ROOT": str(vault)},
+    )
+    try:
+        proof = json.loads(result)
+    except ValueError as error:
+        raise HostFailure("prepared organization seed auditor returned invalid JSON") from error
+    if (not isinstance(proof, dict) or proof.get("passed") is not True
+            or proof.get("operationId") != operation_id or proof.get("seedSha256") != seed_sha
+            or proof.get("candidateDatabaseSha256") != candidate_digest
+            or sha256_file(candidate) != candidate_digest):
+        raise HostFailure("prepared organization seed audit differs from the admitted operation or database")
+    return {key: proof[key] for key in ("passed", "operationId", "seedSha256", "candidateDatabaseSha256")}
+
+
 def _install_migrated_database(config: dict[str, Any], source_root: Path, operation_id: str,
                                old_cms_root: Path, *, review_controls: Optional[list[dict]] = None,
                                provenance: Optional[dict] = None, current_review: Optional[dict] = None,
-                               inherited_cohort: Optional[dict] = None, inherited_result: Optional[dict] = None) -> tuple[Path, Path, str] | dict:
+                               inherited_cohort: Optional[dict] = None, inherited_result: Optional[dict] = None,
+                               organization_seed: Optional[dict] = None) -> tuple[Path, Path, str] | dict:
     live = Path(config["cmsDatabase"]).resolve(strict=True)
     _source, artifact_dir, dependencies = _validate_prepared_cms_candidate(config, source_root, operation_id, provenance)
     operation_root = artifact_dir.parent
@@ -5139,7 +5978,18 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
                        "--proof-artifact-sha256", proof["payloadSha256"]]
         if current_review is not None:
             common += _migration_review_arguments(config, operation_root, operation_id, proof["sourceSha"], current_review)
-    prepared = _run_as_cms(config, execution_artifact, [config.get("nodeBinary", "/usr/bin/node"), str(runner), "prepare", *common], timeout=3600, read_only_path=[execution_artifact, dependencies])
+    read_only_paths = [execution_artifact, dependencies]
+    extra = {}
+    if organization_seed:
+        seed_dir = operation_root / "organization-seed"
+        seed_sha = organization_seed["seedSha256"]
+        if (seed_dir.is_symlink() or not seed_dir.is_dir() or (seed_dir / "seed.json").is_symlink()
+                or sha256_file(seed_dir / "seed.json") != seed_sha):
+            raise HostFailure("stored organization seed differs from the admitted manifest")
+        common += ["--organization-seed-dir", str(seed_dir), "--organization-seed-sha256", seed_sha]
+        read_only_paths.append(seed_dir)
+        extra["environment"] = {"IKPK_PRIVATE_DOCUMENTS_ROOT": str(live.parent / LIVE_DIRECTORY)}
+    prepared = _run_as_cms(config, execution_artifact, [config.get("nodeBinary", "/usr/bin/node"), str(runner), "prepare", *common], timeout=3600, read_only_path=read_only_paths, **extra)
     try:
         preparation = json.loads(prepared)
     except ValueError as error:
@@ -5191,6 +6041,12 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
         raise HostFailure("migration runner returned malformed status JSON") from error
     if report.get("phase") != "prepared" or report.get("passed") is False:
         raise HostFailure("CMS migration prepare/audit did not pass")
+    if organization_seed:
+        organization = json.loads(_cohort_file(receipt)).get("organizationSeed")
+        recorded = organization.get("binding") if isinstance(organization, dict) else None
+        if (not isinstance(recorded, dict) or recorded.get("operationId") != operation_id
+                or recorded.get("seedSha256") != organization_seed["seedSha256"]):
+            raise HostFailure("CMS migration receipt did not bind the admitted organization seed")
     uploads_root = _configure_candidate_uploads(config, artifact_dir)
     import sqlite3
     _assert_no_database_handles(candidate)
@@ -5202,6 +6058,11 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
     finally:
         database.close()
     _assert_no_database_handles(candidate)
+    if organization_seed:
+        audit = _verify_prepared_organization_seed(config, execution_artifact, dependencies, candidate, receipt,
+                                                   operation_id, seed_dir, seed_sha, live.parent / LIVE_DIRECTORY)
+        if inherited_cohort is not None:
+            inherited_result["organizationAudit"] = audit
     return candidate, artifact_dir, _cms_payload_sha256(artifact_dir, uploads_root, dependencies)
 
 
@@ -6087,6 +6948,52 @@ def _production_target_projection(snapshot: dict[str, Any], manifest_bytes: byte
             "contentSha256": sha256_file_bytes(json.dumps(content, sort_keys=True, separators=(",", ":")).encode())}
 
 
+def _organization_production_seed(state: RehearsalState, operation_id: str, source_sha: str, candidate: Path,
+                                  receipt: dict[str, Any], admission: dict[str, Any]) -> dict[str, Any]:
+    import sqlite3
+    rows = [r for r in state._operation_rows(operation_id) if r.get("record") == "organization-seed-admitted"]
+    seed = receipt.get("organizationSeed", {}).get("binding", {})
+    handlers = {"organization-content-seed": "data-steps/organization-content-seed.json",
+                "book-seller-normalize": "data-steps/book-seller-normalize.mjs"}
+    steps = [step for step in receipt.get("steps", []) if step.get("handler") in handlers]
+    digest = seed.get("seedSha256")
+    if (len(rows) != 1 or rows[0].get("operationId") != operation_id or rows[0].get("sourceSha") != source_sha
+            or not SHA256_RE.fullmatch(str(digest)) or rows[0].get("seedSha256") != digest
+            or seed.get("operationId") != operation_id or receipt.get("inheritedCohort") is None
+            or [step["handler"] for step in steps] != list(handlers)
+            or any(step.get("id") != step["handler"] + "-v1" or step.get("path") != handlers[step["handler"]]
+                   or (step.get("kind"), step.get("phase")) != ("data", "after-sync")
+                   or not SHA256_RE.fullmatch(str(step.get("sha256"))) for step in steps)):
+        raise HostFailure("production organization seed lacks its admitted operation, manifest or inherited steps")
+    digests = {step["id"]: step["sha256"] for step in steps}
+    expected = {"passed": True, "operationId": operation_id, "seedSha256": digest,
+                "candidateDatabaseSha256": admission["binding"]["candidateDatabaseSha256"]}
+    if admission.get("organizationAudit") != expected:
+        raise HostFailure("production organization seed lacks its protected candidate audit")
+    database = sqlite3.connect(candidate.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        current = database.execute("SELECT step_id,payload_sha256 FROM ikpk_data_migration_history WHERE operation_id=?",
+                                   (operation_id,)).fetchall()
+        sources = database.execute(
+            "SELECT source_snapshot_sha256 FROM ikpk_migration_operations WHERE operation_id=?", (operation_id,)
+        ).fetchall()
+        if sources != [(admission["binding"]["sourceDatabaseSha256"],)]:
+            raise HostFailure("production organization migration ledger differs from the admitted source")
+        slugs = ("svedeniya-ob-obrazovatelnoy-organizatsii", "politika-konfidencialnosti")
+        database.row_factory = sqlite3.Row
+        pages = [dict(row) for row in database.execute(
+            "SELECT slug,id,document_id AS documentId,created_at AS createdAt,updated_at AS updatedAt,"
+            "published_at AS publishedAt FROM pages WHERE published_at IS NOT NULL AND slug IN (?,?) ORDER BY id", slugs)]
+        if len(pages) != 2 or {row["slug"] for row in pages} != set(slugs):
+            raise HostFailure("production organization seed has ambiguous published page identities")
+    finally:
+        database.close()
+    if sorted(current) != sorted(digests.items()):
+        raise HostFailure("production organization seed cannot authorize overlapping migration steps")
+    return {"mode": "organization-content-seed-v1", "audit": expected, "stepDigests": digests,
+            "pageIdentities": pages, "sourceDatabaseSha256": sources[0][0]}
+
+
 def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, operation_id: str,
                                source_sha: str, cms_release: Path, candidate_db: Path,
                                cms_artifact: dict[str, Any], admission: dict[str, Any], *,
@@ -6151,7 +7058,10 @@ def _prepare_historical_cohort(config: dict[str, Any], state: RehearsalState, op
         raise HostFailure('candidate database differs from approved registry cohort')
     fresh = None
     if config.get("profile") == "production-paired":
-        if receipt.get("inheritedCohort") is None:
+        if ("organizationSeed" in receipt or "organizationAudit" in admission
+                or any(row.get("record") == "organization-seed-admitted" for row in state._operation_rows(operation_id))):
+            fresh = _organization_production_seed(state, operation_id, source_sha, candidate_db, receipt, admission)
+        elif receipt.get("inheritedCohort") is None:
             fresh = _audit_fresh_production_composition(config, state, operation_id, source_sha, candidate_db, admission)
         elif any(step.get("id") in ("student-document-form-v1", "occurrence-start-time-v1")
                  and _content_step_current(candidate_db, operation_id, step["id"]) for step in receipt.get("steps", [])):
@@ -6394,12 +7304,13 @@ def _extract_candidate_capture_source(archive_path: Path, expected_sha: str, des
             if source_sha is not None and archive.pax_headers.get('comment') != source_sha:
                 raise HostFailure('candidate capture proof revision differs from admission')
             seen = set(); members = archive.getmembers(); size = 0
+            allowed_files = SEMINAR_PROOF_REQUIRED | SEMINAR_PROOF_MANAGED_CONTENT
             for member in members:
                 relative = Path(member.name)
                 name = relative.as_posix()
                 allowed = (relative.parts and (relative.parts[0] == 'web'
-                    or name.startswith('cms/src/components/') or name in SEMINAR_PROOF_REQUIRED
-                    or (member.isdir() and any(item.startswith(name + '/') for item in SEMINAR_PROOF_REQUIRED))))
+                    or name.startswith('cms/src/components/') or name in allowed_files
+                    or (member.isdir() and any(item.startswith(name + '/') for item in allowed_files))))
                 if (not allowed or relative.is_absolute() or '..' in relative.parts or name in seen
                         or not (member.isfile() or member.isdir()) or member.size > 20_000_000):
                     raise HostFailure('candidate capture proof has unsafe archive members')
@@ -6408,6 +7319,8 @@ def _extract_candidate_capture_source(archive_path: Path, expected_sha: str, des
                     raise HostFailure('candidate capture proof exceeds extraction limit')
             if not SEMINAR_PROOF_REQUIRED.issubset(seen):
                 raise HostFailure('candidate capture proof lacks required inputs')
+            if seen & SEMINAR_PROOF_MANAGED_PDF_SCHEMAS and not SEMINAR_PROOF_MANAGED_PDF_SCHEMAS.issubset(seen):
+                raise HostFailure('candidate capture proof has incomplete managed PDF schemas')
             destination.mkdir(mode=0o755)
             for member in members:
                 target = destination / member.name
@@ -6677,6 +7590,10 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
             str(web / "scripts/capture-content-snapshot.ts"), *capture_args], timeout=1800,
             environment=capture_environment, read_only_path=read_only_paths)
     build_environment = dict(capture_environment, MAINTENANCE_BANNER=maintenance_banner)
+    if (config.get("profile", "staging194") == "staging194"
+            and config.get("siteBaseUrl") == "https://194.226.99.10"
+            and config.get("staticMainReleasePolicy") == "ci-only-approved"):
+        build_environment["STAGING194_MANAGED_PDF_RECEIVER"] = "1"
     if chat_loader_src is not None and config.get("profile", "staging194") == "staging194":
         build_environment["CHAT_LOADER_PROFILE"] = "staging194-static-main"
     build_command = ["/usr/bin/npm", "run", build_script]
@@ -6729,14 +7646,21 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
     return dist, digest
 
 
-def _served_release_matches(config: dict[str, Any], source_sha: str, operation_id: str,
-                            digest: str) -> dict[str, Any]:
+def _read_served_release(config: dict[str, Any]) -> dict[str, Any]:
     result = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "15",
                  config["siteReleaseUrl"]], timeout=20)
     try:
         release = json.loads(result.stdout)
     except ValueError as error:
         raise HostFailure("served /release.json is malformed") from error
+    if not isinstance(release, dict):
+        raise HostFailure("served /release.json is malformed")
+    return release
+
+
+def _served_release_matches(config: dict[str, Any], source_sha: str, operation_id: str,
+                            digest: str) -> dict[str, Any]:
+    release = _read_served_release(config)
     if (release.get("commit") != source_sha or release.get("operationId") != operation_id or
             release.get("staticTreeSha256") != digest):
         raise HostFailure("served /release.json does not identify the admitted static candidate")
@@ -6773,12 +7697,17 @@ def _backup_manifest(config: dict[str, Any], operation_id: str, directory: Optio
         except (OSError, ValueError) as error:
             raise HostFailure("server backup manifest is unavailable for off-host verification") from error
         expected_archive_sha = host_manifest.get("archiveSha256")
+        if host_manifest.get("managedPdfStateSha256") != manifest.get("managedPdfStateSha256"):
+            raise HostFailure("managed PDF backup history does not match the server manifest digest")
     else:
         expected_archive_sha = manifest.get("archiveSha256")
     if manifest.get("operationId") != operation_id or not SHA256_RE.fullmatch(expected_archive_sha or ""):
         raise HostFailure("backup manifest is not bound to the operation")
     if sha256_file(archive) != expected_archive_sha:
         raise HostFailure("server backup archive changed after capture")
+    if (directory / "database.sqlite").exists() or "privateDocuments" in manifest:
+        _verify_private_pdf_backup(directory, manifest)
+    _verify_backup_managed_pdf_state(directory, manifest)
     return {**manifest, "archiveSha256": expected_archive_sha}
 
 
@@ -6798,10 +7727,10 @@ def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: b
     if operation_dir.is_symlink() or not operation_dir.is_dir():
         raise HostFailure("operation backup directory is unavailable for verified recovery import")
     destination = operation_dir / "offhost-backup"
-    if destination.exists():
-        archive = destination / "backup.tar"
-        if destination.is_symlink() or not archive.is_file() or sha256_file(archive) != expected_sha256:
+    if os.path.lexists(destination):
+        if destination.is_symlink() or not (destination / "backup.tar").is_file():
             raise HostFailure("existing off-host recovery import belongs to different bytes")
+        _backup_manifest(config, operation_id, destination)
         return destination
     temporary = operation_dir / f".offhost-backup.new-{os.getpid()}"
     temporary.mkdir(mode=0o700)
@@ -6838,6 +7767,10 @@ def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: b
             raise HostFailure("off-host database bytes do not match the operation backup manifest")
         if sha256_file(temporary / "media-manifest.json") != manifest.get("mediaManifestSha256"):
             raise HostFailure("off-host media manifest bytes do not match the operation backup manifest")
+        _verify_private_pdf_backup(temporary, manifest)
+        if server_manifest.get("managedPdfStateSha256") != manifest.get("managedPdfStateSha256"):
+            raise HostFailure("managed PDF backup history does not match the server manifest digest")
+        _verify_backup_managed_pdf_state(temporary, manifest)
         registry = temporary / "historical-registry.json"
         registry_digest = manifest.get("historicalRegistrySha256")
         if registry_digest is not None or os.path.lexists(registry):
@@ -6892,6 +7825,8 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         provenance = json.loads(base64.b64decode(args.provenance_b64, validate=True))
     except (ValueError, TypeError) as error:
         raise HostFailure("source CI provenance is not valid base64 JSON") from error
+    if profile in ("staging194", "production-paired"):
+        _reconcile_paired_managed_pdf_state(config)
     expected_helper_identity = getattr(args, "expected_host_helper_identity", None)
     helper_artifact = None
     if expected_helper_identity is not None:
@@ -7015,7 +7950,12 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
     if profile == "staging194":
         _preflight_staging194_source(config, source_root, sha, op)
     old_cms_root = Path(start["oldPair"]["cmsPath"])
-    receipt_path = _cms_artifact_path(source_root, op).parent / "receipt.json"
+    operation_root = _cms_artifact_path(source_root, op).parent
+    receipt_path = operation_root / "receipt.json"
+    organization_bindings = [row for row in state._operation_rows(op) if row.get("record") == "organization-seed-admitted"]
+    if len(organization_bindings) > 1 or any(row.get("sourceSha") != sha for row in organization_bindings):
+        raise HostFailure("organization seed journal binds a different or ambiguous source")
+    organization_seed = organization_bindings[0] if organization_bindings else None
     submissions = [row["control"] for row in state._operation_rows(op) if row.get("record") in ("migration-review-admitted", "migration-review-submitted")]
     review_controls = _effective_migration_reviews(submissions, receipt_path)
     inherited_cohort = _admit_inherited_seminar_cohort(config, old_cms_root) if "seminarProofArtifact" in provenance else None
@@ -7032,21 +7972,38 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
             control = json.loads(raw)
         except ValueError as error:
             raise HostFailure("migration review transport is not JSON") from error
-        _migration_review_arguments(config, _cms_artifact_path(source_root, op).parent, op, sha, control)
-        if inherited_cohort is not None:
-            raise HostFailure("inherited cohort cannot accept replacement migration reviews")
-        review_controls = _effective_migration_reviews(submissions, receipt_path, control)
-        if control not in submissions:
-            state._append({"version": 1, "record": "migration-review-submitted", "operationId": op, "sourceSha": sha, "control": control})
+        if not isinstance(control, dict) or control.get("operationId") != op or control.get("sourceSha") != sha:
+            raise HostFailure("migration review transport belongs to a different operation")
+        seed_binding = control.pop("organizationSeed", None)
+        if seed_binding is not None:
+            if profile not in ("staging194", "production-paired"):
+                raise HostFailure("organization seed is restricted to the approved paired publication profiles")
+            if organization_seed and organization_seed["seedSha256"] != seed_binding.get("seedSha256"):
+                raise HostFailure("cannot replace an admitted organization seed")
+            _store_organization_seed(operation_root, pwd.getpwnam(config["cmsUser"]), seed_binding, op)
+            if not organization_seed:
+                organization_seed = {"version": 1, "record": "organization-seed-admitted", "operationId": op,
+                                     "sourceSha": sha, "seedSha256": seed_binding["seedSha256"]}
+                state._append(organization_seed)
+        if set(control) != {"operationId", "sourceSha"}:
+            _migration_review_arguments(config, operation_root, op, sha, control)
+            if inherited_cohort is not None:
+                raise HostFailure("inherited cohort cannot accept replacement migration reviews")
+            review_controls = _effective_migration_reviews(submissions, receipt_path, control)
+            if control not in submissions:
+                state._append({"version": 1, "record": "migration-review-submitted", "operationId": op, "sourceSha": sha, "control": control})
+        else:
+            control = None
     attempt = None
     if "seminarProofArtifact" in provenance:
         attempt = uuid.uuid4().hex
         state._append({"version": 1, "record": "migration-attempt-started", "operationId": op,
                        "sourceSha": sha, "attempt": attempt})
+    migration_options = {"organization_seed": organization_seed} if organization_seed else {}
     if "seminarProofArtifact" in provenance:
-        migrated = _install_migrated_database(config, source_root, op, old_cms_root, review_controls=review_controls, provenance=provenance, current_review=control, inherited_cohort=inherited_cohort, inherited_result=inherited_result)
+        migrated = _install_migrated_database(config, source_root, op, old_cms_root, review_controls=review_controls, provenance=provenance, current_review=control, inherited_cohort=inherited_cohort, inherited_result=inherited_result, **migration_options)
     else:
-        migrated = _install_migrated_database(config, source_root, op, old_cms_root, provenance=provenance)
+        migrated = _install_migrated_database(config, source_root, op, old_cms_root, provenance=provenance, **migration_options)
     if isinstance(migrated, dict):
         if attempt is None:
             raise HostFailure("migration pause lacks an attempt")
@@ -7359,6 +8316,12 @@ def _static_main_snapshot_inputs(snapshot_root: Path) -> list[Path]:
     if media.is_symlink() or not media.is_dir():
         raise HostFailure("reused snapshot is missing its immutable media store")
     paths.append(media)
+    content = json.loads(snapshot.read_bytes()).get("content", {})
+    managed_pdfs = snapshot_root / "managed-pdfs"
+    if content.get("site_documents"):
+        if managed_pdfs.is_symlink() or not managed_pdfs.is_dir():
+            raise HostFailure("reused snapshot is missing its active PDF bytes")
+        paths.append(managed_pdfs)
     return paths
 
 
@@ -7694,6 +8657,7 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
     if (release_info.get("commit") != source_sha or release_info.get("operationId") != operation_id
             or release_info.get("reusedCapture") != (reusable["reusedCapture"] if reusable else None)):
         raise HostFailure("static-main release declaration differs from the admitted main source")
+    _static_main_managed_pdf_admission(config, release)
     prepared_record = {"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest,
                        "snapshotId": release_info.get("snapshotId"), "cmsFingerprint": cms_fingerprint}
@@ -7711,7 +8675,9 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
 
 def _static_main_rollback(config: dict[str, Any], state: RehearsalState, start: dict[str, Any],
                           candidate: Path, *, terminal_record: str = "static-main-rolled-back",
-                          details: Optional[dict[str, Any]] = None) -> None:
+                          details: Optional[dict[str, Any]] = None,
+                          after_switch: Optional[Callable[[], None]] = None,
+                          automatic: bool = False) -> None:
     pointer = Path(config["currentStatic"])
     if _current_target(pointer) != candidate.resolve(strict=True):
         raise HostFailure("static-main rollback refused because currentStatic no longer points to this candidate")
@@ -7721,9 +8687,13 @@ def _static_main_rollback(config: dict[str, Any], state: RehearsalState, start: 
         raise HostFailure("static-main rollback target expired/unavailable; no switch was attempted") from error
     if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
         raise HostFailure("static-main rollback target differs from the exact old static tree")
+    if automatic:
+        _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old)
     _switch_static_pointer(config, pointer, old, Path(config["staticReleaseRoot"]))
     if _current_target(pointer) != old:
         raise HostFailure("static-main rollback did not restore the old static tree")
+    if after_switch is not None:
+        after_switch()
     record = {"version": 1, "record": terminal_record, "operationKind": "static-main",
               "operationId": start["operationId"], "sourceSha": start["sourceSha"],
               "restoredStaticPath": str(old)}
@@ -7773,6 +8743,7 @@ def _static_main_rollback_committed(config: dict[str, Any], state: RehearsalStat
     if completed:
         if any(completed.get(key) != value for key, value in details.items()):
             raise HostFailure("committed static rollback was already completed with different evidence")
+        _finish_static_main_managed_pdf_commit(config, old, old_digest)
         return {"operationId": operation_id, "phase": "rolled-back", "restoredStaticPath": str(old)}
     intent = next((row for row in rows if row.get("record") == "static-main-rollback-intent"), None)
     if intent and any(intent.get(key) != value for key, value in details.items()):
@@ -7782,17 +8753,20 @@ def _static_main_rollback_committed(config: dict[str, Any], state: RehearsalStat
     if not intent:
         if current != candidate.resolve(strict=True):
             raise HostFailure("static-main rollback refused because currentStatic no longer points to this candidate")
+        _static_main_managed_pdf_admission(config, old)
         if before_intent is not None:
             before_intent()
         state._append({"version": 1, "record": "static-main-rollback-intent", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha, **details})
     if current == candidate.resolve(strict=True):
         _static_main_rollback(config, state, start, candidate,
-                              terminal_record="static-main-rollback-completed", details=details)
+                              terminal_record="static-main-rollback-completed", details=details,
+                              after_switch=lambda: _finish_static_main_managed_pdf_commit(config, old, old_digest))
     elif current == old:
         # A prior invocation may have switched the pointer and crashed before recording completion.
         if _current_target(pointer) != old or _tree_sha256(old) != old_digest:
             raise HostFailure("committed static rollback target changed before durable completion")
+        _finish_static_main_managed_pdf_commit(config, old, old_digest)
         state._append({"version": 1, "record": "static-main-rollback-completed", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha,
                        "restoredStaticPath": str(old), **details})
@@ -7919,6 +8893,9 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
            for row in rows):
         raise HostFailure("static-main operation cannot be committed after rollback has started")
     if any(row.get("record") == "static-main-committed" for row in rows):
+        candidate = Path(config["staticReleaseRoot"]) / f"{source_sha}-{operation_id}"
+        committed = next(row for row in rows if row.get("record") == "static-main-committed")
+        _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
         return {"operationId": operation_id, "sourceSha": source_sha, "phase": "committed"}
     if any(row.get("record") in ("static-main-recovered", "static-main-rolled-back") for row in rows):
         raise HostFailure("static-main operation is terminal after recovery or rollback")
@@ -7937,16 +8914,22 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
     if (_current_target(pointer) != old_static
             or _tree_sha256(old_static) != start.get("oldStaticTreeSha256")):
         raise HostFailure("static-main old-pointer compare-and-swap failed")
+    _pdf_session, managed_admission = _static_main_managed_pdf_admission(config, candidate)
+    if managed_admission and config.get("sitePublicationMarker"):
+        _validate_managed_payment_tree(_pdf_session, candidate)
     state._append({"version": 1, "record": "static-main-switch-intent", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha,
                    "oldStaticPath": start["oldStaticPath"], "candidateStaticPath": str(candidate),
                    "staticTreeSha256": digest})
+    if managed_admission:
+        _prepare_managed_upload_locations(config, managed_admission)
     _switch_static_pointer(config, pointer, candidate, Path(config["staticReleaseRoot"]))
     if _current_target(pointer) != candidate.resolve(strict=True):
         raise HostFailure("static-main candidate did not become currentStatic")
     state._append({"version": 1, "record": "static-main-switched", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest})
     try:
+        _finish_static_main_managed_pdf_commit(config, candidate, digest)
         _wait_health(config["siteHealthUrl"], 120)
         served = _served_release_matches(config, source_sha, operation_id, digest)
         if served.get("snapshotId") != prepared.get("snapshotId"):
@@ -7961,10 +8944,22 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         media_inventory = media_doc.get("media") if isinstance(media_doc, dict) else None
         if not isinstance(media_inventory, list) or not media_inventory:
             raise HostFailure("static-main sealed capture has no media inventory for serving probes")
+        retired_routes = set(managed_admission.get("retired", [])) if managed_admission else set()
+        if managed_admission and config.get("sitePublicationMarker"):
+            _verify_managed_pdf_serving(config, managed_admission)
+        else:
+            for retired_url in sorted(retired_routes):
+                response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
+                                "--max-time", "15", config["siteBaseUrl"].rstrip("/")
+                                + quote(retired_url, safe="/%")], timeout=20)
+                if response.returncode or response.stdout.strip() not in ("404", "410"):
+                    raise HostFailure(f"retired managed PDF route is not absent after activation: {retired_url}")
         for item in media_inventory:
             media_url = item.get("url") if isinstance(item, dict) else None
             if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
                 raise HostFailure("static-main sealed media inventory has an invalid public URL")
+            if media_url in retired_routes:
+                continue
             response = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--output", "/dev/null",
                             "--max-time", "15", config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")], timeout=20)
             if response.returncode:
@@ -7974,11 +8969,14 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         if _current_target(pointer) != candidate.resolve(strict=True):
             raise HostFailure("static-main currentStatic changed during served-release probes")
     except Exception as error:
-        _static_main_rollback(config, state, start, candidate)
+        _static_main_rollback(config, state, start, candidate, automatic=True,
+                              after_switch=lambda: _finish_static_main_managed_pdf_commit(
+                                  config, old_static, start["oldStaticTreeSha256"]))
         raise HostFailure(f"static-main activation failed and the old static tree was restored: {error}") from error
     state._append({"version": 1, "record": "static-main-committed", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest,
                    "snapshotId": prepared.get("snapshotId")})
+    _finish_static_main_managed_pdf_commit(config, candidate, digest)
     return {"operationId": operation_id, "sourceSha": source_sha, "phase": "committed",
             "staticTreeSha256": digest, "snapshotId": prepared.get("snapshotId")}
 
@@ -8021,6 +9019,28 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
     if not start:
         raise HostFailure("static-main recovery has no matching durable operation")
     if any(row.get("record") == "static-main-committed" for row in rows):
+        committed = next(row for row in rows if row.get("record") == "static-main-committed")
+        candidate = Path(config["staticReleaseRoot"]) / f"{start['sourceSha']}-{operation_id}"
+        rollback_started = any(row.get("record") == "static-main-rollback-intent" for row in rows)
+        current = _current_target(Path(config["currentStatic"]))
+        candidate_target = candidate.resolve(strict=True)
+        old_path = Path(start["oldStaticPath"])
+        old_target = old_path.resolve(strict=True) if old_path.exists() else None
+        if rollback_started and current == old_target:
+            old = Path(start["oldStaticPath"]).resolve(strict=True)
+            if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
+                raise HostFailure("static-main rollback target differs from the exact old static tree")
+            _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
+        elif current == candidate_target:
+            if _tree_sha256(candidate_target) != committed.get("staticTreeSha256"):
+                raise HostFailure("committed static recovery candidate differs from the exact journal tree")
+            if rollback_committed:
+                if old_target is None:
+                    raise HostFailure("static-main rollback target expired/unavailable; no rollback intent was written")
+                _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old_target)
+            _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
+        elif not (rollback_committed or accept_expired_rollback):
+            raise HostFailure("static-main recovery refused because currentStatic no longer points to this candidate")
         if accept_expired_rollback:
             return _static_main_accept_expired_rollback(config, state, operation_id,
                                                         operator_name or "", reason or "")
@@ -8050,9 +9070,35 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
     if intent:
         candidate = Path(intent["candidateStaticPath"]).resolve(strict=True)
         if current == candidate:
-            _static_main_rollback(config, state, start, candidate)
+            expected_digest = intent.get("staticTreeSha256")
+            if not isinstance(expected_digest, str) or _tree_sha256(candidate) != expected_digest:
+                raise HostFailure("static-main recovery candidate differs from the exact switch-intent tree")
+            _finish_static_main_managed_pdf_commit(config, candidate, intent["staticTreeSha256"])
+            try:
+                _static_main_rollback(config, state, start, candidate, automatic=True,
+                                      after_switch=lambda: _finish_static_main_managed_pdf_commit(
+                                          config, old, start["oldStaticTreeSha256"]))
+            except HostFailure as error:
+                if "rollback refused because it would restore retired managed PDF routes" not in str(error) \
+                        and "previous release has no managed PDF proof" not in str(error):
+                    raise
+                _wait_health(config["siteHealthUrl"], 120)
+                _served_release_matches(config, start["sourceSha"], operation_id, expected_digest)
+                if config.get("sitePublicationMarker"):
+                    pdf_state = _static_main_managed_pdf_session(config).managed_pdf_state_value()
+                    if pdf_state and pdf_state["committed"]["generation"] > 0:
+                        _verify_managed_pdf_serving(config, pdf_state["committed"])
+                state._append({"version": 1, "record": "static-main-recovered", "operationKind": "static-main",
+                               "operationId": operation_id, "sourceSha": start["sourceSha"],
+                               "restoredStaticPath": str(candidate), "staticTreeSha256": expected_digest,
+                               "recovery": "kept-activated-release-after-rollback-refusal"})
+                return {"operationId": operation_id, "phase": "recovered", "currentStaticPath": str(candidate)}
         elif current != old:
             raise HostFailure("static-main recovery refused to replace a newer foreign static pointer")
+        else:
+            if _tree_sha256(old) != start.get("oldStaticTreeSha256"):
+                raise HostFailure("static-main recovery target differs from the exact old static tree")
+            _finish_static_main_managed_pdf_commit(config, old, start["oldStaticTreeSha256"])
     elif current != old:
         raise HostFailure("static-main recovery found an unjournaled currentStatic change")
     state._append({"version": 1, "record": "static-main-recovered", "operationKind": "static-main",
@@ -8097,30 +9143,44 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
     if receipt.get("inheritedCohort") is not None:
         if receipt.get("compositionAudit", {}).get("mode") != "inherited-cohort":
             raise HostFailure("inherited production migration lacks its sealed cohort audit")
+        records = [row for row in rows if row.get("record") == "organization-seed-admitted"]
+        has_organization_proof = isinstance(fresh, dict) and fresh.get("mode") == "organization-content-seed-v1"
+        if (bool(records) or "organizationSeed" in receipt) != has_organization_proof:
+            raise HostFailure("selected organization seed lacks its dedicated migration proof")
         if fresh is None:
             return None
-        is_book = fresh.get("mode") == "book-seller-seed-v1"
-        seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
-        expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
-        after_form = fresh.get("mode") == "occurrence-start-time-after-form-v1"
-        with_occurrence = after_form or fresh.get("mode") == "student-form-and-occurrence-start-time-v1"
-        if (with_occurrence != ("occurrenceStartTime" in fresh)
-                or (with_occurrence and not _reviewed_occurrence_ledger(fresh["occurrenceStartTime"]))
-                or not isinstance(seed, dict) or after_form != ("inheritedOperationId" in seed)
-                or (after_form and seed["inheritedOperationId"] in (None, "", operation_id))
-                or fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1",
-                                             "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1")
-                or seed.get("stepId") != expected_step
-                or seed.get("receiptSha256") != intent["receiptSha256"]
-                or seed.get("planSha256") != binding["migrationPlanDigest"]
-                or seed.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
-                or seed.get("candidateDatabaseSha256") != binding["candidateDatabaseSha256"]
-                or not SHA256_RE.fullmatch(str(seed.get("stepSha256", "")))
-                or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))
-                or (not is_book and (not isinstance(seed.get("ledgerResult"), dict)
-                    or type(seed["ledgerResult"].get("updatedRows")) is not int
-                    or seed["ledgerResult"]["updatedRows"] not in (0, 1, 2)))):
-            raise HostFailure("inherited content migration attestation differs from its source, plan, receipt, or candidate")
+        if has_organization_proof:
+            if (len(records) != 1 or records[0].get("operationId") != operation_id or records[0].get("sourceSha") != source_sha
+                    or not SHA256_RE.fullmatch(str(records[0].get("seedSha256")))
+                    or receipt.get("organizationSeed", {}).get("binding", {}).get("seedSha256") != records[0]["seedSha256"]
+                    or fresh.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
+                    or fresh.get("audit") != {"passed": True, "operationId": operation_id,
+                                             "seedSha256": records[0]["seedSha256"],
+                                             "candidateDatabaseSha256": binding["candidateDatabaseSha256"]}):
+                raise HostFailure("organization migration proof differs from the admitted seed and audited database")
+        else:
+            is_book = fresh.get("mode") == "book-seller-seed-v1"
+            seed = fresh.get("bookSellerSeed") if is_book else fresh.get("studentDocumentForm")
+            expected_step = "book-seller-page-v1" if is_book else "student-document-form-v1"
+            after_form = fresh.get("mode") == "occurrence-start-time-after-form-v1"
+            with_occurrence = after_form or fresh.get("mode") == "student-form-and-occurrence-start-time-v1"
+            if (with_occurrence != ("occurrenceStartTime" in fresh)
+                    or (with_occurrence and not _reviewed_occurrence_ledger(fresh["occurrenceStartTime"]))
+                    or not isinstance(seed, dict) or after_form != ("inheritedOperationId" in seed)
+                    or (after_form and seed["inheritedOperationId"] in (None, "", operation_id))
+                    or fresh.get("mode") not in ("book-seller-seed-v1", "student-document-form-v1",
+                                                 "student-form-and-occurrence-start-time-v1", "occurrence-start-time-after-form-v1")
+                    or seed.get("stepId") != expected_step
+                    or seed.get("receiptSha256") != intent["receiptSha256"]
+                    or seed.get("planSha256") != binding["migrationPlanDigest"]
+                    or seed.get("sourceDatabaseSha256") != binding["sourceDatabaseSha256"]
+                    or seed.get("candidateDatabaseSha256") != binding["candidateDatabaseSha256"]
+                    or not SHA256_RE.fullmatch(str(seed.get("stepSha256", "")))
+                    or not SHA256_RE.fullmatch(str(seed.get("lineageId", "")))
+                    or (not is_book and (not isinstance(seed.get("ledgerResult"), dict)
+                        or type(seed["ledgerResult"].get("updatedRows")) is not int
+                        or seed["ledgerResult"]["updatedRows"] not in (0, 1, 2)))):
+                raise HostFailure("inherited content migration attestation differs from its source, plan, receipt, or candidate")
         if (fresh.get("backupArchiveSha256") != backup["archiveSha256"]
                 or fresh.get("backupDatabaseSha256") != backup["databaseSha256"]
                 or fresh.get("backupMediaManifestSha256") != backup["mediaManifestSha256"]):
@@ -8141,7 +9201,7 @@ def _production_migration_static_proof(config: dict[str, Any], state: RehearsalS
                 or not isinstance(target, dict)
                 or target != _production_target_projection(projected, capture_bytes,
                     _cohort_file(capture_manifest.with_name("media-manifest.json")))
-                or not isinstance(fresh.get("publicProjection"), dict)):
+                or (not has_organization_proof and not isinstance(fresh.get("publicProjection"), dict))):
             raise HostFailure("inherited migration capture differs from its audited public projection")
         composition = {**fresh, "backupArchiveSha256": backup["archiveSha256"],
             "backupDatabaseSha256": backup["databaseSha256"],
@@ -8284,8 +9344,39 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
     capture_root = source_root / ".staging193-rehearsal" / op / "capture"
     _production_migration_static_proof(config, state, op, sha, source_root / "web/.snapshot/snapshot.json",
                                        capture_root / "manifest.json", digest)
+    operation_rows = state._operation_rows(op)
+    prior_switch_intent = next((row for row in operation_rows
+                                if row.get("record") == "paired-static-switch-intent"
+                                and row.get("candidateStaticPath") == str(release.resolve(strict=True))
+                                and row.get("staticTreeSha256") == digest), None)
+    try:
+        already_switched = _current_target(Path(config["currentStatic"])) == release.resolve(strict=True)
+    except HostFailure:
+        already_switched = False
+    _prepare_paired_pdf_directories(config, state, op, release, digest)
+    pdf_session, managed_admission = _admit_paired_managed_pdf_candidate(
+        config, release, digest, reconcile=not (already_switched and prior_switch_intent is not None))
+    if managed_admission and managed_admission.get("managed"):
+        if prior_switch_intent is None:
+            state._append({"version": 1, "record": "paired-static-switch-intent", "operationKind": "paired",
+                           "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
+                           "staticTreeSha256": digest,
+                           "retiredManagedPdfRoutes": managed_admission["retired"]})
+        _prepare_managed_upload_locations(config, managed_admission)
     _switch_static_pointer(config, Path(config["currentStatic"]), release,
                            Path(config["staticReleaseRoot"]))
+    if _current_target(Path(config["currentStatic"])) != release.resolve(strict=True):
+        raise HostFailure("paired static candidate did not become currentStatic")
+    retired_routes = set()
+    if managed_admission and managed_admission.get("managed"):
+        _finish_paired_managed_pdf_commit(config, release, digest)
+        pdf_state = pdf_session.managed_pdf_state_value()
+        _verify_managed_pdf_serving(config, pdf_state["committed"])
+        retired_routes.update(pdf_state["committed"]["retired"])
+        state._append({"version": 1, "record": "paired-static-switched", "operationKind": "paired",
+                       "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
+                       "staticTreeSha256": digest,
+                       "retiredManagedPdfRoutes": managed_admission["retired"]})
     _wait_health(config["cmsHealthUrl"], 1200)
     cms_proof = _database_process_proof(_service_pid(config["cmsUnit"]), Path(config["cmsDatabase"]))
     _wait_health(config["siteHealthUrl"], 1200)
@@ -8307,6 +9398,8 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
         media_url = item.get("url") if isinstance(item, dict) else None
         if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
             raise HostFailure("sealed CMS media inventory has an invalid public URL")
+        if media_url in retired_routes:
+            continue
         response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
                         "--max-time", "15", config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")], timeout=20)
         if response.stdout.strip() not in ("200", "304"):
@@ -8409,6 +9502,34 @@ def _restore_media(config: dict[str, Any], backup_dir: Path, manifest: dict[str,
         os.chown(destination, int(item["uid"]), int(item["gid"]))
 
 
+def _capture_private_documents(config: dict[str, Any], database: Path, destination: Path,
+                               *, active_only: bool = False) -> list[dict]:
+    try:
+        vault = Path(config["cmsDatabase"]).resolve(strict=True).parent / LIVE_DIRECTORY
+        return copy_private_pdfs(database, vault, destination, expected_uid=pwd.getpwnam(config["cmsUser"]).pw_uid,
+                                 active_only=active_only)
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF capture failed: {error}") from error
+
+
+def _verify_private_pdf_backup(directory: Path, manifest: dict[str, Any]) -> None:
+    try:
+        verify_private_pdf_backup(directory, manifest.get("privateDocuments", []))
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF backup verification failed: {error}") from error
+
+
+def _restore_private_documents(config: dict[str, Any], backup_dir: Path, manifest: dict[str, Any]) -> None:
+    if not manifest.get("privateDocuments"):
+        return
+    try:
+        vault = Path(config["cmsDatabase"]).resolve(strict=True).parent / LIVE_DIRECTORY
+        user = pwd.getpwnam(config["cmsUser"])
+        restore_private_pdfs(backup_dir, manifest.get("privateDocuments", []), vault, user.pw_uid, user.pw_gid)
+    except (OSError, ValueError) as error:
+        raise HostFailure(f"private PDF restore failed: {error}") from error
+
+
 def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
              *, stage_only: bool = False, expected_fingerprint: str | None = None,
              finalize_restore_fingerprint: str | None = None) -> dict[str, Any]:
@@ -8420,6 +9541,39 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
     if not start:
         raise HostFailure("operation has no journaled old pair")
     old_pair = _effective_old_pair(state, operation_id)
+    if (config.get("profile") in ("staging194", "production-paired")
+            and {"staticReleaseRoot", "currentStatic"}.issubset(config)
+            and isinstance(old_pair.get("staticPath"), str)):
+        current_static = _current_target(Path(config["currentStatic"]))
+        old_static = Path(old_pair["staticPath"]).resolve(strict=True)
+        if current_static != old_static:
+            try:
+                _assert_paired_automatic_rollback_pdf_compatible(config, current_static, old_static)
+            except HostFailure as rollback_refusal:
+                rows = state._operation_rows(operation_id)
+                switch_intent = next((row for row in rows
+                                      if row.get("record") == "paired-static-switch-intent"
+                                      and row.get("operationId") == operation_id
+                                      and row.get("sourceSha") == start.get("sourceSha")
+                                      and row.get("candidateStaticPath") == str(current_static)), None)
+                candidate = Path(config["staticReleaseRoot"]) / f"{start['sourceSha']}-{operation_id}"
+                phase = state.phase(operation_id)
+                if (switch_intent is None or candidate.resolve(strict=True) != current_static
+                        or _tree_sha256(current_static) != switch_intent.get("staticTreeSha256")
+                        or phase.get("phase") not in ("cms-activated", "new-pair-accepted")):
+                    raise rollback_refusal
+                try:
+                    # The accepted candidate already owns the public pointer. Finish B
+                    # through the ordinary paired checks; never restore an old release
+                    # whose managed routes have now been retired.
+                    result = _static_publish(config, state, argparse.Namespace(
+                        operation_id=operation_id, source_sha=start["sourceSha"],
+                        browser_digest=switch_intent["staticTreeSha256"]))
+                    if result.get("phase") != "committed":
+                        raise HostFailure("switched candidate did not complete its durable paired commit")
+                    return {**result, "recoveryOutcome": "verified-forward-commit"}
+                except Exception as error:
+                    raise HostFailure(f"paired managed PDF rollback is incompatible and forward recovery of the switched candidate failed: {error}") from error
     live = Path(config["cmsDatabase"]).resolve(strict=True)
     already_recovered = state._is_recovered(operation_id)
     staging194_previous_environment = None
@@ -8457,8 +9611,12 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
             raise HostFailure("old CMS release is not selected during recovery reopen")
         if not old_pair_content_matches():
             raise HostFailure("restored CMS and media payload differs from the journaled old pair")
-        if _tree_sha256(_current_target(Path(config["currentStatic"]))) != old_pair["staticTreeSha256"]:
+        old_static = _current_target(Path(config["currentStatic"]))
+        if _tree_sha256(old_static) != old_pair["staticTreeSha256"]:
             raise HostFailure("restored static pointer does not identify the recorded old bytes")
+        if config.get("profile") in ("staging194", "production-paired"):
+            _finish_paired_managed_pdf_commit(config, old_static, old_pair["staticTreeSha256"])
+            _restore_paired_pdf_directories(config, state, operation_id, old_static)
         if config.get("profile") == "production-paired":
             previous_environment = old_pair.get("cmsSourceEnvironment")
             if not isinstance(previous_environment, dict) or set(previous_environment) != set(PAIRED_CMS_ENV_KEYS):
@@ -8609,6 +9767,7 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
             _copy_atomic(database, live)
         elif sha256_file(live) != manifest['databaseSha256']:
             raise HostFailure('sealed restored historical cohort changed before staging')
+        _restore_private_documents(config, backup_dir, manifest)
         _restore_media(config, backup_dir, manifest)
         _switch_pointer(Path(config["currentCms"]), Path(old_pair["cmsPath"]), Path(config["releaseRoot"]))
         _switch_static_pointer(config, Path(config["currentStatic"]), Path(old_pair["staticPath"]),
@@ -8989,19 +10148,11 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                                   expected_fingerprint=args.restore_fingerprint)
             else:
                 result = _recover(config, state, args.operation_id)
-            if result.get("phase") == "recovered":
-                marker = _read_site_publication_marker(config)
-                if marker and marker["operationId"] == args.operation_id:
-                    _clear_site_publication_marker(config, args.operation_id)
-            return result
+            return _finish_recovery_terminal(config, state, args.operation_id, result)
         if args.action == "finalize-recover":
             result = _recover(config, state, args.operation_id,
                               finalize_restore_fingerprint=args.restore_fingerprint)
-            if result.get("phase") == "recovered":
-                marker = _read_site_publication_marker(config)
-                if marker and marker["operationId"] == args.operation_id:
-                    _clear_site_publication_marker(config, args.operation_id)
-            return result
+            return _finish_recovery_terminal(config, state, args.operation_id, result)
         if args.action == "cms-update":
             return _cms_update(config, state, args)
         if args.action == "static-publish":

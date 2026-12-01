@@ -1,11 +1,12 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
-import { getPage, cleanBodyHtml } from '../lib/data';
+import { getPage, cleanBodyHtml, getSellerDetails } from '../lib/data';
 import RichContent from '../components/RichContent.astro';
 import { PHONE, PHONE_HREF, MANAGER_PHONE, MANAGER_PHONE_HREF } from '../lib/navigation';
 
 const page = getPage('sotrudnichestvo-s-nami');
+const seller = getSellerDetails();
 const title = page?.seo_title || 'Сотрудничество — ИКПК';
 const description = page?.seo_description || 'Информация о сотрудничестве с ИКПК.';
 ---
@@ -16,6 +17,15 @@ const description = page?.seo_description || 'Информация о сотру
 
     <section class="section">
       <h1 class="page-title">Сотрудничество с нами</h1>
+
+      {seller && (
+        <section class="seller-details" aria-labelledby="seller-details-heading">
+          <h2 id="seller-details-heading">Реквизиты продавца</h2>
+          {seller.seller_name && <p><strong>Продавец:</strong> {seller.seller_name}</p>}
+          {seller.seller_inn && <p><strong>ИНН:</strong> {seller.seller_inn}</p>}
+          {seller.seller_ogrnip && <p><strong>ОГРНИП:</strong> {seller.seller_ogrnip}</p>}
+        </section>
+      )}
 
       {page?.body_html ? (
         <div class="collab-content rich-content">

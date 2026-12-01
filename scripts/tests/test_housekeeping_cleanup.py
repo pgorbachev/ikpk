@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import pwd
 import shutil
 import sqlite3
 import stat
@@ -360,6 +361,7 @@ class ReleaseCleanupTests(unittest.TestCase):
         connection.close()
         with patch.object(host, '_assert_no_database_handles'):
             host._backup({'cmsDatabase': str(database), 'backupRoot': str(backup_root),
+                          'cmsUser': pwd.getpwuid(os.geteuid()).pw_name,
                           'mediaRoots': [{'path': str(media_root), 'prefix': '/uploads/'}]}, 'valid-op')
         backup = backup_root / 'valid-op'
 
@@ -386,6 +388,7 @@ class ReleaseCleanupTests(unittest.TestCase):
              patch.object(host, '_current_historical_manifest', return_value={'registrySha256': digest}), \
              patch.object(host, 'HISTORICAL_REGISTRY_DIRECTORY', directory):
             host._backup({'profile': 'production-paired', 'cmsDatabase': str(database), 'backupRoot': str(backup_root),
+                          'cmsUser': pwd.getpwuid(os.geteuid()).pw_name,
                           'mediaRoots': [{'path': str(media_root), 'prefix': '/uploads/'}]}, 'registry-op')
         backup = backup_root / 'registry-op'
         self.assertTrue(host._verified_cleanup_backup(backup, 'registry-op', str(database)))

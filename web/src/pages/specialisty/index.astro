@@ -2,9 +2,9 @@
 /** Каталог специалистов разбивает единый тип CMS по сохранённому trait (D10). */
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Breadcrumbs from '../../components/Breadcrumbs.astro';
-import { getTeachers, groupTeachersByTrait } from '../../lib/data';
+import { getVisibleTeachers, groupTeachersByTrait } from '../../lib/data';
 
-const grouped = groupTeachersByTrait(getTeachers());
+const grouped = groupTeachersByTrait(getVisibleTeachers());
 const traitGroups = [
   { label: 'Преподаватели', members: grouped.teacher },
   { label: 'Авторы методик', members: grouped['method-author'] },

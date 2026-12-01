@@ -9,7 +9,7 @@ describe('optional institute relation does not create teacher links', () => {
   it('home Teachers renders a person without an institute as a non-link card', async () => {
     vi.doMock('../src/lib/data.js', async (importOriginal) => ({
       ...await importOriginal<typeof import('../src/lib/data.js')>(),
-      getTeachers: () => [{
+      getVisibleTeachers: () => [{
         slug: 'unassigned-person',
         name: 'Персона без института, врач',
         trait: 'teacher',

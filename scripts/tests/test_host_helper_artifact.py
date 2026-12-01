@@ -23,6 +23,8 @@ MODULES = (
     "scripts/lib/rehearsal_state.py",
     "scripts/lib/housekeeping_journal.py",
     "scripts/lib/rehearsal_host.py",
+    "scripts/lib/publication-remote.py",
+    "scripts/lib/private_document_files.py",
     "scripts/lib/rehearsal_config.py",
 )
 TEMPLATES = (

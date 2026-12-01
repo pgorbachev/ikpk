@@ -529,3 +529,13 @@ it('keeps the next phone in sequence after a call link with a text label', () =>
   });
   expect(result).toContain('<a href="tel:+78125550101">Позвонить</a>, +7 981 555-02-02');
 });
+
+it('makes the published shared phone callable in the management section', () => {
+  const html = '<p>Генеральный директор</p><ul><li>телефон: +7 (812) 646-54-50</li><li>Телефон дежурного +7 (812) 111-11-11</li></ul>';
+  const result = withOrganizationContactPhones(html, {
+    center: { text: '+7 (812) 555-01-01', href: 'tel:+78125550101' },
+    manager: { text: '+7 981 555-02-02', href: 'tel:+79815550202' },
+  });
+  expect(result).toContain('<li>телефон: <a href="tel:+78125550101">+7 (812) 555-01-01</a></li>');
+  expect(result).toContain('<li>Телефон дежурного +7 (812) 111-11-11</li>');
+});

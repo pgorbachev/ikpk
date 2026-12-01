@@ -5,7 +5,7 @@ import Breadcrumbs from '../components/Breadcrumbs.astro';
 import InstituteHeroLogo from '../components/institutes/InstituteHeroLogo.astro';
 import InstituteProgramsSection from '../components/institutes/InstituteProgramsSection.astro';
 import InstituteTeacherCard from '../components/institutes/InstituteTeacherCard.astro';
-import { cleanBodyHtml, excerpt, getCourseGroups, getInstitutes, getSeminars, getTeachers, institutePeopleSectionLabel, teacherPageHref } from '../lib/data';
+import { cleanBodyHtml, excerpt, getCourseGroups, getInstitutes, getSeminars, getVisibleTeachers, institutePeopleSectionLabel, teacherPageHref } from '../lib/data';
 import RichContent from '../components/RichContent.astro';
 import { getCourseGroupPreviewImage } from '../lib/course-group-previews.js';
 import type { Institute } from '../lib/data';
@@ -21,7 +21,7 @@ export const getStaticPaths: GetStaticPaths = () => {
 
 const { institute } = Astro.props as { institute: Institute };
 const courseGroups = getCourseGroups(institute.slug);
-const teachers = getTeachers(institute.slug);
+const teachers = getVisibleTeachers(institute.slug);
 
 function stripHtml(value: string): string {
   return value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { verifyStaging193Bundle } from '../../scripts/lib/staging193-capture-bundle.mjs';
@@ -46,7 +46,8 @@ function fixtureDatabase(
   schemas = loadCaptureSchemas(schemaRoot) as Record<string, FixtureSchema>,
 ): void {
   const db = new DatabaseSync(path);
-  const snake = (value: string) => value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  const snake = (value: string) => value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    .replace(/([a-z])([0-9])/g, '$1_$2');
   for (const [uid, schema] of Object.entries(schemas)) {
     const scalar = Object.entries(schema.attributes).filter(([, attribute]) =>
       !['relation', 'media', 'component'].includes(attribute.type));
@@ -69,6 +70,10 @@ function fixtureDatabase(
     ['schedule_entries_seminar_lnk', 'schedule_entry', 'seminar', 'schedule_entry'],
     ['schedule_entries_teachers_lnk', 'schedule_entry', 'teacher', 'teacher'],
     ['articles_categories_lnk', 'article', 'course_group', 'course_group'],
+    ['pages_privacy_previous_edition_lnk', 'page', 'site_document', null],
+    ['site_documents_active_version_lnk', 'site_document', 'site_document_version', null],
+    ['site_document_versions_document_lnk', 'site_document_version', 'site_document', 'site_document_version'],
+    ['components_organization_sections_documents_lnk', 'section', 'site_document', 'site_document'],
   ]) {
     db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, ${left}_id INTEGER, ${right}_id INTEGER${order ? `, ${order}_ord REAL` : ''}${table === 'seminars_teachers_lnk' ? ', seminar_ord REAL' : ''})`);
   }
@@ -110,7 +115,7 @@ function fixtureDatabase(
   db.close();
 }
 
-function sealedBundle(includeUnshownDocument = true): string {
+function unsealedBundle(includeUnshownDocument: boolean): string {
   const root = mkdtempSync(join(tmpdir(), 'staging193-capture-'));
   temporaryRoots.push(root);
   const database = join(root, 'database.sqlite');
@@ -127,6 +132,14 @@ function sealedBundle(includeUnshownDocument = true): string {
   ];
   const mediaPath = join(root, 'media-manifest.json');
   writeFileSync(mediaPath, `${JSON.stringify({ media })}\n`);
+  return root;
+}
+
+function sealedBundle(includeUnshownDocument = true): string {
+  const root = unsealedBundle(includeUnshownDocument);
+  const database = join(root, 'database.sqlite');
+  const mediaDir = join(root, 'media');
+  const mediaPath = join(root, 'media-manifest.json');
   const dbBytes = readFileSync(database);
   const mediaBytes = readFileSync(mediaPath);
   const manifest = {
@@ -156,6 +169,7 @@ afterEach(() => {
   for (const root of temporaryRoots.splice(0)) {
     chmodSync(root, 0o700);
     if (existsSync(join(root, 'media'))) chmodSync(join(root, 'media'), 0o700);
+    if (existsSync(join(root, 'private-pdfs'))) chmodSync(join(root, 'private-pdfs'), 0o700);
     const archive = join(root, 'archive');
     if (existsSync(archive)) {
       chmodSync(archive, 0o700);
@@ -199,6 +213,30 @@ function archivedFixtureSchemas(archive: string): Record<string, FixtureSchema> 
 }
 
 describe('production backup schema compatibility', () => {
+  it('keeps the private organization-history witness in memory for empty managed sections without exposing it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'organization-projection-'));
+    temporaryRoots.push(root);
+    const database = join(root, 'database.sqlite');
+    fixtureDatabase(database, false);
+    const db = new DatabaseSync(database);
+    db.exec(`INSERT INTO pages (id, document_id, slug, legacy_id, title, body, organization_anchor_history, published_at)
+      VALUES
+        (3, 'org-managed', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'Сведения', '<p>Вступление</p>', '["section-1"]', '2026-10-01'),
+        (4, 'org-legacy', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'svedeniya-ob-obrazovatelnoy-organizatsii', 'Сведения', '<p>Вступление</p>', NULL, '2026-10-01')`);
+    db.close();
+
+    const collections = readPublishedSqlite(database, schemaRoot).collections as Record<string, Record<string, unknown>[]>;
+    const pages = collections.pages!;
+    const managed = pages.find((page) => page.documentId === 'org-managed')!;
+    const legacy = pages.find((page) => page.documentId === 'org-legacy')!;
+    expect(managed.body).toBe('<p>Вступление</p>');
+    expect(managed.organization_sections).toEqual([]);
+    expect(managed.__captureOrganizationSectionsInitialized).toBe(true);
+    expect(legacy.organization_sections).toEqual([]);
+    expect(legacy.__captureOrganizationSectionsInitialized).toBe(false);
+    for (const page of [managed, legacy]) expect(page).not.toHaveProperty('organization_anchor_history');
+  });
+
   it('projects SEO media alternative text from the sealed SQLite component relation', () => {
     const root = mkdtempSync(join(tmpdir(), 'og-sqlite-capture-'));
     temporaryRoots.push(root);
@@ -465,5 +503,249 @@ describe('staging193 sealed SQLite capture', () => {
     chmodSync(join(bundle, 'manifest.json'), 0o440);
     chmodSync(bundle, 0o550);
     expect(() => verifyStaging193Bundle(bundle, schemaRoot)).toThrow(/referenced media missing/);
+  });
+});
+
+const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
+const privacySlug = 'politika-konfidencialnosti';
+
+function syntheticPdf(label: string): Buffer {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>',
+  ];
+  let pdf = '%PDF-1.4\n% synthetic ' + label + '\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  return Buffer.from(`${pdf}trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+const managedVersions = [
+  { id: 501, owner: 101, number: 1, bytes: syntheticPdf('charter archived') },
+  { id: 502, owner: 101, number: 2, bytes: syntheticPdf('charter active') },
+  { id: 503, owner: 101, number: 3, bytes: syntheticPdf('charter draft') },
+  { id: 504, owner: 102, number: 1, bytes: syntheticPdf('unsigned offer') },
+  { id: 505, owner: 103, number: 1, bytes: syntheticPdf('privacy previous edition') },
+  { id: 506, owner: 104, number: 1, bytes: syntheticPdf('signed offer') },
+  { id: 507, owner: 104, number: 2, bytes: syntheticPdf('signed offer draft') },
+].map((version) => ({
+  ...version,
+  documentId: `internal-version-row-${version.id}`,
+  storageKey: `00000000-0000-4000-8000-${String(version.id).padStart(12, '0')}`,
+  originalName: `internal-filename-${version.id}.pdf`,
+}));
+
+type ManagedCaptureOptions = {
+  charterVersion?: 501 | 502;
+  signedOffer?: 'missing active link' | 'missing bytes' | 'wrong digest' | 'another document version';
+  privacyWithSignedOffer?: boolean;
+};
+
+function captureManagedDocuments(options: ManagedCaptureOptions = {}) {
+  const bundle = unsealedBundle(false);
+  const output = mkdtempSync(join(tmpdir(), 'ikpk-managed-snapshot-'));
+  temporaryRoots.push(output);
+  // The host-side source copy is private. The sealed database and storage keys
+  // select the bytes. A public media entry cannot prove this association.
+  const privateFiles = join(bundle, 'private-pdfs');
+  mkdirSync(privateFiles, { mode: 0o700 });
+  const db = new DatabaseSync(join(bundle, 'database.sqlite'));
+  try {
+    db.exec(`
+      INSERT INTO pages (id, document_id, slug, legacy_id, title, body, organization_anchor_history, show_privacy_previous_edition, published_at)
+        VALUES (3, 'org-page', '${organizationSlug}', '${organizationSlug}', 'Organization', '<p>Summary</p>', '["section-one","section-two"]', NULL, '2026-10-01'),
+               (4, 'privacy-page', '${privacySlug}', '${privacySlug}', 'Privacy', '<p>Policy</p>', NULL, 1, '2026-10-01');
+      INSERT INTO components_organization_sections (id, anchor, title, visible, kind)
+        VALUES (101, 'section-one', 'First', 1, 'content'), (102, 'section-two', 'Second', 1, 'content');
+      INSERT INTO pages_cmps (entity_id, cmp_id, component_type, field, "order")
+        VALUES (3, 102, 'organization.section', 'organization_sections', 2),
+               (3, 101, 'organization.section', 'organization_sections', 1);
+      INSERT INTO site_documents (id, document_id, name, purpose, description)
+        VALUES (101, 'charter-card', 'Charter', 'general', 'internal document notes'),
+               (102, 'unsigned-card', 'Unsigned offer', 'organization_offer_unsigned', NULL),
+               (103, 'privacy-card', 'Earlier privacy policy', 'general', NULL),
+               (104, 'signed-card', 'Signed offer', 'payment_offer_signed', NULL);
+      INSERT INTO components_organization_sections_documents_lnk (section_id, site_document_id, site_document_ord)
+        VALUES (101, 101, 2), (101, 102, 1), (102, 101, 1);
+      INSERT INTO pages_privacy_previous_edition_lnk (page_id, site_document_id) VALUES (4, ${options.privacyWithSignedOffer ? 104 : 103});
+      INSERT INTO site_documents_active_version_lnk (site_document_id, site_document_version_id)
+        VALUES (101, ${options.charterVersion ?? 502}), (102, 504), (103, 505);
+    `);
+    if (options.signedOffer !== 'missing active link') {
+      db.prepare('INSERT INTO site_documents_active_version_lnk (site_document_id, site_document_version_id) VALUES (104, ?)').run(
+        options.signedOffer === 'another document version' ? 504 : 506,
+      );
+    }
+    const addVersion = db.prepare(`
+      INSERT INTO site_document_versions (id, document_id, version_number, sha_256, storage_key, original_name, mime_type, file_size, legacy_aliases)
+        VALUES (?, ?, ?, ?, ?, ?, 'application/pdf', ?, ?)
+    `);
+    const addOwner = db.prepare(`
+      INSERT INTO site_document_versions_document_lnk (site_document_version_id, site_document_id, site_document_version_ord)
+        VALUES (?, ?, ?)
+    `);
+    for (const version of managedVersions) {
+      const wrongBytes = options.signedOffer === 'wrong digest' && version.id === 506;
+      const aliases = version.id === 501 ? ['/media/uploads/charter-from-legacy.pdf']
+        : version.id === 506 ? ['/documents/signed-offer-from-legacy.pdf'] : null;
+      addVersion.run(version.id, version.documentId, version.number, hash(version.bytes), version.storageKey, version.originalName,
+        version.bytes.length, aliases && JSON.stringify(aliases));
+      addOwner.run(version.id, version.owner, version.number);
+      if (options.signedOffer === 'missing bytes' && version.id === 506) continue;
+      const bytes = wrongBytes ? Buffer.from(version.bytes.toString().replace('signed offer', 'altered file')) : version.bytes;
+      writeFileSync(join(privateFiles, version.storageKey), bytes, { mode: 0o600 });
+    }
+  } finally {
+    db.close();
+  }
+
+  const env = {
+    ...process.env,
+    CMS_URL: '',
+    STRAPI_URL: '',
+    CONTENT_HISTORY_AUDIT_OUTPUT: '',
+    CONTENT_CAPTURE_SCHEMA_ROOT: schemaRoot,
+    CONTENT_SNAPSHOT_DIR: output,
+  };
+  const seal = spawnSync(process.execPath, [
+    join(repoRoot, 'scripts/lib/seal-staging193-capture.mjs'),
+    bundle, 'synthetic-managed-capture', 'a'.repeat(40), schemaRoot, 'production-static', '1', '1',
+  ], { encoding: 'utf8', cwd: repoRoot, env });
+  const snapshot = seal.status === 0
+    ? spawnSync(process.execPath, [
+        '--experimental-strip-types', join(repoRoot, 'web/scripts/capture-content-snapshot.ts'),
+        '--server-capture', '--profile', 'production-static', bundle,
+      ], { encoding: 'utf8', cwd: repoRoot, env })
+    : seal;
+  return { output, snapshot, step: seal.status === 0 ? 'snapshot capture' : 'sealing' };
+}
+
+interface PublicDocument {
+  title: string;
+  purpose: string;
+  url: string;
+  sha256: string;
+  aliases?: string[];
+}
+
+interface ManagedSnapshot {
+  snapshotId: string;
+  content: {
+    site_documents: PublicDocument[];
+    managed_legacy_pdf_aliases?: string[];
+    managed_signed_offer_aliases?: string[];
+    types: {
+      static_pages: {
+        slug: string;
+        organization_sections?: { anchor: string; documents: { title: string; url: string }[] }[];
+        privacy_previous_edition?: { title: string; url: string };
+      }[];
+    };
+  };
+}
+
+function successfulManagedCapture(options?: ManagedCaptureOptions) {
+  const { output, snapshot, step } = captureManagedDocuments(options);
+  expect(snapshot.status, `${step}\n${snapshot.stderr || snapshot.error?.message}`).toBe(0);
+  const json = readFileSync(join(output, 'snapshot.json'), 'utf8');
+  return { output, json, captured: JSON.parse(json) as ManagedSnapshot };
+}
+
+function publicSnapshotFiles(output: string) {
+  return readdirSync(output, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return { path: relative(output, path), bytes: readFileSync(path) };
+    });
+}
+
+describe('managed documents through sealed SQLite snapshot capture', () => {
+  it('projects only selected versions with exact bytes and keeps the published section and document order', () => {
+    const { output, json, captured } = successfulManagedCapture();
+    const documents = captured.content.site_documents;
+    const pages = captured.content.types.static_pages;
+    expect(documents.map(({ title, purpose, sha256 }) => ({ title, purpose, sha256 }))).toEqual(expect.arrayContaining([
+      { title: 'Charter', purpose: 'general', sha256: hash(managedVersions[1]!.bytes) },
+      { title: 'Unsigned offer', purpose: 'organization_offer_unsigned', sha256: hash(managedVersions[3]!.bytes) },
+      { title: 'Earlier privacy policy', purpose: 'general', sha256: hash(managedVersions[4]!.bytes) },
+      { title: 'Signed offer', purpose: 'payment_offer_signed', sha256: hash(managedVersions[5]!.bytes) },
+    ]));
+    expect(documents).toHaveLength(4);
+    expect(new Set(documents.map(({ url }) => url)).size).toBe(4);
+    for (const { url } of documents) {
+      expect(url).toMatch(/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\.pdf$/);
+      expect(url.split('/')).not.toContain('..');
+      expect(url.split('/')).not.toContain('.');
+    }
+    const byTitle = (title: string) => {
+      const document = documents.find((item) => item.title === title)!;
+      return expect.objectContaining({ title, url: document.url });
+    };
+    expect(pages.find((page) => page.slug === organizationSlug)?.organization_sections).toMatchObject([
+      { anchor: 'section-one', documents: [byTitle('Unsigned offer'), byTitle('Charter')] },
+      { anchor: 'section-two', documents: [byTitle('Charter')] },
+    ]);
+    expect(pages.find((page) => page.slug === privacySlug)?.privacy_previous_edition).toEqual(byTitle('Earlier privacy policy'));
+
+    const files = publicSnapshotFiles(output);
+    const publicPaths = files.map(({ path }) => path).join('\n');
+    for (const version of managedVersions) {
+      for (const privateValue of [version.documentId, version.storageKey, version.originalName]) {
+        expect(json).not.toContain(privateValue);
+        expect(publicPaths).not.toContain(privateValue);
+      }
+      const exported = files.some(({ bytes }) => bytes.equals(version.bytes));
+      expect(exported, `snapshot export of fixture version ${version.id}`).toBe([502, 504, 505, 506].includes(version.id));
+    }
+    expect(json).not.toMatch(/storage_key|private-pdfs|internal document notes/);
+    for (const id of [501, 503, 507]) {
+      expect(json).not.toContain(hash(managedVersions.find((version) => version.id === id)!.bytes));
+    }
+  });
+
+  it('changes the canonical address at all placements when the same document gets a new active version', () => {
+    const before = successfulManagedCapture({ charterVersion: 501 });
+    const after = successfulManagedCapture({ charterVersion: 502 });
+    const charter = (captured: ManagedSnapshot) => captured.content.site_documents.find(({ title }) => title === 'Charter')!;
+    const oldAddress = charter(before.captured).url;
+    const newAddress = charter(after.captured).url;
+    expect(newAddress).not.toBe(oldAddress);
+    expect(after.captured.snapshotId).not.toBe(before.captured.snapshotId);
+    expect(after.json).not.toContain(oldAddress);
+    expect(charter(before.captured).aliases).toEqual(['/media/uploads/charter-from-legacy.pdf']);
+    expect(charter(after.captured).aliases ?? []).toEqual([]);
+    expect(after.captured.content.managed_legacy_pdf_aliases).toContain('/media/uploads/charter-from-legacy.pdf');
+    expect(after.captured.content.managed_signed_offer_aliases).toEqual(['/documents/signed-offer-from-legacy.pdf']);
+    const page = after.captured.content.types.static_pages.find(({ slug }) => slug === organizationSlug);
+    expect(page?.organization_sections?.flatMap(({ documents }) => documents.filter(({ title }) => title === 'Charter').map(({ url }) => url)))
+      .toEqual([newAddress, newAddress]);
+  });
+
+  it('refuses to project a printed offer used in the privacy relation', () => {
+    const { output, snapshot } = captureManagedDocuments({ privacyWithSignedOffer: true });
+    expect(snapshot.status).not.toBe(0);
+    expect(existsSync(join(output, 'snapshot.json'))).toBe(false);
+    expect(snapshot.stderr).toMatch(/signed payment offer.*outside the payment form/i);
+  });
+
+  it.each([
+    ['missing active link', /active.{0,30}version|version.{0,30}(?:missing|not found)|(?:signed|payment).{0,30}(?:missing|unavailable)/i],
+    ['missing bytes', /missing.{0,30}(?:bytes|pdf|file)|(?:bytes|pdf|file).{0,30}missing|ENOENT/i],
+    ['wrong digest', /sha256|digest|checksum/i],
+    ['another document version', /version.{0,50}(?:own|belong|different|another)|(?:own|belong|different|another).{0,50}version/i],
+  ] as const)('refuses to write a snapshot for a signed offer with %s', (signedOffer, diagnostic) => {
+    const { output, snapshot } = captureManagedDocuments({ signedOffer });
+    expect(snapshot.status).toEqual(expect.any(Number));
+    expect(snapshot.status).not.toBe(0);
+    expect(existsSync(join(output, 'snapshot.json'))).toBe(false);
+    expect(snapshot.stderr.split('\n').filter((line) => /(?:^Error:|^Error \[)/.test(line)).join(' ')).toMatch(diagnostic);
   });
 });

@@ -7,8 +7,9 @@ const [directoryArg, operationId, sourceSha, schemaRootArg, profile = 'staging19
 if (!directoryArg || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(operationId ?? '')
     || !/^[a-f0-9]{40}$/.test(sourceSha ?? '') || !schemaRootArg
     || !['staging194', 'initial-prod', 'production-static'].includes(profile)
-    || (profile === 'initial-prod' && (operationId !== 'initial-prod-20261019-A-01'
-        || !/^[1-9][0-9]*$/.test(runIdRaw ?? '') || !/^[1-9][0-9]*$/.test(attemptRaw ?? '')))) {
+    || (profile === 'initial-prod' && operationId !== 'initial-prod-20261019-A-01')
+    || (profile !== 'staging194' && ![runIdRaw, attemptRaw].every((value) =>
+      /^[1-9][0-9]*$/.test(value ?? '') && Number.isSafeInteger(Number(value))))) {
   throw new Error('usage: node seal-staging193-capture.mjs BUNDLE OPERATION_ID SOURCE_SHA SCHEMA_ROOT');
 }
 const directory = resolve(directoryArg);
@@ -39,7 +40,7 @@ for (const item of media) {
   const copied = readSealable(item.file);
   if (hash(copied.bytes) !== item.sha256 || copied.bytes.length !== item.size) throw new Error(`media copy changed: ${item.url}`);
 }
-const projected = readPublishedSqlite(database.path, schemaRoot);
+const projected = readPublishedSqlite(database.path, schemaRoot, { privatePdfRoot: join(directory, 'private-pdfs') });
 const referenced = new Set();
 function findMedia(value) {
   if (typeof value === 'string') {

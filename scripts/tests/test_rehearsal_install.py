@@ -251,7 +251,8 @@ class InstalledEntrypointTests(unittest.TestCase):
             self.assertEqual(install.returncode, 0, install.stderr)
             package = prefix / "lib/ikpk-rehearsal"
             self.assertEqual({path.name for path in package.iterdir()},
-                             {"rehearsal_state.py", "housekeeping_journal.py", "rehearsal_host.py"})
+                             {"rehearsal_state.py", "housekeeping_journal.py", "rehearsal_host.py",
+                              "publication-remote.py", "private_document_files.py"})
             smoke = subprocess.run([str(prefix / "sbin/ikpk-rehearsal"), "--help"],
                                    text=True, capture_output=True, check=False,
                                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -291,7 +292,7 @@ class InstalledEntrypointTests(unittest.TestCase):
         self.assertIn('elif (( INSTALL_EXISTING_CONFIG_ONLY )); then', installer)
         self.assertIn('if ! cmp -s "$CONFIG" "$TEMPLATE" && (( ! INSTALL_EXISTING_CONFIG_ONLY )); then', installer)
         self.assertIn('if (( INSTALL_EXISTING_CONFIG_ONLY )); then\n      echo \'existing rehearsal config disappeared during helper refresh; refusing to create it\'', installer)
-        start = installer.index("  systemctl daemon-reload")
+        start = installer.index("\n  systemctl daemon-reload") + 1
         end = installer.index("\nfi\necho \"installed rehearsal host entrypoint", start)
         activation = "\n".join(line[2:] for line in installer[start:end].splitlines())
         self.assertNotIn("PathExists=", installer)

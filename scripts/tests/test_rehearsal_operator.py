@@ -633,6 +633,28 @@ class OperatorAdmissionTests(unittest.TestCase):
         fetch.assert_not_called()
         install.assert_not_called()
 
+    def test_paired_recovery_accepts_only_host_verified_forward_commit(self):
+        for profile in ("staging194", "production-paired"):
+            args = SimpleNamespace(profile=profile, host=None, command="recover",
+                operation_id=f"{profile}-forward-recovery", backup_dir=None,
+                rollback_committed=False, operator=None, reason=None)
+            calls = []
+            def ssh(command, **_kwargs):
+                calls.append(command)
+                if command[0] == "status":
+                    return json.dumps({"phase": "idle"}).encode()
+                return json.dumps({"phase": "committed",
+                    "recoveryOutcome": "verified-forward-commit"}).encode()
+            with self.subTest(profile=profile), patch.object(staging193, "ssh_remote", side_effect=ssh):
+                staging193.invoke(args)
+            self.assertEqual(calls[-1], ["recover", "--operation-id", args.operation_id])
+
+        args = SimpleNamespace(profile="staging194", host=None, command="recover",
+            operation_id="unverified-forward-recovery", backup_dir=None)
+        with patch.object(staging193, "ssh_remote", return_value=json.dumps({"phase": "committed"}).encode()):
+            with self.assertRaisesRegex(staging193.Refusal, "explicit recovery did not complete"):
+                staging193.invoke(args)
+
     def test_staging194_same_id_cms_resume_verifies_helper_without_reinstalling(self):
         args = SimpleNamespace(profile="staging194", host=staging193.TARGET_HOST,
             command="cms-update", operation_id="staging194-helper-resume", source_sha=SHA,

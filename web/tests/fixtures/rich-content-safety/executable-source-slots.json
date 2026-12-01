@@ -560,19 +560,19 @@
     "identity": "style|body:9f6d54699a658ece"
   },
   {
-    "slotId": "src:components/payment/PaymentForm.astro:L131:C1:script",
+    "slotId": "src:components/payment/PaymentForm.astro:L136:C1:script",
     "file": "components/payment/PaymentForm.astro",
     "nodeKind": "element",
-    "locator": "components/payment/PaymentForm.astro:L131:C1:script",
-    "fingerprint": "54b80fe10da50688071a9fb8e03b3b9b0e6125572d5fa305b553118d99c6d896",
+    "locator": "components/payment/PaymentForm.astro:L136:C1:script",
+    "fingerprint": "45a94d52471e91a2c831d680179ce330f9f49656fe610676b4dc7073f54b45db",
     "identity": "script|body:8e820ffafdd8d41f"
   },
   {
-    "slotId": "src:components/payment/PaymentForm.astro:L135:C1:style",
+    "slotId": "src:components/payment/PaymentForm.astro:L140:C1:style",
     "file": "components/payment/PaymentForm.astro",
     "nodeKind": "element",
-    "locator": "components/payment/PaymentForm.astro:L135:C1:style",
-    "fingerprint": "8b547c9aead8fc3caa370576b397950d2455a336ffc844a30c587fef155965a6",
+    "locator": "components/payment/PaymentForm.astro:L140:C1:style",
+    "fingerprint": "8c1c3f23ebe813e817b28b3cb0336b1d107b0b2a0ab02e5f8ef0c18169b3df97",
     "identity": "style|body:4fbd66647ca04d2a"
   },
   {
@@ -888,11 +888,11 @@
     "identity": "style|body:0368941aea4f7157"
   },
   {
-    "slotId": "src:pages/[slug].astro:L75:C1:style",
+    "slotId": "src:pages/[slug].astro:L76:C1:style",
     "file": "pages/[slug].astro",
     "nodeKind": "element",
-    "locator": "pages/[slug].astro:L75:C1:style",
-    "fingerprint": "e33ca24f81d2ef20b7b7e9bb3ba7efcf433e3fa8186241d78de0e2e5c3685d5b",
+    "locator": "pages/[slug].astro:L76:C1:style",
+    "fingerprint": "b3bf96b7dcff8a871de923ea215713f8046fb0ba68dd28dbeb13bc7e9fa1cad4",
     "identity": "style|body:42066375604b39ff"
   },
   {
@@ -936,11 +936,11 @@
     "identity": "style|body:aa2b0302ae81eb06"
   },
   {
-    "slotId": "src:pages/knigi-i-uchebnye-materialy.astro:L62:C1:style",
+    "slotId": "src:pages/knigi-i-uchebnye-materialy.astro:L71:C1:style",
     "file": "pages/knigi-i-uchebnye-materialy.astro",
     "nodeKind": "element",
-    "locator": "pages/knigi-i-uchebnye-materialy.astro:L62:C1:style",
-    "fingerprint": "11561fa77c7b72146ea2230cbb73a7a629198c8713a6ed2055d3f3cf94ee2fc3",
+    "locator": "pages/knigi-i-uchebnye-materialy.astro:L71:C1:style",
+    "fingerprint": "37aeef0d3caaf8d3869917b40ffaf849bf5a122aa67bddd7421f824b8ad17983",
     "identity": "style|body:1e2a6eff5926afbb"
   },
   {
@@ -968,11 +968,11 @@
     "identity": "style|body:d38013dcebc69356"
   },
   {
-    "slotId": "src:pages/politika-konfidencialnosti.astro:L212:C1:style",
+    "slotId": "src:pages/politika-konfidencialnosti.astro:L243:C1:style",
     "file": "pages/politika-konfidencialnosti.astro",
     "nodeKind": "element",
-    "locator": "pages/politika-konfidencialnosti.astro:L212:C1:style",
-    "fingerprint": "5c32e96692549367290f1edd3274d168c6c4ff79316b5158060add3b611f71ae",
+    "locator": "pages/politika-konfidencialnosti.astro:L243:C1:style",
+    "fingerprint": "e1687f6b98a8eeb5ad777d3cc1818b5a40e424ca8ab258830988e26ace1684d5",
     "identity": "style|body:ad25e17eddcb60c3"
   },
   {
@@ -1080,35 +1080,35 @@
     "identity": "style|body:a5a70f423abc1970"
   },
   {
-    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L35:C13:svg",
+    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L45:C13:svg",
     "file": "pages/sotrudnichestvo-s-nami.astro",
     "nodeKind": "element",
-    "locator": "pages/sotrudnichestvo-s-nami.astro:L35:C13:svg",
-    "fingerprint": "54ffe11571d22069fb2e0e19e0cb9c15b669b5a56ac7f1a9ad32ee3802f05d91",
+    "locator": "pages/sotrudnichestvo-s-nami.astro:L45:C13:svg",
+    "fingerprint": "68b957f23fda4eb894c48b2128e3504ba9f29c2f608243daa994ea41e665891f",
     "identity": "svg|fill=quoted:none|height=quoted:20|stroke-linecap=quoted:round|stroke-linejoin=quoted:round|stroke-width=quoted:2|stroke=quoted:currentColor|viewBox=quoted:0 0 24 24|width=quoted:20"
   },
   {
-    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L39:C13:svg",
+    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L49:C13:svg",
     "file": "pages/sotrudnichestvo-s-nami.astro",
     "nodeKind": "element",
-    "locator": "pages/sotrudnichestvo-s-nami.astro:L39:C13:svg",
-    "fingerprint": "29f22f9fcca3bc4f742becca97f48300f964d94f795d699bdafc3ac02babed0b",
+    "locator": "pages/sotrudnichestvo-s-nami.astro:L49:C13:svg",
+    "fingerprint": "09c140b99ccee49c89205cee3d2beb19acef3f7944a265c163c6b34337c3c663",
     "identity": "svg|fill=quoted:none|height=quoted:20|stroke-linecap=quoted:round|stroke-linejoin=quoted:round|stroke-width=quoted:2|stroke=quoted:currentColor|viewBox=quoted:0 0 24 24|width=quoted:20"
   },
   {
-    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L43:C13:svg",
+    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L53:C13:svg",
     "file": "pages/sotrudnichestvo-s-nami.astro",
     "nodeKind": "element",
-    "locator": "pages/sotrudnichestvo-s-nami.astro:L43:C13:svg",
-    "fingerprint": "4c72034bd2bd79d3489e32b8e8742f16dae8f7693edfa5fdc870bbb946ff61df",
+    "locator": "pages/sotrudnichestvo-s-nami.astro:L53:C13:svg",
+    "fingerprint": "dba759c3ec69d77e90bf178fb6568cdb5b95ed4821e9d9aad8f815aef483e1b7",
     "identity": "svg|fill=quoted:none|height=quoted:20|stroke-linecap=quoted:round|stroke-linejoin=quoted:round|stroke-width=quoted:2|stroke=quoted:currentColor|viewBox=quoted:0 0 24 24|width=quoted:20"
   },
   {
-    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L53:C1:style",
+    "slotId": "src:pages/sotrudnichestvo-s-nami.astro:L63:C1:style",
     "file": "pages/sotrudnichestvo-s-nami.astro",
     "nodeKind": "element",
-    "locator": "pages/sotrudnichestvo-s-nami.astro:L53:C1:style",
-    "fingerprint": "6923aa7af89d6447685d8054ab04b2977e90b8037f14fa76d3cf27b3ec4fe9dd",
+    "locator": "pages/sotrudnichestvo-s-nami.astro:L63:C1:style",
+    "fingerprint": "c2632f00d110097fbf0518b2972428c4d097317e24cf7212721c1a0e50396770",
     "identity": "style|body:751713f467cb168e"
   },
   {
@@ -1160,12 +1160,20 @@
     "identity": "script|body:e505eb9dc6250fbe"
   },
   {
-    "slotId": "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L49:C1:style",
+    "slotId": "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L107:C1:script",
     "file": "pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro",
     "nodeKind": "element",
-    "locator": "pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L49:C1:style",
-    "fingerprint": "02277ad3f6e93f9f3a09ca2be1e8cb8129b627776b4fdbe82c00deabbe88de16",
-    "identity": "style|body:5abb2a66ef902163"
+    "locator": "pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L107:C1:script",
+    "fingerprint": "3693e9c931a405fcb7ed1402414883bd951deab4883276a2f04b1d8ed5976308",
+    "identity": "script|body:d1e94157ec715123"
+  },
+  {
+    "slotId": "src:pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L126:C1:style",
+    "file": "pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro",
+    "nodeKind": "element",
+    "locator": "pages/svedeniya-ob-obrazovatelnoy-organizatsii.astro:L126:C1:style",
+    "fingerprint": "e5a05d72c83abfa86565043e7477ad1eb2c748a793fd2699d72c45d522b3ddd9",
+    "identity": "style|body:84b9e4b1606125db"
   },
   {
     "slotId": "src:pages/video/[slug].astro:L63:C1:style",

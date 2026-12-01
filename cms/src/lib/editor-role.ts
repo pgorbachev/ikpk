@@ -141,8 +141,8 @@ const editableCards = [
   },
   {
     subject: 'api::teacher.teacher',
-    read: ['name', 'slug', 'trait', 'order', 'institute', 'photo', 'bio'],
-    update: ['name', 'trait', 'order', 'photo', 'bio'],
+    read: ['name', 'slug', 'trait', 'order', 'institute', 'photo', 'bio', 'hidden_from_listings'],
+    update: ['name', 'trait', 'order', 'photo', 'bio', 'hidden_from_listings'],
   },
   {
     subject: 'api::institute.institute',

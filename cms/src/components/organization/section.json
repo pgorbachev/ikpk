@@ -1,0 +1,48 @@
+{
+  "collectionName": "components_organization_sections",
+  "info": {
+    "displayName": "Раздел страницы сведений",
+    "description": "Один раздел страницы сведений об образовательной организации"
+  },
+  "attributes": {
+    "anchor": { "type": "string", "required": true },
+    "legacy_anchor": { "type": "string" },
+    "title": { "type": "string", "required": true },
+    "visible": { "type": "boolean", "default": true },
+    "kind": {
+      "type": "enumeration",
+      "enum": ["content", "basic", "education", "pedagogical_staff"],
+      "default": "content",
+      "required": true
+    },
+    "body": { "type": "richtext" },
+    "details": {
+      "type": "component",
+      "component": "organization.detail",
+      "repeatable": true
+    },
+    "programs": {
+      "type": "component",
+      "component": "organization.program",
+      "repeatable": true
+    },
+    "documents": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "api::site-document.site-document"
+    }
+  },
+  "config": {
+    "metadatas": {
+      "anchor": { "edit": { "label": "Ключ раздела", "description": "Стабильный уникальный ключ для навигации. Не меняйте ключ после публикации." } },
+      "legacy_anchor": { "edit": { "label": "Старый номер раздела", "description": "Только для перенесённой ссылки вида #4. Оставьте пустым для нового раздела; это поле не меняется при перестановке разделов." } },
+      "title": { "edit": { "label": "Заголовок раздела" } },
+      "visible": { "edit": { "label": "Показывать раздел" } },
+      "kind": { "edit": { "label": "Тип раздела" } },
+      "body": { "edit": { "label": "Текст раздела", "description": "Форматированный текст без HTML." } },
+      "details": { "edit": { "label": "Строки основных сведений", "description": "Добавляйте строки с подписью и значением в нужном порядке. Телефоны центра отмечайте источником общего номера." } },
+      "programs": { "edit": { "label": "Программы обучения", "description": "Строки выводятся в порядке списка. Названия программ могут повторяться." } },
+      "documents": { "edit": { "label": "Документы раздела", "description": "Выбранные действующие документы будут показаны в конце этого раздела." } }
+    }
+  }
+}

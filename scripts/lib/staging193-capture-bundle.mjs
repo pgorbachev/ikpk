@@ -60,7 +60,10 @@ function verifyBundle(directory, schemaRoot, expectedProfile) {
     if (copy.bytes.length !== item.size) throw new Error(`capture media size mismatch: ${item.url}`);
     mediaByUrl.set(item.url, item);
   }
-  const projected = readPublishedSqlite(database.path, schemaRoot);
+  const projected = readPublishedSqlite(database.path, schemaRoot, {
+    privatePdfRoot: join(root, 'private-pdfs'),
+    requireSealedPrivatePdfs: true,
+  });
   if (projected.schemaDigest !== manifest.schemaDigest) throw new Error('capture database schema digest mismatch');
   const referenced = new Set();
   const findMedia = (value) => {
@@ -94,7 +97,9 @@ function verifyBundle(directory, schemaRoot, expectedProfile) {
     mediaManifestDigest: manifest.mediaManifestSha256,
     bundleDigest: hash(manifestBytes),
   };
-  return { manifest, readback: { collections: projected.collections, schemaDigest: projected.schemaDigest }, media, proof, directory: root };
+  return { manifest, readback: { collections: projected.collections, schemaDigest: projected.schemaDigest }, media,
+    managedPdfs: projected.managedPdfs, managedLegacyAliases: projected.managedLegacyAliases,
+    managedSignedOfferAliases: projected.managedSignedOfferAliases, proof, directory: root };
 }
 
 export function verifyStaging193Bundle(directory, schemaRoot) {

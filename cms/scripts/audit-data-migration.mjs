@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { basename } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
 import { validateSchemaSnapshot } from './audit-schema-snapshot.mjs';
+import { organizationContentSeedFingerprint } from './organization-content-seed-writer.mjs';
 import {
   OCCURRENCE_COLUMNS, OCCURRENCE_FIELDS, addOccurrenceFormFields, inspectOccurrenceSource, isOccurrenceTimeStep, matchesOccurrenceResult,
 } from './audit-occurrence-start-time.mjs';
@@ -23,6 +23,10 @@ const PHONE_LABELS = {
 };
 const STUDENT_FORM_FIELD = 'student_document_form_url';
 const STUDENT_FORM_LABEL = 'Ссылка на форму заполнения документов';
+const ORGANIZATION_SEED_PAGE_COLUMNS = [
+  { name: 'organization_seed_sha_256', type: 'varchar(255)' },
+  { name: 'privacy_seed_sha_256', type: 'varchar(255)' },
+];
 const ARTICLE_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::article.article';
 const SEO_COMPONENT_CONFIG_KEY = 'plugin_content_manager_configuration_components::shared.seo';
 const COURSE_GROUP_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::course-group.course-group';
@@ -61,7 +65,10 @@ const KNOWN_RENAMES = new Map([
 ]);
 const CONTACT_PHONES = { center_phone: '+7 (812) 646-54-50', manager_phone: '+7 981 038-77-97' };
 const STUDENT_DOCUMENT_FORM_URL = 'https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4';
-const LEGACY_BOOK_SELLER_SHA = '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21';
+const LEGACY_BOOK_SELLER_SHAS = new Set([
+  '870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1',
+  '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21',
+]);
 const BOOK_PAGE = {
   slug: 'knigi-i-uchebnye-materialy',
   title: 'Книги и учебные материалы',
@@ -77,11 +84,19 @@ const BOOK_SEED_COLUMNS = {
   components_shared_seos: ['id', 'seo_title', 'seo_description', 'noindex'],
   pages_cmps: ['id', 'entity_id', 'cmp_id', 'component_type', 'field', 'order'],
 };
+const BOOK_PAGE_SUCCESSOR_ADDITIONS = [
+  { name: 'seller_name', type: 'varchar(255)' },
+  { name: 'seller_inn', type: 'varchar(255)' },
+  { name: 'seller_ogrnip', type: 'varchar(255)' },
+  { name: 'show_privacy_previous_edition', type: 'boolean' },
+  { name: 'organization_anchor_history', type: 'json' },
+];
 const BOOK_SEED_SEO_ADDITIONS = ['og_title', 'og_description'];
 const CURRENT_CONTENT_ADDITIONS = {
   promotions: { name: 'type', type: 'varchar(255)' },
   schedule_entries: { name: 'is_event_collection', type: 'boolean' },
   course_groups: { name: 'editor_label', type: 'varchar(255)' },
+  teachers: { name: 'hidden_from_listings', type: 'boolean' },
 };
 const PERMISSION_FIELD_ADDITIONS = new Map([
   ...['create', 'read', 'update'].map(action => [
@@ -142,6 +157,14 @@ const RUNNER_SCHEMAS = {
   ikpk_migration_operations: ['operation_id', 'lineage_id', 'source_snapshot_sha256', 'source_schema_sha256', 'created_at'],
   ikpk_data_migration_history: ['lineage_id', 'operation_id', 'step_id', 'payload_sha256', 'result_json', 'completed_at'],
 };
+const ORGANIZATION_SEED_SCHEMA_PATH = 'database/migrations/target-schema/organization-content-seed.json';
+const ORGANIZATION_SEED_TABLES = [
+  'components_organization_detail_rows', 'components_organization_programs',
+  'components_organization_sections', 'components_organization_sections_cmps',
+  'components_organization_sections_documents_lnk', 'pages_privacy_previous_edition_lnk',
+  'site_document_versions', 'site_document_versions_document_lnk', 'site_documents',
+  'site_documents_active_version_lnk',
+].sort();
 
 function sha(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
 function json(value) { return JSON.stringify(value); }
@@ -180,13 +203,43 @@ function integrity(db) {
   const foreignKeyViolations = db.pragma('foreign_key_check');
   return { integrityCheck, foreignKeyViolations: foreignKeyViolations.length };
 }
-function schema(db) {
+export function schema(db) {
   const tables = {};
   for (const table of tableNames(db)) {
     tables[table] = db.prepare(`PRAGMA table_info(${quote(table)})`).all()
       .map(({ name, type, notnull, dflt_value, pk }) => ({ name, type, notnull: Number(notnull), defaultValue: dflt_value, pk: Number(pk) }));
   }
   return tables;
+}
+function admittedOrganizationSeedSchema(plan) {
+  const entries = plan.manifest.integrity.files.filter(file => file.path === ORGANIZATION_SEED_SCHEMA_PATH);
+  if (entries.length !== 1 || !HASH.test(entries[0].sha256 ?? '')) throw new Error('organization seed schema successor lacks one integrity binding');
+  const path = join(plan.root, ORGANIZATION_SEED_SCHEMA_PATH);
+  const info = lstatSync(path), bytes = readFileSync(path);
+  if (!info.isFile() || info.isSymbolicLink() || realpathSync(path) !== path || sha(bytes) !== entries[0].sha256) {
+    throw new Error('organization seed schema successor differs from the hash-bound migration artifact');
+  }
+  let contract;
+  try { contract = JSON.parse(bytes.toString('utf8')); }
+  catch { throw new Error('organization seed schema successor is invalid JSON'); }
+  if (contract.version !== 1 || contract.evidence?.sourceCommitSha !== 'b38ac36392b8b059ecbdcb3d6f134bd3a21aadec'
+      || contract.evidence?.sourceDdlSha256 !== '5a71f7b75f57447d1fc698d41e678952712a4af8853ae706178b671a695bf003'
+      || contract.evidence?.successorCommitSha !== 'c88ac9be67ccc9b9114f09b18924043e6d3b13e8'
+      || contract.evidence?.successorDdlSha256 !== '9215cd53ed9d3db09740a138ca65db5a90ec70d6f28d7025cf50726ea8d9c4e2'
+      || json(contract.addedTables) !== json(ORGANIZATION_SEED_TABLES)
+      || json(Object.keys(contract.tables ?? {}).sort()) !== json(ORGANIZATION_SEED_TABLES)) {
+    throw new Error('organization seed schema contract does not match the two reviewed Strapi DDL captures');
+  }
+  for (const table of ORGANIZATION_SEED_TABLES) {
+    const expected = contract.tables[table];
+    if (!Array.isArray(expected?.columns) || !Array.isArray(expected.foreignKeys)
+        || !Array.isArray(expected.indexes) || !Array.isArray(expected.definitions)
+        || expected.definitions.filter(item => item.type === 'table').length !== 1
+        || expected.definitions.some(item => item.tbl_name !== table)) {
+      throw new Error(`organization seed schema contract is incomplete for ${table}`);
+    }
+  }
+  return contract;
 }
 function relationalSchema(db, table) {
   const foreignKeys = db.prepare(`PRAGMA foreign_key_list(${quote(table)})`).all().map((row) => ({
@@ -213,6 +266,297 @@ function normalizeRelationalSchema(value, table, transforms) {
       sql: item.sql.replace(new RegExp(`(["'\x60\\[]?)${rename[0]}(["'\x60\\]]?)`, 'g'), (_match, before, after) => `${before}${rename[1]}${after}`),
     })),
   };
+}
+export function auditOrganizationSeedSchema(sourceDb, candidateDb, candidateSchema, contract, differences) {
+  if (!contract) return;
+  const sourceTables = new Set(tableNames(sourceDb)), candidateTables = new Set(tableNames(candidateDb));
+  for (const table of ORGANIZATION_SEED_TABLES) {
+    if (sourceTables.has(table)) differences.push({ table, kind: 'organization-seed-table-preexists-in-source' });
+    if (!candidateTables.has(table)) {
+      differences.push({ table, kind: 'organization-seed-successor-table-missing' });
+      continue;
+    }
+    const expected = contract.tables[table];
+    if (json(candidateSchema[table]) !== json(expected.columns)) {
+      differences.push({ table, kind: 'organization-seed-successor-columns-mismatch' });
+    }
+    const actual = relationalSchema(candidateDb, table);
+    const accepted = { foreignKeys: expected.foreignKeys, indexes: expected.indexes,
+      definitions: expected.definitions.map(({ type, name, sql }) => ({ type, name, sql })) };
+    if (json(actual.foreignKeys) !== json(accepted.foreignKeys)) differences.push({ table, kind: 'organization-seed-successor-foreign-keys-mismatch' });
+    if (json(actual.indexes) !== json(accepted.indexes)) differences.push({ table, kind: 'organization-seed-successor-indexes-mismatch' });
+    if (json(actual.definitions) !== json(accepted.definitions)) differences.push({ table, kind: 'organization-seed-successor-definitions-mismatch' });
+  }
+}
+function safeEqual(left, right) { return json(valueKey(left)) === json(valueKey(right)); }
+export function deriveBookSellerNormalization(sourceDb, receipt, seedBinding, pendingCreate, sellerTuple = null) {
+  const all = sourceDb.prepare("SELECT * FROM pages WHERE slug IN (?,?) OR legacy_id IN (?,?) ORDER BY id")
+    .all(BOOK_PAGE.slug, 'sotrudnichestvo-s-nami', BOOK_PAGE.slug, 'sotrudnichestvo-s-nami');
+  let books = all.filter(row => row.slug === BOOK_PAGE.slug || row.legacy_id === BOOK_PAGE.slug);
+  const cooperation = all.filter(row => row.slug === 'sotrudnichestvo-s-nami' || row.legacy_id === 'sotrudnichestvo-s-nami');
+  if (!books.length && pendingCreate) {
+    const first = Number(sourceDb.prepare('SELECT COALESCE(MAX(id),0) AS id FROM pages').get().id) + 1;
+    books = [0,1].map(offset => ({ id:first+offset, slug:BOOK_PAGE.slug, legacy_id:BOOK_PAGE.slug, body:BOOK_PAGE.body,
+      published_at:offset ? BOOK_PAGE.publishedAt : null, seller_name:null, seller_inn:null, seller_ogrnip:null }));
+  }
+  const validPair = (rows, slug, optional=false) => (optional && rows.length===0) || (rows.length===2
+    && rows.every(row=>row.slug===slug && row.legacy_id===slug)
+    && rows.filter(row=>row.published_at===null).length===1 && rows.filter(row=>row.published_at!==null).length===1);
+  if (!validPair(books,BOOK_PAGE.slug) || !validPair(cooperation,'sotrudnichestvo-s-nami',true)) throw new Error('book seller normalization has invalid source page pairs');
+  if (sellerTuple !== null && (!sellerTuple || typeof sellerTuple.seller_name !== 'string' || !sellerTuple.seller_name.trim()
+      || typeof sellerTuple.seller_inn !== 'string' || !/^\d{10}(?:\d{2})?$/.test(sellerTuple.seller_inn)
+      || typeof sellerTuple.seller_ogrnip !== 'string' || !/^\d{15}$/.test(sellerTuple.seller_ogrnip))) throw new Error('sealed book seller tuple is invalid');
+  if (sellerTuple) sellerTuple = { ...sellerTuple, seller_name: sellerTuple.seller_name.trim() };
+  const markerFor = body => {
+    const matches=[...String(body??'').matchAll(/Продавец книг\s*[—–-]\s*(ИП\s+[\p{L}][\p{L}-]*(?:\s*[\p{Lu}]\.){1,2})/gu)];
+    if(matches.length!==1)return null; const m=matches[0], after=String(body).slice(m.index+m[0].length,m.index+m[0].length+1);
+    return after && !/[\s.<]/u.test(after) ? null : {name:m[1],marker:m[0]};
+  };
+  const normalizeMarkerText = body => String(body??'').replace(/<br\s*\/?\s*>/gi,' ').replace(/<[^>]*>/g,' ')
+    .replace(/&quot;/gi,'"').replace(/&#0*39;/gi,"'").replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim();
+  const publishedSource = books.find(row=>row.published_at!==null);
+  const publishedMarker = markerFor(publishedSource?.body);
+  const publishedName = publishedSource?.seller_name?.trim() || publishedMarker?.name || null;
+  if (/Продавец книг\s*[-–—]/iu.test(normalizeMarkerText(publishedSource?.body))
+      && (!publishedMarker || publishedMarker.name !== publishedName)) {
+    throw new Error('published Books seller is ambiguous or conflicts with its existing field');
+  }
+  const sourceHash=value=>sha(Buffer.from(String(value??''),'utf8'));
+  const bookRows=books.map(row=>{
+    const marker=markerFor(row.body), existing=row.seller_name?.trim()||'';
+    const name=existing||marker?.name||null, matches=!marker||marker.name===name;
+    const body=marker&&matches?String(row.body).replace(new RegExp(`[ \\t]*${marker.marker.replace(/[.*+?^${}()|[\\]\\]/g,'\\$&')}\\.?`,'u'),'').replace(/<p\b([^>]*)>\s*<\/p>/gi,''):String(row.body??'');
+    let inn=row.seller_inn??null, ogrnip=row.seller_ogrnip??null;
+    if(sellerTuple && matches && name===sellerTuple.seller_name && inn===null && ogrnip===null){inn=sellerTuple.seller_inn;ogrnip=sellerTuple.seller_ogrnip;}
+    return {id:String(row.id),status:row.published_at===null?'draft':'published',beforeBodySha256:sourceHash(row.body),afterBodySha256:sourceHash(body),
+      sellerNameBefore:row.seller_name??null,sellerNameAfter:name,sellerInnBeforeSha256:row.seller_inn==null?null:sourceHash(row.seller_inn),sellerInnAfterSha256:inn===null?null:sourceHash(inn),
+      sellerOgrnipBeforeSha256:row.seller_ogrnip==null?null:sourceHash(row.seller_ogrnip),sellerOgrnipAfterSha256:ogrnip===null?null:sourceHash(ogrnip),
+      changed:body!==String(row.body??'')||name!==(row.seller_name??null)||inn!==(row.seller_inn??null)||ogrnip!==(row.seller_ogrnip??null),body,sellerInn:inn,sellerOgrnip:ogrnip,markerMatches:matches};
+  });
+  if (sellerTuple && !bookRows.some(row => row.markerMatches && row.sellerNameAfter === sellerTuple.seller_name)) {
+    throw new Error('sealed seller tuple name does not match any Books version');
+  }
+  const published=bookRows.find(row=>row.status==='published'), configured=Boolean(published?.sellerNameAfter&&published.markerMatches);
+  const cooperationRows=cooperation.map(row=>{
+    let body=String(row.body??''), removed=false;
+    if(configured){let matches=0;const next=body.replace(/<div\b(?=[^>]*class=(['"])[^'"]*\bcooperation_literatureCompanyInfo__[A-Za-z0-9_-]+[^'"]*\1)[^>]*>([\s\S]*?)<\/div>/gi,(block,_q,inner)=>{
+      const text=inner.replace(/<br\s*\/?\s*>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&quot;/gi,'"').replace(/&#0*39;/gi,"'").replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim();
+      const signature=text.match(/^ИП\s+[\p{L}-]+(?:\s*[\p{Lu}]\.){1,2}\s+(Официальный дистрибьютор издательского дома\s+["«]ИКПК["»])\s+ИНН\s+\d{10,12}\s*\|\s*ОГРНИП\s+\d{15}$/u);
+      if(!signature)return block;matches++;return `<p>${signature[1]}</p>`;});
+      if(matches===1){body=next;removed=true;}}
+    return {id:String(row.id),status:row.published_at===null?'draft':'published',beforeBodySha256:sourceHash(row.body),afterBodySha256:sourceHash(body),legacyCompanyInfoRemoved:removed,body};
+  });
+  const internalFields = new Set(['body', 'sellerInn', 'sellerOgrnip', 'markerMatches']);
+  const result = {
+    organizationSeed: { operationId: receipt.operationId, manifestSha256: seedBinding.seedSha256, seedSha256: receipt.organizationSeed.effects.seedSha256 },
+    bookPages: bookRows.map(row => Object.fromEntries(Object.entries(row).filter(([field]) => !internalFields.has(field)))),
+    cooperationPages: cooperationRows.map(row => Object.fromEntries(Object.entries(row).filter(([field]) => field !== 'body'))),
+  };
+  return {result,books:bookRows,cooperation:cooperationRows};
+}
+export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput, binding, privateDocumentsDirectory, differences) {
+  const seed = seedInput?.seed;
+  const add = (table, kind) => differences.push({ table, kind });
+  if (!seed || !binding || organizationContentSeedFingerprint(seed) !== binding.writerSeedSha256) {
+    add('organization_seed', 'organization-seed-input-fingerprint-mismatch');
+    return { pageIds: new Set(), seoIds: new Set() };
+  }
+  const privateRoot = privateDocumentsDirectory;
+  if (typeof privateRoot !== 'string' || !isAbsolute(privateRoot) || realpathSync(privateRoot) !== privateRoot
+      || (lstatSync(privateRoot).mode & 0o077) !== 0) {
+    add('site_document_versions', 'organization-seed-private-root-invalid');
+    return { pageIds: new Set(), seoIds: new Set() };
+  }
+  const documents = candidateDb.prepare('SELECT * FROM site_documents ORDER BY migration_identity').all();
+  const expectedIdentities = seed.documents.map(document => [`organization-seed:${document.key}`, document]);
+  if (documents.length !== expectedIdentities.length) add('site_documents', 'organization-seed-document-count-mismatch');
+  const documentRows = new Map(documents.map(row => [row.migration_identity, row]));
+  const documentIds = new Map();
+  const versionRows = candidateDb.prepare(`SELECT v.*, l.site_document_id
+    FROM site_document_versions v JOIN site_document_versions_document_lnk l ON l.site_document_version_id=v.id
+    ORDER BY l.site_document_id, v.version_number, v.id`).all();
+  const activeRows = candidateDb.prepare(`SELECT site_document_id,site_document_version_id
+    FROM site_documents_active_version_lnk ORDER BY site_document_id`).all();
+  const totalVersions = Number(candidateDb.prepare('SELECT COUNT(*) AS count FROM site_document_versions').get().count);
+  const totalVersionLinks = Number(candidateDb.prepare('SELECT COUNT(*) AS count FROM site_document_versions_document_lnk').get().count);
+  if (versionRows.length !== expectedIdentities.length || totalVersions !== expectedIdentities.length
+      || totalVersionLinks !== expectedIdentities.length || activeRows.length !== expectedIdentities.length) {
+    add('site_document_versions', 'organization-seed-version-count-mismatch');
+  }
+  for (const [identity, document] of expectedIdentities) {
+    const row = documentRows.get(identity);
+    if (!row || row.name !== document.name || row.purpose !== document.purpose || row.migration_identity !== identity) {
+      add('site_documents', 'organization-seed-document-metadata-mismatch');
+      continue;
+    }
+    documentIds.set(document.key, String(row.id));
+    const versions = versionRows.filter(item => String(item.site_document_id) === String(row.id));
+    if (versions.length !== 1) { add('site_document_versions', 'organization-seed-document-version-mismatch'); continue; }
+    const version = versions[0];
+    let aliases;
+    try { aliases = JSON.parse(version.legacy_aliases ?? '[]'); } catch { aliases = null; }
+    if (Number(version.version_number) !== 1 || version.sha_256 !== document.sha256
+        || version.original_name !== document.originalName || version.mime_type !== 'application/pdf'
+        || Number(version.file_size) !== document.bytes.byteLength
+        || json(aliases) !== json(document.aliases ?? []) || typeof version.storage_key !== 'string'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(version.storage_key)) {
+      add('site_document_versions', 'organization-seed-version-metadata-mismatch');
+      continue;
+    }
+    const active = activeRows.filter(item => String(item.site_document_id) === String(row.id));
+    if (active.length !== 1 || String(active[0].site_document_version_id) !== String(version.id)) {
+      add('site_documents_active_version_lnk', 'organization-seed-active-version-mismatch');
+    }
+    const file = join(privateRoot, version.storage_key);
+    try {
+      const info = lstatSync(file), bytes = readFileSync(file);
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || realpathSync(file) !== file
+          || (info.mode & 0o077) !== 0 || sha(bytes) !== document.sha256 || bytes.byteLength !== document.bytes.byteLength) {
+        add('site_document_versions', 'organization-seed-private-file-mismatch');
+      }
+    } catch { add('site_document_versions', 'organization-seed-private-file-missing'); }
+  }
+  if (documents.some(row => !expectedIdentities.some(([identity]) => identity === row.migration_identity))) {
+    add('site_documents', 'organization-seed-unexpected-document');
+  }
+
+  const pageIds = new Set(), seoIds = new Set();
+  const expectedPages = [
+    { slug: 'svedeniya-ob-obrazovatelnoy-organizatsii', marker: 'organization_seed_sha_256', title: seed.organization.title,
+      body: seed.organization.intro, seo: seed.organization, sections: seed.organization.sections },
+    { slug: 'politika-konfidencialnosti', marker: 'privacy_seed_sha_256', title: seed.privacy.title,
+      body: seed.privacy.body_html, seo: seed.privacy, sections: [] },
+  ];
+  const seedMarker = organizationContentSeedFingerprint(seed);
+  const sourcePages = tableNames(sourceDb).includes('pages') ? sourceDb.prepare('SELECT * FROM pages').all() : [];
+  const candidatePages = candidateDb.prepare('SELECT * FROM pages').all();
+  const sourceSeo = pageId => {
+    if (!tableNames(sourceDb).includes('pages_cmps') || !tableNames(sourceDb).includes('components_shared_seos')) return null;
+    const links = sourceDb.prepare("SELECT cmp_id FROM pages_cmps WHERE entity_id=? AND component_type='shared.seo' AND field='seo'").all(pageId);
+    return links.length === 1 ? sourceDb.prepare('SELECT seo_title,seo_description FROM components_shared_seos WHERE id=?').get(links[0].cmp_id) ?? null : null;
+  };
+  const expectedSeo = (page, state, oldPages) => {
+    if (state !== 'draft') return { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+    const priorDraft = oldPages.find(row => row.published_at === null);
+    const priorPublished = oldPages.find(row => row.published_at !== null);
+    if (!priorDraft || !priorPublished) return { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+    const draftSeo = sourceSeo(priorDraft.id), publishedSeo = sourceSeo(priorPublished.id);
+    return draftSeo && publishedSeo && !safeEqual(draftSeo, publishedSeo)
+      ? draftSeo : { title: page.seo.seo_title ?? '', description: page.seo.seo_description ?? '' };
+  };
+  for (const page of expectedPages) {
+    const actual = candidatePages.filter(row => row.slug === page.slug || row.legacy_id === page.slug);
+    if (actual.length !== 2 || actual.filter(row => row.published_at === null).length !== 1
+        || actual.filter(row => row.published_at !== null).length !== 1
+        || !actual[0].document_id || actual.some(row => row.document_id !== actual[0].document_id || row.slug !== page.slug)) {
+      add('pages', 'organization-seed-page-version-pair-mismatch');
+      continue;
+    }
+    const prior = sourcePages.filter(row => row.slug === page.slug || row.legacy_id === page.slug);
+    const priorDraft = prior.find(row => row.published_at === null), priorPublished = prior.find(row => row.published_at !== null);
+    for (const state of ['draft', 'published']) {
+      const row = actual.find(item => (state === 'draft') === (item.published_at === null));
+      if (!row) continue;
+      pageIds.add(String(row.id));
+      const expectedTitle = state === 'draft' && priorDraft && priorPublished && priorDraft.title !== priorPublished.title
+        ? priorDraft.title : page.title;
+      const expectedBody = state === 'draft' && priorDraft && priorPublished && priorDraft.body !== priorPublished.body
+        ? priorDraft.body : page.body;
+      if (row.title !== expectedTitle || row.body !== expectedBody || row[page.marker] !== seedMarker) {
+        add('pages', 'organization-seed-page-content-or-marker-mismatch');
+      }
+      if (page.slug === 'politika-konfidencialnosti'
+          && Number(row.show_privacy_previous_edition ?? 0) !== Number(Boolean(seed.privacy.previousDocument))) {
+        add('pages', 'organization-seed-privacy-previous-edition-flag-mismatch');
+      }
+      const seoLinks = candidateDb.prepare("SELECT cmp_id FROM pages_cmps WHERE entity_id=? AND component_type='shared.seo' AND field='seo'").all(row.id);
+      if (seoLinks.length !== 1) { add('pages_cmps', 'organization-seed-seo-link-mismatch'); continue; }
+      seoIds.add(String(seoLinks[0].cmp_id));
+      const seo = candidateDb.prepare('SELECT seo_title,seo_description FROM components_shared_seos WHERE id=?').get(seoLinks[0].cmp_id);
+      const expected = expectedSeo(page, state, prior);
+      if (!seo || seo.seo_title !== expected.title || seo.seo_description !== expected.description) {
+        add('components_shared_seos', 'organization-seed-seo-content-mismatch');
+      }
+    }
+  }
+
+  const organizationPages = candidatePages.filter(row => row.slug === expectedPages[0].slug || row.legacy_id === expectedPages[0].slug);
+  const sectionRows = candidateDb.prepare('SELECT * FROM components_organization_sections ORDER BY id').all();
+  const detailRows = candidateDb.prepare('SELECT * FROM components_organization_detail_rows ORDER BY id').all();
+  const programRows = candidateDb.prepare('SELECT * FROM components_organization_programs ORDER BY id').all();
+  const sectionLinks = candidateDb.prepare("SELECT * FROM pages_cmps WHERE component_type='organization.section' AND field='organization_sections' ORDER BY entity_id, `order`, id").all();
+  const nestedLinks = candidateDb.prepare('SELECT * FROM components_organization_sections_cmps ORDER BY entity_id, field, `order`, id').all();
+  const sectionDocs = candidateDb.prepare('SELECT * FROM components_organization_sections_documents_lnk ORDER BY section_id, site_document_ord, id').all();
+  const expectedSectionCount = seed.organization.sections.length * 2;
+  if (organizationPages.length !== 2 || sectionLinks.length !== expectedSectionCount || sectionRows.length !== expectedSectionCount) {
+    add('components_organization_sections', 'organization-seed-section-count-mismatch');
+  }
+  if (new Set(sectionLinks.map(link => String(link.cmp_id))).size !== expectedSectionCount
+      || new Set(sectionRows.map(row => String(row.id))).size !== expectedSectionCount) {
+    add('components_organization_sections', 'organization-seed-section-reuse-or-orphan-mismatch');
+  }
+  const expectedDetailCount = seed.organization.sections.reduce((sum, section) => sum + section.details.length, 0) * 2;
+  const expectedProgramCount = seed.organization.sections.reduce((sum, section) => sum + section.programs.length, 0) * 2;
+  if (detailRows.length !== expectedDetailCount || programRows.length !== expectedProgramCount
+      || nestedLinks.length !== expectedDetailCount + expectedProgramCount) {
+    add('components_organization_sections_cmps', 'organization-seed-nested-component-count-mismatch');
+  }
+  const detailLinkIds = nestedLinks.filter(link => link.component_type === 'organization.detail').map(link => String(link.cmp_id));
+  const programLinkIds = nestedLinks.filter(link => link.component_type === 'organization.program').map(link => String(link.cmp_id));
+  if (new Set(detailLinkIds).size !== expectedDetailCount || new Set(programLinkIds).size !== expectedProgramCount
+      || new Set(detailRows.map(row => String(row.id))).size !== expectedDetailCount
+      || new Set(programRows.map(row => String(row.id))).size !== expectedProgramCount) {
+    add('components_organization_sections_cmps', 'organization-seed-nested-component-reuse-or-orphan-mismatch');
+  }
+  const expectedDocLinks = seed.organization.sections.reduce((sum, section) => sum + section.documents.length, 0) * 2;
+  if (sectionDocs.length !== expectedDocLinks) add('components_organization_sections_documents_lnk', 'organization-seed-section-document-link-count-mismatch');
+  for (const page of organizationPages) {
+    const links = sectionLinks.filter(link => String(link.entity_id) === String(page.id));
+    if (links.length !== seed.organization.sections.length) { add('pages_cmps', 'organization-seed-page-sections-mismatch'); continue; }
+    for (const [index, section] of seed.organization.sections.entries()) {
+      const componentId = String(links[index].cmp_id);
+      if (Number(links[index].order) !== index + 1) add('pages_cmps', 'organization-seed-section-order-mismatch');
+      const actual = sectionRows.find(row => String(row.id) === componentId);
+      if (!actual || actual.anchor !== section.anchor || actual.legacy_anchor !== (section.legacy_anchor ?? null)
+          || actual.title !== section.title || Number(actual.visible) !== 1 || actual.kind !== section.kind
+          || actual.body !== (section.body_html ?? '')) add('components_organization_sections', 'organization-seed-section-content-mismatch');
+      const nested = nestedLinks.filter(link => String(link.entity_id) === componentId);
+      for (const [field, values, rows] of [['details', section.details, detailRows], ['programs', section.programs, programRows]]) {
+        const found = nested.filter(link => link.field === field);
+        if (found.length !== values.length) { add('components_organization_sections_cmps', 'organization-seed-nested-link-mismatch'); continue; }
+        for (const [offset, value] of values.entries()) {
+          const item = rows.find(row => String(row.id) === String(found[offset].cmp_id));
+          const expectedType = field === 'details' ? 'organization.detail' : 'organization.program';
+          if (found[offset].component_type !== expectedType || Number(found[offset].order) !== offset + 1) {
+            add('components_organization_sections_cmps', 'organization-seed-nested-link-type-or-order-mismatch');
+          }
+          if (!item || (field === 'details'
+            ? item.label !== value.label || item.value !== value.value || (item.phone_source ?? null) !== (value.phone_source ?? null)
+            : item.name !== value.name || (item.duration ?? null) !== (value.duration ?? null) || (item.format ?? null) !== (value.format ?? null))) {
+            add(field === 'details' ? 'components_organization_detail_rows' : 'components_organization_programs', 'organization-seed-nested-content-mismatch');
+          }
+        }
+      }
+      const expectedDocs = section.documents.map(key => documentIds.get(key));
+      const actualDocs = sectionDocs.filter(link => String(link.section_id) === componentId).map(link => String(link.site_document_id));
+      if (json(actualDocs) !== json(expectedDocs)) add('components_organization_sections_documents_lnk', 'organization-seed-section-document-identity-mismatch');
+    }
+  }
+  const previous = seed.privacy.previousDocument ? documentIds.get(seed.privacy.previousDocument) : null;
+  const privacyLinks = candidateDb.prepare('SELECT * FROM pages_privacy_previous_edition_lnk ORDER BY page_id').all();
+  const expectedPrivacyLinks = previous ? 2 : 0;
+  if (privacyLinks.length !== expectedPrivacyLinks) add('pages_privacy_previous_edition_lnk', 'organization-seed-privacy-document-link-count-mismatch');
+  for (const page of candidatePages.filter(row => row.slug === expectedPages[1].slug || row.legacy_id === expectedPages[1].slug)) {
+    const links = privacyLinks.filter(link => String(link.page_id) === String(page.id));
+    if ((previous && (links.length !== 1 || String(links[0].site_document_id) !== previous)) || (!previous && links.length)) {
+      add('pages_privacy_previous_edition_lnk', 'organization-seed-privacy-document-identity-mismatch');
+    }
+  }
+  const unexpectedDocumentIds = [...documentIds.values()].filter(id => !expectedIdentities.some(([identity]) => documentRows.get(identity)?.id != null && String(documentRows.get(identity).id) === id));
+  if (unexpectedDocumentIds.length) add('site_documents', 'organization-seed-document-map-mismatch');
+  const pageLinkRows = pageIds.size ? candidateDb.prepare("SELECT id,entity_id,cmp_id,component_type,field,`order` FROM pages_cmps WHERE entity_id IN (" + [...pageIds].map(() => '?').join(',') + ") AND ((component_type='shared.seo' AND field='seo') OR (component_type='organization.section' AND field='organization_sections')) ORDER BY id").all(...[...pageIds].map(Number)) : [];
+  const pageLinkIds = new Set(pageLinkRows.map(row => String(row.id)));
+  return { pageIds, seoIds, pageLinkIds };
 }
 function valueKey(value) {
   if (Buffer.isBuffer(value)) return { blobSha256: sha(value), bytes: value.length };
@@ -275,6 +619,11 @@ function expectedColumns(sourceColumns, table, knownTransforms) {
   if (table === 'pages' && knownTransforms.studentDocumentForm && !columns.some(({ name }) => name === 'student_document_form_url')) {
     columns.push({ name: 'student_document_form_url', type: 'varchar(255)', notnull: 0, defaultValue: null, pk: 0 });
   }
+  if (table === 'pages' && knownTransforms.organizationSeed) {
+    for (const column of ORGANIZATION_SEED_PAGE_COLUMNS) {
+      if (!columns.some(({ name }) => name === column.name)) columns.push({ ...column, notnull: 0, defaultValue: null, pk: 0 });
+    }
+  }
   return columns;
 }
 function normalizeAddedTableDefinition(definition, table, column) {
@@ -284,8 +633,8 @@ function normalizeAddedTableDefinition(definition, table, column) {
   const normalized = definition.sql.replace(new RegExp(`,\\s*${quoted}\\s+${columnType}(?:\\s+null)?(?=\\s*,|\\s*\\)$)`, 'i'), '');
   return { ...definition, sql: normalized };
 }
-function deriveKnownTransforms(sourceDb, plan, receipt) {
-  const transforms = { nativeRename: false, nativeRenameTables: new Set(), classification: null, documentsState: null, studentDocumentForm: null, nativeSteps: [] };
+function deriveKnownTransforms(sourceDb, plan, receipt, organizationSeedInput) {
+  const transforms = { nativeRename: false, nativeRenameTables: new Set(), classification: null, documentsState: null, studentDocumentForm: null, organizationSeed: null, bookSellerNormalization: null, nativeSteps: [] };
   for (const step of plan.steps) {
     if (step.kind === 'strapi-native' && step.id === '2026.09.21T00.00.00.rename-status-columns'
       && step.path === '2026.09.21T00.00.00.rename-status-columns.js'
@@ -358,6 +707,40 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
       const recorded = tableNames(sourceDb).includes('ikpk_data_migration_history') &&
         sourceDb.prepare('SELECT 1 FROM ikpk_data_migration_history WHERE step_id=? AND payload_sha256=?').get(step.id, step.sha256);
       transforms.occurrence = inspectOccurrenceSource(sourceDb, recorded);
+    } else if (step.kind === 'data' && step.id === 'organization-content-seed-v1'
+      && step.handler === 'organization-content-seed' && step.path === 'data-steps/organization-content-seed.json') {
+      const binding = receipt?.organizationSeed?.binding;
+      if (!binding || binding.operationId !== receipt.operationId || !HASH.test(binding.seedSha256 ?? '')
+          || !Array.isArray(binding.documents) || !binding.documents.length
+          || binding.documents.some((item) => !item || item.file !== `pdfs/${item.sha256}.pdf` || !HASH.test(item.sha256 ?? ''))
+          || !binding.evidence || Object.values(binding.evidence).some(value => !HASH.test(value ?? ''))) {
+        throw new Error('organization seed audit receipt is missing exact operation, evidence, or document digest binding');
+      }
+      const admittedSeedSchema = admittedOrganizationSeedSchema(plan);
+      const seedInput = organizationSeedInput;
+      if (!seedInput || seedInput.operationId !== receipt.operationId || seedInput.seedSha256 !== binding.seedSha256
+          || json(seedInput.evidence) !== json(binding.evidence) || json(seedInput.documentDigests) !== json(binding.documents)
+          || organizationContentSeedFingerprint(seedInput.seed) !== receipt.organizationSeed?.effects?.seedSha256) {
+        throw new Error('organization seed input differs from its manifest-bound parsed effects');
+      }
+      transforms.organizationSeed = { ...binding, writerSeedSha256: receipt.organizationSeed.effects.seedSha256,
+        seed: seedInput.seed, schemaContract: admittedSeedSchema };
+      const teacherColumns = new Set(sourceDb.prepare('PRAGMA table_info("teachers")').all().map(({ name }) => name));
+      const teacherRows = Number(sourceDb.prepare('SELECT COUNT(*) AS count FROM teachers').get().count);
+      const expectedInitializedTeachers = teacherColumns.has('hidden_from_listings')
+        ? Number(sourceDb.prepare('SELECT COUNT(*) AS count FROM teachers WHERE hidden_from_listings IS NULL').get().count)
+        : teacherRows;
+      if (receipt.organizationSeed.effects.initializedTeachers !== expectedInitializedTeachers) {
+        throw new Error('organization seed teacher visibility receipt differs from the source null-row count');
+      }
+      transforms.organizationSeed.initializedTeachers = expectedInitializedTeachers;
+    } else if (step.kind === 'data' && step.id === 'book-seller-normalize-v1'
+      && step.handler === 'book-seller-normalize' && step.path === 'data-steps/book-seller-normalize.mjs'
+      && step.sha256 === '2afda93b12f84c4b946dbbf8849f40cfb925297a7b169901bf82d37795d9f3e8') {
+      if (!transforms.organizationSeed) throw new Error('book seller normalization must follow the admitted organization seed step');
+      const { result, books, cooperation } = deriveBookSellerNormalization(sourceDb, receipt,
+        receipt.organizationSeed.binding, transforms.bookSeller?.pending ?? false, transforms.organizationSeed.seed.sellerTuple ?? null);
+      transforms.bookSellerNormalization = { result, books, cooperation };
     } else if (step.kind === 'data' && step.id === 'book-seller-page-v1' && step.handler === 'book-seller'
       && step.path === 'data-steps/book-seller.mjs') {
       const names = new Set(tableNames(sourceDb));
@@ -379,7 +762,7 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
         try { legacyResult = JSON.parse(rawHistory.result_json); } catch { legacyResult = null; }
         const legacyHashAccepted = step.id === 'book-seller-page-v1' && step.phase === 'after-sync' && step.kind === 'data'
           && step.handler === 'book-seller' && step.path === 'data-steps/book-seller.mjs'
-          && rawHistory.payload_sha256 === LEGACY_BOOK_SELLER_SHA && rawHistory.operation_id !== receipt?.operationId
+          && LEGACY_BOOK_SELLER_SHAS.has(rawHistory.payload_sha256) && rawHistory.operation_id !== receipt?.operationId
           && (json(legacyResult) === json({ createdPages: 0, createdSeoComponents: 0, createdPageLinks: 0 })
             || json(legacyResult) === json({ createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 }))
           && Number.isFinite(Date.parse(rawHistory.completed_at ?? ''));
@@ -422,6 +805,13 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
 }
 function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidateColumns = columns) {
   const rows = collectRows(sourceDb, sourceTable, columns).map(({ keyed }) => ({ ...keyed }));
+  if (sourceTable === 'pages' && transforms.bookSeller) {
+    for (const addition of BOOK_PAGE_SUCCESSOR_ADDITIONS) {
+      if (!columns.some(({ name }) => name === addition.name) && candidateColumns.some(({ name }) => name === addition.name)) {
+        for (const row of rows) row[addition.name] = addition.rowValue ?? null;
+      }
+    }
+  }
   if (sourceTable === 'components_shared_seos') {
     for (const name of BOOK_SEED_SEO_ADDITIONS) {
       if (!columns.some(({ name: existing }) => existing === name) && candidateColumns.some(({ name: candidate }) => candidate === name)) {
@@ -439,6 +829,20 @@ function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidate
   if (sourceTable === 'pages' && transforms.studentDocumentForm) {
     for (const row of rows) {
       row.student_document_form_url ??= row.slug === 'oplata' && transforms.studentDocumentForm.pending ? STUDENT_DOCUMENT_FORM_URL : null;
+    }
+  }
+  if (sourceTable === 'pages' && transforms.organizationSeed) {
+    for (const row of rows) {
+      row.organization_seed_sha_256 ??= null;
+      row.privacy_seed_sha_256 ??= null;
+      if (row.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii') row.organization_seed_sha_256 = transforms.organizationSeed.writerSeedSha256;
+      if (row.slug === 'politika-konfidencialnosti') row.privacy_seed_sha_256 = transforms.organizationSeed.writerSeedSha256;
+    }
+  }
+  if (sourceTable === 'teachers' && transforms.organizationSeed && candidateColumns.some(({ name }) => name === 'hidden_from_listings')) {
+    for (const row of rows) {
+      row.hidden_from_listings ??= null;
+      if (row.hidden_from_listings === null) row.hidden_from_listings = { integer: '0' };
     }
   }
   if (transforms.bookSeller?.pending && ['pages', 'components_shared_seos', 'pages_cmps'].includes(sourceTable)) {
@@ -462,6 +866,20 @@ function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidate
       const seoId = Number(sourceDb.prepare('SELECT COALESCE(MAX(id),0) AS id FROM components_shared_seos').get().id) + 1;
       for (const offset of [0, 1]) rows.push(row({ id: int(id + offset), entity_id: int(pageId + offset),
         cmp_id: int(seoId + offset), component_type: 'shared.seo', field: 'seo' }));
+    }
+  }
+  if (sourceTable === 'pages' && transforms.bookSellerNormalization) {
+    const normalized = new Map([...transforms.bookSellerNormalization.books, ...transforms.bookSellerNormalization.cooperation]
+      .map(row => [String(row.id), row]));
+    for (const row of rows) {
+      const update = normalized.get(String(row.id?.integer ?? row.id));
+      if (!update) continue;
+      row.body = update.body;
+      if (transforms.bookSellerNormalization.books.some(item => String(item.id) === String(row.id?.integer ?? row.id))) {
+        row.seller_name = update.sellerNameAfter;
+        row.seller_inn = update.sellerInn;
+        row.seller_ogrnip = update.sellerOgrnip;
+      }
     }
   }
   if (sourceTable === 'teachers' && transforms.classification) {
@@ -497,10 +915,18 @@ function compareExpectedRows(sourceDb, candidateDb, table, sourceColumns, candid
     const before = mapByKey(expected, (row) => row); const after = mapByKey(candidate, (row) => row.keyed);
     for (const key of new Set([...before.keys(), ...after.keys()])) {
       const a = before.get(key); const b = after.get(key);
-      if (!a) difference(differences, table, 'row-added', JSON.parse(key), null, b);
-      else if (!b) difference(differences, table, 'row-removed', JSON.parse(key), a, null);
+      if (!a) {
+        if (!organizationSeedRowChangeAllowed(table, JSON.parse(key), null, b.value, Object.keys(b.value), transforms.organizationSeed)) {
+          difference(differences, table, 'row-added', JSON.parse(key), null, b);
+        }
+      } else if (!b) {
+        if (!organizationSeedRowChangeAllowed(table, JSON.parse(key), a.value, null, Object.keys(a.value), transforms.organizationSeed)) {
+          difference(differences, table, 'row-removed', JSON.parse(key), a, null);
+        }
+      }
       else if (a.digest !== b.digest) {
         const changedFields = Object.keys(a.value).filter((field) => json(a.value[field]) !== json(b.value[field]));
+        if (organizationSeedRowChangeAllowed(table, JSON.parse(key), a.value, b.value, changedFields, transforms.organizationSeed)) continue;
         differences.push({ table, kind: 'row-content', keySha256: sha(Buffer.from(key)), changedFields, sourceSha256: a.digest, candidateSha256: b.digest });
       }
     }
@@ -512,6 +938,19 @@ function compareExpectedRows(sourceDb, candidateDb, table, sourceColumns, candid
       for (let index = 0; index < Math.abs(delta); index += 1) differences.push({ table, kind: delta > 0 ? 'row-added' : 'row-removed', keySha256: d, rowSha256: d });
     }
   }
+}
+function organizationSeedRowChangeAllowed(table, key, before, after, changedFields, transform) {
+  const postimage = transform?.postimage;
+  if (!postimage) return false;
+  const id = String(key?.[0]?.integer ?? key?.[0] ?? '');
+  if (table === 'pages' && postimage.pageIds.has(id)) {
+    return changedFields.every(field => ['title', 'body', 'organization_seed_sha_256', 'privacy_seed_sha_256', 'show_privacy_previous_edition'].includes(field));
+  }
+  if (table === 'components_shared_seos' && postimage.seoIds.has(id)) {
+    return changedFields.every(field => ['seo_title', 'seo_description'].includes(field));
+  }
+  if (table === 'pages_cmps' && postimage.pageLinkIds.has(id)) return true;
+  return false;
 }
 function compareInheritedRows(table, sourceRows, candidateRows, keyOf, allowedNew, differences) {
   const candidateByKey = new Map(candidateRows.map((row) => [keyOf(row), row]));
@@ -1353,7 +1792,9 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
   if (ledger.length !== expectedDataSteps.length) differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-set-mismatch' });
   for (const step of expectedDataSteps) {
     const row = ledger.find(({ step_id }) => step_id === step.id);
-    const legacyBookSeller = row?.step_id === 'book-seller-page-v1' && row.payload_sha256 === LEGACY_BOOK_SELLER_SHA
+    const legacyBookSeller = step.id === 'book-seller-page-v1' && step.phase === 'after-sync' && step.kind === 'data'
+      && step.handler === 'book-seller' && step.path === 'data-steps/book-seller.mjs'
+      && row?.step_id === 'book-seller-page-v1' && LEGACY_BOOK_SELLER_SHAS.has(row.payload_sha256)
       && row.operation_id !== receipt.operationId && sourceLedger.some(old => old.step_id === row.step_id && json(valueKey(old)) === json(valueKey(row)));
     if (!row || (row.payload_sha256 !== step.sha256 && !legacyBookSeller) || !operations.some(({ operation_id }) => operation_id === row.operation_id)) {
       differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-mismatch', stepId: step.id });
@@ -1366,25 +1807,34 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
       : step.handler === 'occurrence-start-time' ? { updatedRows: 192 }
       : step.handler === 'book-seller' ? { createdPages: transforms.bookSeller.pending ? 2 : 0,
         createdSeoComponents: transforms.bookSeller.pending ? 2 : 0, createdPageLinks: transforms.bookSeller.pending ? 2 : 0 }
+      : step.handler === 'book-seller-normalize' && transforms.bookSellerNormalization ? transforms.bookSellerNormalization.result
       : step.handler === 'classification' && transforms.classification
       ? { updatedRows: transforms.classification.changes.reduce((sum, person) => sum + person.rows.length, 0), noops: transforms.classification.noops.length }
       : step.handler === 'normalize-documents-state' && transforms.documentsState
         ? { updatedRows: transforms.documentsState.candidateRows.length, logicalDocuments: transforms.documentsState.logicalDocuments }
+        : step.handler === 'organization-content-seed' && transforms.organizationSeed && receipt.organizationSeed?.effects
+          ? { ...receipt.organizationSeed.effects, operationId: receipt.operationId,
+            seedManifestSha256: transforms.organizationSeed.seedSha256,
+            evidence: transforms.organizationSeed.evidence, documents: transforms.organizationSeed.documents }
         : null;
-    const validHistoricalResult = step.handler === 'occurrence-start-time' ? json(result) === json(expectedResult)
+    const encodeResult = step.handler === 'organization-content-seed' ? canonicalJson : json;
+    const matchesExpectedResult = encodeResult(result) === encodeResult(expectedResult);
+    const validHistoricalResult = step.handler === 'occurrence-start-time' ? matchesExpectedResult
       : step.handler === 'site-phones' || step.handler === 'student-document-form' ? Number.isInteger(result?.updatedRows) && result.updatedRows >= 0 && result.updatedRows <= 2
       : step.handler === 'classification'
       ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.noops) && result.noops >= 0
         && result.updatedRows + result.noops <= 24
       : step.handler === 'normalize-documents-state'
         ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.logicalDocuments) && result.logicalDocuments >= 0
-        : step.handler === 'book-seller'
+        : step.handler === 'organization-content-seed' || step.handler === 'book-seller-normalize'
+          ? matchesExpectedResult
+      : step.handler === 'book-seller'
           ? Number(result?.createdPages) === 0 && Number(result?.createdSeoComponents) === 0 && Number(result?.createdPageLinks) === 0
             || Number(result?.createdPages) === 2 && Number(result?.createdSeoComponents) === 2 && Number(result?.createdPageLinks) === 2
           : false;
     const inheritedSeminar = receipt.inheritedCohort && ['content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content'].includes(step.handler)
       && row.operation_id !== receipt.operationId && sourceLedger.some(old => json(valueKey(old)) === json(valueKey(row)));
-    if (!inheritedSeminar && (!expectedResult || (row.operation_id === receipt.operationId ? json(result) !== json(expectedResult) : !validHistoricalResult))) {
+    if (!inheritedSeminar && (!expectedResult || (row.operation_id === receipt.operationId ? !matchesExpectedResult : !validHistoricalResult))) {
       differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-result-mismatch', stepId: step.id });
     }
   }
@@ -1393,6 +1843,7 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
   for (const table of candidateNames) {
     if (RUNNER_TABLES.has(table) || sourceTables.has(table)) continue;
     if (table === 'strapi_migrations') continue;
+    if (transforms.organizationSeed?.schemaContract.addedTables.includes(table)) continue;
     differences.push({ table, kind: 'unknown-table-added' });
   }
   for (const table of sourceTables) {
@@ -1434,7 +1885,7 @@ function compareNativeHistory(sourceDb, candidateDb, nativeSteps, differences) {
  * Compare a pristine source with its fully prepared candidate. The returned report
  * is private operator evidence: it contains only hashes, counts, and table names.
  */
-export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, allowPlanProgramSchema = false }) {
+export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, organizationSeed, privateDocumentsDirectory, allowPlanProgramSchema = false }) {
   if (!plan || !Array.isArray(plan.steps) || !HASH.test(plan.planSha256 ?? '')) throw new Error('audit requires a resolved migration plan with planSha256 and steps');
   if (typeof plan.manifestPath !== 'string' || sha(readFileSync(plan.manifestPath)) !== plan.planSha256) throw new Error('migration plan bytes do not match the resolved plan hash');
   const manifest = JSON.parse(readFileSync(plan.manifestPath, 'utf8'));
@@ -1451,7 +1902,12 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     } catch { /* An unverified schema cannot authorize the exception. */ }
   }
   const identity = ({ id, phase, kind, handler, path, sha256 }) => [id, phase, kind, handler ?? null, path, sha256];
-  const exactSteps=json(plan.steps.map(identity))===json(manifest.steps?.map(identity));
+  const optionalSeed = (manifest.steps ?? []).find(step => step.id === 'organization-content-seed-v1'
+    && step.kind === 'data' && step.handler === 'organization-content-seed'
+    && step.path === 'data-steps/organization-content-seed.json');
+  const manifestSteps = !receipt.organizationSeed?.binding && optionalSeed
+    ? manifest.steps.filter(step => !['organization-content-seed', 'book-seller-normalize'].includes(step.handler)) : manifest.steps;
+  const exactSteps=json(plan.steps.map(identity))===json(manifestSteps?.map(identity));
   const manifestVersions=(manifest.steps??[]).filter(step=>step.handler==='reviewed-schedule');
   const resolvedVersions=plan.steps.filter(step=>step.handler==='reviewed-schedule');
   const occurrencePair=manifestVersions.length===2 &&
@@ -1460,7 +1916,7 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     manifestVersions.some(step=>step.id==='seminar-occurrence-model-v2');
   const selectedOccurrence=resolvedVersions.length===1 && manifestVersions.some(step=>json(identity(step))===json(identity(resolvedVersions[0])));
   const sameOtherSteps=json(plan.steps.filter(step=>step.handler!=='reviewed-schedule').map(identity))===
-    json(manifest.steps?.filter(step=>step.handler!=='reviewed-schedule').map(identity));
+    json(manifestSteps?.filter(step=>step.handler!=='reviewed-schedule').map(identity));
   if (!exactSteps && !(occurrencePair && selectedOccurrence && sameOtherSteps)) throw new Error('resolved plan steps differ from the hash-bound manifest');
   if (json(receipt?.steps?.map(identity)) !== json(plan.steps.map(identity))) throw new Error('receipt steps differ from the hash-bound plan');
   if (!receipt || receipt.sourceDbPath !== sourceDbPath || receipt.candidateDbPath !== candidateDbPath) throw new Error('audit paths do not match the durable operation receipt');
@@ -1477,10 +1933,12 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
   const source = dbOpen(sourceDbPath); const candidate = dbOpen(candidateDbPath);
   try {
     const sourceSchema = schema(source); const candidateSchema = schema(candidate);
-    const transforms = deriveKnownTransforms(source, plan, receipt);
+    const transforms = deriveKnownTransforms(source, plan, receipt, organizationSeed);
     const differences = [];
     const occurrenceTransition = Boolean(transforms.occurrence?.addingColumns);
     const acceptedSchemaSnapshot = validateSchemaHistory(source, candidate, candidateSchema, differences, occurrenceTransition);
+    if (transforms.organizationSeed) auditOrganizationSeedSchema(source, candidate, candidateSchema,
+      transforms.organizationSeed.schemaContract, differences);
     if (occurrenceTransition && sourceSchema.strapi_database_schema && !acceptedSchemaSnapshot) {
       differences.push({ table: 'strapi_database_schema', kind: 'occurrence-schema-snapshot-missing' });
     }
@@ -1503,7 +1961,11 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
           : originalExpected;
         const columns = candidate.prepare(`PRAGMA table_xinfo(${quote(table)})`).all();
         const actual = columns.map(({ name }) => name);
-        if (!exactColumnSet(actual, expected) || columns.some(({ hidden }) => Number(hidden) !== 0)) {
+        const supportedSchemas = table === 'pages'
+          ? [expected, [...expected, ...BOOK_PAGE_SUCCESSOR_ADDITIONS.map(({ name }) => name)]]
+          : [expected];
+        if (!supportedSchemas.some((schemaColumns) => exactColumnSet(actual, schemaColumns))
+            || columns.some(({ hidden }) => Number(hidden) !== 0)) {
           differences.push({ table, kind: 'book-page-schema-mismatch', schemaSha256: sha(Buffer.from(json(actual))) });
         }
       }
@@ -1511,11 +1973,18 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
     const sourceIntegrity = integrity(source); const candidateIntegrity = integrity(candidate);
     if (sourceIntegrity.integrityCheck.length !== 1 || sourceIntegrity.integrityCheck[0] !== 'ok' || sourceIntegrity.foreignKeyViolations) differences.push({ table: '*', kind: 'source-integrity-failed' });
     if (candidateIntegrity.integrityCheck.length !== 1 || candidateIntegrity.integrityCheck[0] !== 'ok' || candidateIntegrity.foreignKeyViolations) differences.push({ table: '*', kind: 'candidate-integrity-failed' });
+    if (transforms.organizationSeed) {
+      transforms.organizationSeed.postimage = auditOrganizationSeedPostimage(source, candidate, organizationSeed,
+        transforms.organizationSeed, privateDocumentsDirectory, differences);
+    }
     const tableSet = new Set([...Object.keys(sourceSchema), ...Object.keys(candidateSchema)]);
     for (const table of tableSet) {
       if (RUNNER_TABLES.has(table) || table === 'strapi_migrations') continue;
       const before = sourceSchema[table]; const after = candidateSchema[table];
-      if (!before || !after) { differences.push({ table, kind: before ? 'table-removed' : 'table-added' }); continue; }
+      if (!before || !after) {
+        if (!before && after && transforms.organizationSeed?.schemaContract.addedTables.includes(table)) continue;
+        differences.push({ table, kind: before ? 'table-removed' : 'table-added' }); continue;
+      }
       const expected = expectedColumns(before, table, transforms);
       const phoneAdditions = table === 'pages' && transforms.sitePhones
         ? Object.keys(CONTACT_PHONES).filter(name => !before.some(column => column.name === name))
@@ -1524,6 +1993,14 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const formAddition = table === 'pages' && transforms.studentDocumentForm
         && !before.some(({ name }) => name === STUDENT_FORM_FIELD)
         ? { name: STUDENT_FORM_FIELD, type: 'varchar(255)' } : null;
+      const organizationSeedAdditions = table === 'pages' && transforms.organizationSeed
+        ? ORGANIZATION_SEED_PAGE_COLUMNS.filter(({ name }) => !before.some((column) => column.name === name)
+          && after.some((column) => column.name === name)) : [];
+      expected.push(...organizationSeedAdditions.map(column => ({ ...column, notnull: 0, defaultValue: null, pk: 0 })));
+      const bookPageAdditions = table === 'pages' && transforms.bookSeller
+        ? BOOK_PAGE_SUCCESSOR_ADDITIONS.filter(({ name }) => !before.some((column) => column.name === name)
+          && after.some((column) => column.name === name)) : [];
+      expected.push(...bookPageAdditions.map((column) => ({ ...column, notnull: 0, defaultValue: column.defaultValue ?? null, pk: 0 })));
       const occurrenceColumns = table === 'schedule_entries' && transforms.occurrence?.addingColumns
         ? OCCURRENCE_COLUMNS.map(name => ({ name, type: 'varchar(255)' })) : [];
       expected.push(...occurrenceColumns.map(column => ({ ...column, notnull: 0, defaultValue: null, pk: 0 })));
@@ -1555,8 +2032,12 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       for (const column of [...phoneAdditions, ...occurrenceColumns]) {
         afterRelations.definitions = afterRelations.definitions.map(item => normalizeAddedTableDefinition(item, table, column));
       }
+      for (const column of organizationSeedAdditions) afterRelations.definitions = afterRelations.definitions
+        .map(item => normalizeAddedTableDefinition(item, table, column));
       if (formAddition) afterRelations.definitions = afterRelations.definitions
         .map(item => normalizeAddedTableDefinition(item, table, formAddition));
+      for (const column of bookPageAdditions) afterRelations.definitions = afterRelations.definitions
+        .map((item) => normalizeAddedTableDefinition(item, table, column));
       if (acceptedAddition) afterRelations = {
         ...afterRelations,
         definitions: afterRelations.definitions.map((item) => normalizeAddedTableDefinition(item, table, addition)),
@@ -1567,6 +2048,9 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       }
       if (json(beforeRelations) !== json(afterRelations)) differences.push({ table, kind: 'relation-schema-mismatch', sourceSha256: sha(Buffer.from(json(beforeRelations))), candidateSha256: sha(Buffer.from(json(afterRelations))) });
       if (acceptedAddition && table === 'course_groups') acceptProgramEditorLabels(candidate, differences);
+      else if (acceptedAddition && table === 'teachers' && transforms.organizationSeed) {
+        // The narrow seed transaction initializes only NULL visibility values; row comparison above verifies every field.
+      }
       else if (acceptedAddition) {
         const nonNull = candidate.prepare(`SELECT COUNT(*) AS count FROM ${quote(table)} WHERE ${quote(addition.name)} IS NOT NULL`).get().count;
         if (nonNull !== 0n) differences.push({ table, kind: 'added-column-value-mismatch', column: addition.name, nonNullCount: nonNull.toString() });
@@ -1584,7 +2068,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const before = sourceSchema[table]; const after = candidateSchema[table];
       const expectedNames = new Set(expectedColumns(before, table, transforms).map(({ name }) => name));
       const rename = KNOWN_RENAMES.get(table);
-      const changed = (table === 'pages' && (transforms.sitePhones || transforms.studentDocumentForm || transforms.bookSeller))
+      const changed = (table === 'pages' && (transforms.sitePhones || transforms.studentDocumentForm || transforms.bookSeller || transforms.bookSellerNormalization))
+        || (table === 'pages' && transforms.organizationSeed)
+        || (table === 'teachers' && transforms.organizationSeed)
+        || (transforms.organizationSeed && ['components_shared_seos', 'pages_cmps'].includes(table))
         || (transforms.bookSeller && ['components_shared_seos', 'pages_cmps'].includes(table))
         || (transforms.classification && table === 'teachers')
         || (transforms.documentsState && table === 'seminars')

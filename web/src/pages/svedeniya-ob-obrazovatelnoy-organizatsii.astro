@@ -1,50 +1,127 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
-import { getPage, cleanBodyHtml, getTeachers, pedagogicalStaff } from '../lib/data';
+import { getPage, getPages, getOrganizationSections, cleanBodyHtml, getVisibleTeachers, getSiteDocumentHref, managedPdfHref, managedPdfPath, pedagogicalStaff } from '../lib/data';
+import type { OrganizationSection } from '../lib/data';
 import RichContent from '../components/RichContent.astro';
+import { siteContactPhones } from '../lib/site-contact-phones';
+import { legacySectionTargetMap } from '../lib/legacy-section-query';
+import { renderRichText } from '../lib/rich-text-render';
 
 const page = getPage('svedeniya-ob-obrazovatelnoy-organizatsii');
 const title = page?.seo_title || 'Сведения об образовательной организации — ИКПК';
 const description = page?.seo_description || 'Сведения об образовательной организации ИКПК.';
-const staff = pedagogicalStaff(getTeachers());
+const staff = pedagogicalStaff(getVisibleTeachers());
+const sections = getOrganizationSections();
+const visibleSections = sections?.filter((section) => section.visible) ?? [];
+const signedOfferHref = getSiteDocumentHref('payment_offer_signed');
+const usedAnchors = new Set(visibleSections.map((section) => section.anchor));
+const staffHeadingAnchor = 'pedagogical-staff-heading';
+const staffHeadingOwner = usedAnchors.has(staffHeadingAnchor) ? undefined
+  : visibleSections.find((section) => section.kind === 'pedagogical_staff');
+usedAnchors.add(staffHeadingAnchor);
+const legacyAnchorBySection = new Map<OrganizationSection, string>();
+for (const section of visibleSections) {
+  const alias = section.legacy_anchor?.trim();
+  if (alias && !usedAnchors.has(alias)) {
+    usedAnchors.add(alias);
+    legacyAnchorBySection.set(section, alias);
+  }
+}
+const legacySectionTargets = sections ? legacySectionTargetMap(sections) : {};
+const usesPhoneSources = visibleSections.some((section) => section.kind === 'basic' && section.details?.some((detail) => detail.phone_source));
+const contactPhones = usesPhoneSources ? siteContactPhones(getPages()) : undefined;
+
+function sectionDocuments(section: OrganizationSection) {
+  return (section.documents ?? []).filter((document) => {
+    const href = managedPdfHref(document.url, `organization_sections.${section.anchor}.documents`);
+    return !signedOfferHref || managedPdfPath(href) !== managedPdfPath(signedOfferHref);
+  });
+}
+
+function safeManagedRichHtml(body: string, id: string) {
+  return cleanBodyHtml(renderRichText(body), {
+    type: 'static_page', id, path: Astro.url.pathname, includeLegacyPanels: false,
+  });
+}
+
+const managedIntro = sections && page?.body_html ? safeManagedRichHtml(page.body_html, 'svedeniya-intro') : undefined;
+const pageHeading = page?.title?.trim() || 'Сведения об образовательной организации';
 ---
 
 <BaseLayout title={title} description={description}>
   <div class="container">
     <Breadcrumbs items={[{ label: 'Сведения об организации' }]} />
 
-    <section class="section">
-      <h1 class="page-title">Сведения об образовательной организации</h1>
+    <section class="section" data-organization-section-map={sections ? JSON.stringify(legacySectionTargets) : undefined}>
+      <h1 class="page-title">{sections ? pageHeading : 'Сведения об образовательной организации'}</h1>
 
-      <p class="page-intro">
-        В соответствии с требованиями законодательства об образовании, ниже представлена информация
-        об&nbsp;ООО&nbsp;«Институт клинической прикладной кинезиологии».
-      </p>
-
-      {page?.body_html ? (
-        <div class="svedeniya-content rich-content">
-          <RichContent html={cleanBodyHtml(page.body_html, Astro.url.pathname)} sinkId="static-page-svedeniya" />
-        </div>
+      {sections ? (
+        <>
+          {managedIntro ? <div class="page-intro rich-content"><RichContent html={managedIntro} sinkId="static-page-svedeniya-intro" /></div> : null}
+          {visibleSections.length > 0 && (
+            <nav class="organization-toc" aria-label="Разделы страницы">
+              <ul>{visibleSections.map((section) => <li><a href={`#${section.anchor}`}>{section.title}</a></li>)}</ul>
+            </nav>
+          )}
+          {visibleSections.map((section) => (
+            <section id={section.anchor} class="organization-section section">
+              {legacyAnchorBySection.get(section) && <span id={legacyAnchorBySection.get(section)} class="legacy-anchor" aria-hidden="true"></span>}
+              <h2 class="section-title" id={section === staffHeadingOwner ? staffHeadingAnchor : undefined}>{section.title}</h2>
+              {section.kind === 'basic' && section.details?.length ? (
+                <dl class="organization-facts">{section.details.map((detail, index) => <div class="organization-fact"><dt>{detail.label}</dt><dd>
+                  {detail.phone_source === 'center' && contactPhones ? <a href={contactPhones.center.href}>{contactPhones.center.text}</a> : null}
+                  {detail.phone_source === 'center_and_manager' && contactPhones ? <><a href={contactPhones.center.href}>{contactPhones.center.text}</a><br /><a href={contactPhones.manager.href}>{contactPhones.manager.text}</a></> : null}
+                  {!detail.phone_source ? <RichContent html={safeManagedRichHtml(detail.value, `organization-detail-${section.anchor}-${index}`)} sinkId={`organization-detail-${section.anchor}-${index}`} /> : null}
+                </dd></div>)}</dl>
+              ) : null}
+              {section.kind === 'education' && section.programs?.length ? (
+                <div class="table-scroll"><table class="organization-programs"><thead><tr><th>Программа</th><th>Продолжительность</th><th>Форма обучения</th></tr></thead><tbody>
+                  {section.programs.map((program) => <tr><td>{program.name}</td><td>{program.duration}</td><td>{program.format}</td></tr>)}
+                </tbody></table></div>
+              ) : null}
+              {section.body_html ? <RichContent html={safeManagedRichHtml(section.body_html, `organization-section-${section.anchor}`)} sinkId={`organization-section-${section.anchor}`} /> : null}
+              {section.kind === 'pedagogical_staff' ? (staff.length > 0 ? (
+                <ul>{staff.map((person) => <li><a href={`/specialisty/${person.slug}`}>{person.name}</a></li>)}</ul>
+              ) : <p class="text-muted">Сведения о педагогическом составе будут добавлены позже.</p>) : null}
+              {sectionDocuments(section).length > 0 && <ul class="organization-documents">{sectionDocuments(section).map((document) => <li><a href={managedPdfHref(document.url, `organization_sections.${section.anchor}.documents`)}>{document.title}</a></li>)}</ul>}
+            </section>
+          ))}
+        </>
       ) : (
-        <p class="text-muted">Информация будет добавлена позже.</p>
+        <>
+          <p class="page-intro">В соответствии с требованиями законодательства об образовании, ниже представлена информация об&nbsp;ООО&nbsp;«Институт клинической прикладной кинезиологии».</p>
+          {page?.body_html ? (
+            <div class="svedeniya-content rich-content"><RichContent html={cleanBodyHtml(page.body_html, Astro.url.pathname)} sinkId="static-page-svedeniya" /></div>
+          ) : <p class="text-muted">Информация будет добавлена позже.</p>}
+          <section class="pedagogical-staff section" aria-labelledby="pedagogical-staff-heading" data-pedagogical-staff>
+            <h2 id="pedagogical-staff-heading" class="section-title">Педагогический состав</h2>
+            {staff.length > 0 ? <ul>{staff.map((person) => <li><a href={`/specialisty/${person.slug}`}>{person.name}</a></li>)}</ul> : <p class="text-muted">Сведения о педагогическом составе будут добавлены позже.</p>}
+          </section>
+        </>
       )}
-
-      <section class="pedagogical-staff section" aria-labelledby="pedagogical-staff-heading" data-pedagogical-staff>
-        <h2 id="pedagogical-staff-heading" class="section-title">Педагогический состав</h2>
-        {staff.length > 0 ? (
-          <ul>
-            {staff.map((person) => (
-              <li><a href={`/specialisty/${person.slug}`}>{person.name}</a></li>
-            ))}
-          </ul>
-        ) : (
-          <p class="text-muted">Сведения о педагогическом составе будут добавлены позже.</p>
-        )}
-      </section>
     </section>
   </div>
 </BaseLayout>
+
+<script>
+  import { translateLegacySectionQuery } from '../lib/legacy-section-query';
+
+  const root = document.querySelector<HTMLElement>('[data-organization-section-map]');
+  if (root?.dataset.organizationSectionMap) {
+    try {
+      const targets = JSON.parse(root.dataset.organizationSectionMap) as Record<string, string>;
+      const destination = translateLegacySectionQuery(new URL(window.location.href), targets);
+      const target = destination && document.getElementById(destination.targetId);
+      if (destination && target) {
+        window.history.replaceState(window.history.state, '', destination.href);
+        target.scrollIntoView({ block: 'start' });
+      }
+    } catch {
+      // Invalid query metadata leaves the page at its normal top position.
+    }
+  }
+</script>
 
 <style>
   .page-title {
@@ -57,6 +134,17 @@ const staff = pedagogicalStaff(getTeachers());
     max-width: 800px;
     line-height: 1.7;
   }
+
+  .organization-toc ul { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; padding: 0; list-style: none; }
+  .organization-section { max-width: 860px; scroll-margin-top: 6rem; }
+  .organization-facts > div { display: grid; grid-template-columns: minmax(12rem, 1fr) 2fr; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid var(--color-gray-200); }
+  .organization-facts dt { font-weight: 600; }
+  .organization-facts dd { margin: 0; }
+  .organization-programs { width: 100%; border-collapse: collapse; }
+  .organization-programs th, .organization-programs td { padding: .65rem; border: 1px solid var(--color-gray-200); text-align: left; }
+  .organization-documents { margin-top: 1rem; }
+  .legacy-anchor { position: relative; top: -5rem; }
+  .table-scroll { overflow-x: auto; }
 
   .svedeniya-content {
     max-width: 860px;

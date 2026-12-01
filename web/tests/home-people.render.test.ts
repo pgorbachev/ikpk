@@ -63,7 +63,7 @@ describe('homepage people sections', () => {
   beforeAll(async () => {
     vi.doMock('../src/lib/data.js', async (importOriginal) => ({
       ...await importOriginal<typeof import('../src/lib/data.js')>(),
-      getTeachers: () => fixture,
+      getVisibleTeachers: () => fixture,
     }));
 
     ({ default: Teachers } = await component());

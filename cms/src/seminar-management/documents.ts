@@ -175,19 +175,108 @@ async function teacherIds(strapi, relation) {
   return [...documents, ...rows.map((row) => row.documentId)];
 }
 
+async function seminarIds(strapi, relation) {
+  const documents = relationDocumentIds(relation);
+  const ids = relationNumericIds(relation);
+  if (ids.length === 0) return documents;
+  const rows = await strapi.db.query(SEMINAR_UID).findMany({ where: { id: { $in: ids } } });
+  if (rows.length !== new Set(ids).size) throw new ValidationError('Выбранный семинар не найден.');
+  return [...documents, ...rows.map((row) => row.documentId)];
+}
+
+async function resultingRelationIds(strapi, relation, existing, resolveIds) {
+  const current = new Set((existing ?? []).map((row) => row.documentId));
+  if (relation === undefined) return [...current];
+  if (relation == null || Array.isArray(relation) || typeof relation !== 'object') return resolveIds(relation);
+  if (Object.prototype.hasOwnProperty.call(relation, 'set')) return resolveIds(relation.set);
+  if ('id' in relation || 'documentId' in relation) return resolveIds(relation);
+  for (const id of await resolveIds(relation.disconnect)) current.delete(id);
+  for (const id of await resolveIds(relation.connect)) current.add(id);
+  return [...current];
+}
+
+async function hiddenTeacherIds(strapi, candidates) {
+  if (candidates.length === 0) return new Set();
+  const rows = await strapi.db.query(TEACHER_UID).findMany({
+    where: { documentId: { $in: candidates } },
+    select: ['documentId', 'hidden_from_listings'],
+  });
+  return new Set(rows.filter((row) => row.hidden_from_listings === true).map((row) => row.documentId));
+}
+
+async function assertNoNewHiddenTeachers(strapi, requested, existing = []) {
+  const previous = new Set((existing ?? []).map((row) => row.documentId));
+  const candidates = [...new Set(requested)].filter((id) => !previous.has(id));
+  const hidden = await hiddenTeacherIds(strapi, candidates);
+  if (hidden.size > 0) {
+    throw new ValidationError('Скрытого преподавателя нельзя назначить заново. Снимите отметку скрытия или выберите другого преподавателя.');
+  }
+}
+
+async function assertPublishHasNoNewHiddenTeachers(strapi, uid, documentId, incoming, draft = null) {
+  const [currentDraft, published] = documentId
+    ? await Promise.all([
+      draft ? Promise.resolve(draft) : findDraft(strapi, uid, documentId, ['teachers']),
+      strapi.db.query(uid).findOne({
+        where: { documentId, publishedAt: { $notNull: true } },
+        populate: ['teachers'],
+      }),
+    ])
+    : [draft, null];
+  const relation = Object.prototype.hasOwnProperty.call(incoming ?? {}, 'teachers') ? incoming.teachers : undefined;
+  const requested = await resultingTeachers(strapi, relation, currentDraft?.teachers);
+  await assertNoNewHiddenTeachers(strapi, requested, published?.teachers ?? []);
+}
+
+async function guardTeacherSeminarAssignments(strapi, context) {
+  const data = context.params?.data ?? {};
+  const documentId = context.params?.documentId;
+  const draft = documentId
+    ? await findDraft(strapi, TEACHER_UID, documentId, ['seminars'])
+    : null;
+  const published = documentId
+    ? await strapi.db.query(TEACHER_UID).findOne({
+      where: { documentId, publishedAt: { $notNull: true } },
+      populate: ['seminars'],
+    })
+    : null;
+  const isPublishing = context.action === 'publish' || context.params?.status === 'published';
+  const isClone = context.action === 'clone';
+  const baseline = isPublishing ? (published?.seminars ?? []) : (isClone ? [] : (draft?.seminars ?? []));
+  const relation = Object.prototype.hasOwnProperty.call(data, 'seminars')
+    ? data.seminars
+    : isClone ? draft?.seminars ?? [] : undefined;
+  const requested = await resultingRelationIds(strapi, relation, draft?.seminars, (value) => seminarIds(strapi, value));
+  const baselineIds = new Set(baseline.map((row) => row.documentId));
+  const addsSeminar = requested.some((id) => !baselineIds.has(id));
+  const incomingHidden = Object.prototype.hasOwnProperty.call(data, 'hidden_from_listings')
+    ? data.hidden_from_listings === true
+    : undefined;
+  const requestedHidden = isPublishing
+    ? (incomingHidden ?? draft?.hidden_from_listings) === true
+    : (incomingHidden === true || draft?.hidden_from_listings === true || published?.hidden_from_listings === true);
+  if (requestedHidden && addsSeminar) {
+    throw new ValidationError('Скрытой карточке нельзя назначать новые семинары. Снимите отметку скрытия и опубликуйте карточку перед назначением.');
+  }
+}
+
 async function validateEntryTeachers(strapi, data, seminarId, existing, isCreate) {
   const hasSelection = Object.prototype.hasOwnProperty.call(data, 'teachers');
   if (hasSelection) assertUnambiguousRelation(data.teachers);
+  const existingTeachers = existing?.teachers ?? [];
+  const requested = hasSelection ? await teacherIds(strapi, data.teachers) : [];
+  if (hasSelection) await assertNoNewHiddenTeachers(strapi, requested, existingTeachers);
   if (!seminarId || (!hasSelection && !isCreate)) return;
   const seminar = await findDraft(strapi, SEMINAR_UID, seminarId, ['teachers']);
-  const allowed = new Set((seminar?.teachers ?? []).map((row) => row.documentId));
-  if (isCreate && !hasSelection && allowed.size === 1) {
-    data.teachers = [...allowed];
+  const roster = seminar?.teachers ?? [];
+  const allowed = new Set(roster.filter((row) => row.hidden_from_listings !== true).map((row) => row.documentId));
+  if (isCreate && !hasSelection) {
+    const hidden = await hiddenTeacherIds(strapi, [...allowed]);
+    for (const id of hidden) allowed.delete(id);
+    if (allowed.size === 1) data.teachers = [...allowed];
     return;
   }
-  if (!hasSelection) return;
-  for (const row of existing?.teachers ?? []) allowed.add(row.documentId);
-  const requested = await teacherIds(strapi, data.teachers);
+  for (const row of existingTeachers) allowed.add(row.documentId);
   if (requested.some((id) => !allowed.has(id))) {
     throw new ValidationError('Выберите преподавателя из списка семинара.');
   }
@@ -299,6 +388,7 @@ async function assertPublishedWrite(strapi, context) {
   const existing = context.params?.documentId
     ? await findDraft(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, ['seminar', 'teachers'])
     : null;
+  await assertPublishHasNoNewHiddenTeachers(strapi, SCHEDULE_ENTRY_UID, context.params?.documentId, data, existing);
   const seminarId = await resolvedSeminarId(strapi, data, seminarIdOf(existing));
   const messages = entryPublicationErrors({
     seminarId,
@@ -489,15 +579,22 @@ async function assertSeminarPublishable(strapi, context) {
 export function registerSeminarDocuments(strapi) {
   strapi.documents.use(async (context, next) => {
     if (context.params?.data) {
-      for (const field of context.uid === SEMINAR_UID ? ['schedule_entries'] : context.uid === SCHEDULE_ENTRY_UID ? ['seminar', 'teachers'] : []) {
+      for (const field of context.uid === SEMINAR_UID ? ['schedule_entries'] : context.uid === SCHEDULE_ENTRY_UID ? ['seminar', 'teachers'] : context.uid === TEACHER_UID ? ['seminars'] : []) {
         if (Object.prototype.hasOwnProperty.call(context.params.data, field)) {
           context.params.data[field] = canonicalizeRelation(context.params.data[field]);
         }
       }
     }
     if (context.uid === SEMINAR_UID && (context.action === 'create' || context.action === 'update')) {
+      const data = context.params?.data ?? {};
+      if (Object.prototype.hasOwnProperty.call(data, 'teachers')) {
+        const existing = context.action === 'update' && context.params.documentId
+          ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['teachers'])
+          : null;
+        const requested = await teacherIds(strapi, data.teachers);
+        await assertNoNewHiddenTeachers(strapi, requested, existing?.teachers ?? []);
+      }
       if (context.action === 'update' && !isTrustedImport(strapi)) {
-        const data = context.params?.data ?? {};
         const fields = ['content_format', 'content_section_anchors'];
         if (fields.some((field) => Object.prototype.hasOwnProperty.call(data, field))) {
           const existing = context.params.documentId
@@ -521,8 +618,9 @@ export function registerSeminarDocuments(strapi) {
         const incoming = context.params.data ?? {};
         const existing =
           context.action === 'update' && context.params.documentId
-            ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['course_group'])
+            ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['course_group', 'teachers'])
             : null;
+        await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, incoming, existing);
         const name = Object.prototype.hasOwnProperty.call(incoming, 'name') ? incoming.name : existing?.name;
         const message = seminarPublicationError(name);
         if (message) throw new ValidationError(message);
@@ -550,11 +648,19 @@ export function registerSeminarDocuments(strapi) {
     }
     if (context.uid === SEMINAR_UID && context.action === 'clone') {
       await guardSeminarLinks(strapi, null, context.params?.data);
+      const source = context.params.documentId
+        ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['teachers'])
+        : null;
+      const teachers = Object.prototype.hasOwnProperty.call(context.params?.data ?? {}, 'teachers')
+        ? context.params.data.teachers
+        : source?.teachers ?? [];
+      await assertNoNewHiddenTeachers(strapi, await teacherIds(strapi, teachers), []);
       // Strapi otherwise copies one-to-many relations and moves the source's entries.
       context.params.data = { ...context.params.data, schedule_entries: { set: [] } };
       return next();
     }
     if (context.uid === SEMINAR_UID && context.action === 'publish') {
+      await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, {});
       await assertSeminarPublishable(strapi, context);
       return next();
     }
@@ -573,7 +679,16 @@ export function registerSeminarDocuments(strapi) {
       return next();
     }
     if (context.uid === SCHEDULE_ENTRY_UID && context.action === 'publish') {
+      await assertPublishHasNoNewHiddenTeachers(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, {});
       await assertEntryPublishable(strapi, context);
+      return next();
+    }
+    if (context.uid === TEACHER_UID && ['create', 'update', 'clone'].includes(context.action)) {
+      await guardTeacherSeminarAssignments(strapi, context);
+      return next();
+    }
+    if (context.uid === TEACHER_UID && context.action === 'publish') {
+      await guardTeacherSeminarAssignments(strapi, context);
       return next();
     }
     return next();

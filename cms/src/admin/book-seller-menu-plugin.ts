@@ -19,6 +19,7 @@ export function bookSellerMenuLinkPlugin(): Plugin {
     const [canEditPhones, setCanEditPhones] = React.useState(false);
     const [canEditBooks, setCanEditBooks] = React.useState(false);
     const [canEditStudentDocumentForm, setCanEditStudentDocumentForm] = React.useState(false);
+    const [canEditDocuments, setCanEditDocuments] = React.useState(false);
     React.useEffect(() => {
         let current = true;
         get('/admin/site-phones').then(() => {
@@ -44,7 +45,13 @@ export function bookSellerMenuLinkPlugin(): Plugin {
         }).catch(() => { if (current) setCanEditStudentDocumentForm(false); });
         return () => { current = false; };
     }, [get]);
-    const canOpenPages = canEditPhones || canEditBooks || canEditStudentDocumentForm;
+    React.useEffect(() => {
+        let current = true;
+        get('/admin/site-documents').then(() => { if (current) setCanEditDocuments(true); })
+            .catch(() => { if (current) setCanEditDocuments(false); });
+        return () => { current = false; };
+    }, [get]);
+    const canOpenPages = canEditPhones || canEditBooks || canEditStudentDocumentForm || canEditDocuments;
     const managedPagesLink = { uid: 'ikpk-managed-pages', title: 'Страницы', to: '/content-manager/collection-types/site-pages' };
     const collectionTypeLinks = canOpenPages
         ? [...nativeCollectionTypeLinks.map(link => link.uid === 'api::page.page' ? { ...link, title: 'Все страницы' } : link), managedPagesLink]

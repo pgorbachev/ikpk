@@ -52,6 +52,7 @@ export default defineConfig({
       'tests/rich-content-canary.build.test.ts',
       'tests/rich-content-hazard.build.test.ts',
       'tests/rich-content-migration.build.test.ts',
+      'tests/organization-content-snapshot.build.test.ts',
       // Предмет — собранное дерево и снимок, которым оно собрано (change
       // cms-content-publication). Без сборки проверять нечего, поэтому файл живёт
       // в наборе vitest.build.config.ts, как остальные *.build.test.ts.

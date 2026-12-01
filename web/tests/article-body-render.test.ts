@@ -3,11 +3,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFragment } from 'parse5';
 import { cleanBodyHtml as cleanRaw } from '../src/lib/html-cleaner.js';
-import { renderArticleBody } from '../src/lib/article-body-render.js';
+import { renderRichText } from '../src/lib/rich-text-render.js';
 import { htmlOf } from './helpers/rich-content-safety/html-of.js';
 import { CONTENT_JSON_DIR } from './helpers/rich-content-safety/paths.js';
 
-const clean = (body: string) => htmlOf(cleanRaw(renderArticleBody(body)));
+const clean = (body: string) => htmlOf(cleanRaw(renderRichText(body)));
 
 interface ContentNode {
   nodeName: string;
@@ -162,7 +162,7 @@ describe('article body rendering', () => {
     for (const article of articles) {
       const options = { sourceType: 'article', sourceId: article.slug };
       const before = visibleContent(htmlOf(cleanRaw(article.body_html, options)));
-      const after = visibleContent(htmlOf(cleanRaw(renderArticleBody(article.body_html), options)));
+      const after = visibleContent(htmlOf(cleanRaw(renderRichText(article.body_html), options)));
       expect(after, article.slug).toEqual(before);
     }
   });

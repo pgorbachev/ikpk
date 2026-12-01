@@ -1,6 +1,6 @@
 ---
 // На главной показаны обе роли из общего каталога специалистов.
-import { getTeachers, teacherPageHref } from '../../../lib/data';
+import { getVisibleTeachers, teacherPageHref } from '../../../lib/data';
 import { selectHomepagePeopleByRole } from '../../../lib/home';
 import { getAssetDimensions, srcsetFor } from '../../../lib/media';
 
@@ -18,7 +18,7 @@ function credentials(full: string): string {
   return idx >= 0 ? full.slice(idx + 1).trim() : '';
 }
 
-const selected = selectHomepagePeopleByRole(getTeachers(), limit);
+const selected = selectHomepagePeopleByRole(getVisibleTeachers(), limit);
 const toCards = (people: typeof selected.teachers, role: 'teacher' | 'method-author') => people
   .map((t) => ({
     name: shortName(t.name),

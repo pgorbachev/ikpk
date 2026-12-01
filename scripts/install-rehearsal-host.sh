@@ -136,6 +136,8 @@ install -d -m 0755 "$LIB" "$SBIN"
 install -m 0644 "$ROOT/scripts/lib/rehearsal_state.py" "$LIB/rehearsal_state.py"
 install -m 0644 "$ROOT/scripts/lib/housekeeping_journal.py" "$LIB/housekeeping_journal.py"
 install -m 0644 "$ROOT/scripts/lib/rehearsal_host.py" "$LIB/rehearsal_host.py"
+install -m 0644 "$ROOT/scripts/lib/publication-remote.py" "$LIB/publication-remote.py"
+install -m 0644 "$ROOT/scripts/lib/private_document_files.py" "$LIB/private_document_files.py"
 cat >"$SBIN/ikpk-rehearsal" <<EOF
 #!/usr/bin/env python3
 import fcntl, json, os, pwd, stat, sys
@@ -338,6 +340,112 @@ PY
     if (( installed_config )); then rm -f -- "$CONFIG"; fi
     echo 'rehearsal config validation failed; no operation is enabled' >&2
     exit 2
+  fi
+  if [[ "$service_profile" != initial-prod && "$PREFIX" == /usr/local ]]; then
+    cms_user=$(python3 - "$CONFIG" <<'PY'
+import json, os, pwd, re, stat, subprocess, sys, tempfile
+from pathlib import Path
+with open(sys.argv[1], encoding="utf-8") as source:
+    config = json.load(source)
+user = config["cmsUser"]
+if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user) or config["staticReleaseRoot"] != "/var/www/ikpk/releases":
+    raise SystemExit("CMS publication handoff has an invalid configured site or user")
+account = pwd.getpwnam(user)
+database = Path(config["cmsDatabase"]).resolve(strict=True)
+for path in (Path("/var/www/ikpk/.cms-publication-candidates"), database.parent / "private-documents"):
+    if not os.path.lexists(path):
+        path.mkdir(mode=0o700)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_uid != 0:
+                raise SystemExit("new CMS publication private directory has unexpected owner")
+            os.fchown(fd, account.pw_uid, account.pw_gid)
+            os.fchmod(fd, 0o700)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
+        raise SystemExit("CMS publication private directory has unsafe identity or mode")
+locations = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+if not os.path.lexists(locations):
+    with locations.open("xb") as output:
+        os.fchmod(output.fileno(), 0o644)
+        output.write(b"# Managed legacy upload PDFs, served from the active release only.\n")
+        output.flush()
+        os.fsync(output.fileno())
+info = locations.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o644:
+    raise SystemExit("managed raw PDF locations file has unsafe identity or mode")
+gate = Path(config["nginxServerGateFile"])
+if os.path.lexists(gate):
+    info = gate.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+        raise SystemExit("nginx writer gate file has unsafe identity or mode")
+    original = gate.read_bytes()
+    include = f"include {locations};\n".encode("utf-8")
+    if include not in original.splitlines(keepends=True):
+        def replace_gate(data):
+            with tempfile.NamedTemporaryFile(dir=gate.parent, prefix=".writer-gate-", delete=False) as output:
+                path = Path(output.name)
+                try:
+                    os.fchmod(output.fileno(), stat.S_IMODE(info.st_mode))
+                    os.fchown(output.fileno(), info.st_uid, info.st_gid)
+                    output.write(data)
+                    output.flush()
+                    os.fsync(output.fileno())
+                    os.replace(path, gate)
+                finally:
+                    path.unlink(missing_ok=True)
+        replace_gate(original.rstrip(b"\n") + b"\n" + include)
+        try:
+            subprocess.run([config["nginxBinary"], "-t"], check=True, stdout=sys.stderr, timeout=30)
+        except Exception:
+            replace_gate(original)
+            raise
+print(user)
+PY
+    )
+    cat > "$SBIN/ikpk-cms-publication" <<EOF
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "$LIB")
+from rehearsal_host import cms_publication_main
+raise SystemExit(cms_publication_main("$service_profile"))
+EOF
+    chmod 0755 "$SBIN/ikpk-cms-publication"
+    cms_group=$(id -gn "$cms_user")
+    cat > "$systemd_dir/ikpk-cms-publication.socket" <<EOF
+[Unit]
+Description=IKPK managed PDF publication handoff
+
+[Socket]
+ListenStream=/run/ikpk-cms-publication.sock
+Accept=yes
+SocketUser=root
+SocketGroup=$cms_group
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+    cat > "$systemd_dir/ikpk-cms-publication@.service" <<EOF
+[Unit]
+Description=IKPK managed PDF publication handoff connection
+
+[Service]
+Type=exec
+ExecStart=$SBIN/ikpk-cms-publication serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=full
+EOF
+    chmod 0644 "$systemd_dir/ikpk-cms-publication.socket" "$systemd_dir/ikpk-cms-publication@.service"
+    systemctl daemon-reload
+    systemctl enable --now ikpk-cms-publication.socket
   fi
   state_dir=$(python3 - "$CONFIG" <<'PY'
 import json, sys
