@@ -149,6 +149,18 @@ for (const [caseName, optionsForCandidate] of [
   assert.match(admissionError?.message ?? '', /PDF|offer|manifest|document|digest|route|duplicate|JSON/i);
 });
 
+test('standalone transport refuses a raw media alias before switching without host routing', options, async (t) => {
+  const f = setup(t);
+  const sourceDir = managedSource(f.root, 'raw-alias', { alias: '/uploads/charter-legacy.pdf' });
+  const operation = managedOperation(f, sourceDir, 'raw-alias', 'managed-raw-alias');
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir, expectedDigest: operation.treeDigest });
+    await assert.rejects(session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} }),
+      /raw media aliases require the managed PDF host helper/);
+  });
+  assert.equal(f.active(), 'old');
+});
+
 test('confirmed rollback refuses a prior generation whose managed PDF routes were retired by replacement', options, async (t) => {
   const f = setup(t);
   const sourceA = managedSource(f.root, 'A', { path: 'docs/charter-a.pdf', alias: '/media/charter-a-legacy.pdf' });
