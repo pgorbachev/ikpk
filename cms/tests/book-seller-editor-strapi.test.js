@@ -261,8 +261,13 @@ test('private site documents are role-gated, versioned, and absent from the publ
     name: 'Synthetic signed offer', purpose: 'payment_offer_signed', confirmPurpose: true,
   });
   assert.equal(signed.status, 201, signed.text);
+  const duplicateSigned = await call('POST', '/admin/site-documents', editorJwt, {
+    name: 'Another signed offer', purpose: 'payment_offer_signed', confirmPurpose: true,
+  });
+  assert.equal(duplicateSigned.status, 409, 'the payment offer must be replaced on its existing card');
+  const signedPdf = new Blob(['%PDF-1.4\n% signed offer fixture\n%%EOF\n'], { type: 'application/pdf' });
   const signedUpload = await callMultipart(`/admin/site-documents/${signed.body.document.id}/versions`, editorJwt, {
-    file: new File([pdf], 'signed.pdf', { type: 'application/pdf' }),
+    file: new File([signedPdf], 'signed.pdf', { type: 'application/pdf' }),
   });
   assert.equal(signedUpload.status, 201, signedUpload.text);
   const signedPublish = await call('POST', `/admin/site-documents/${signed.body.document.id}/versions/${signedUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true });
@@ -273,11 +278,19 @@ test('private site documents are role-gated, versioned, and absent from the publ
   });
   assert.equal(unsigned.status, 201, unsigned.text);
   const unsignedUpload = await callMultipart(`/admin/site-documents/${unsigned.body.document.id}/versions`, editorJwt, {
-    file: new File([pdf], 'unsigned.pdf', { type: 'application/pdf' }),
+    file: new File([signedPdf], 'unsigned.pdf', { type: 'application/pdf' }),
   });
   assert.equal(unsignedUpload.status, 201, unsignedUpload.text);
   const duplicateActive = await call('POST', `/admin/site-documents/${unsigned.body.document.id}/versions/${unsignedUpload.body.version.id}/publish`, editorJwt, { confirmPurpose: true });
   assert.equal(duplicateActive.status, 400, 'signed and unsigned active documents cannot reuse identical bytes');
+  const ordinarySigned = await uploadFor(documentId, 'signed-as-general.pdf', signedPdf);
+  assert.equal(ordinarySigned.status, 201, ordinarySigned.text);
+  const ordinarySignedPublish = await call('POST', `/admin/site-documents/${documentId}/versions/${ordinarySigned.body.version.id}/publish`, editorJwt, {});
+  assert.equal(ordinarySignedPublish.status, 400, 'signed PDF bytes cannot be released as a general document');
+  const signedGeneral = await uploadFor(signed.body.document.id, 'general-as-signed.pdf');
+  const signedGeneralPublish = await call('POST', `/admin/site-documents/${signed.body.document.id}/versions/${signedGeneral.body.version.id}/publish`, editorJwt, { confirmPurpose: true });
+  assert.equal(signedGeneralPublish.status, 400, 'already public general PDF bytes cannot be activated as signed');
+
 
   const invalidMime = await callMultipart(`/admin/site-documents/${documentId}/versions`, editorJwt, {
     file: new File([pdf], 'not-really-a-pdf.pdf', { type: 'text/plain' }),
@@ -322,10 +335,11 @@ test('private site documents are role-gated, versioned, and absent from the publ
   const remainsLatest = await call('GET', '/admin/site-documents', editorJwt);
   assert.equal(remainsLatest.body.documents.find(({ id }) => id === concurrentId).activeVersion, secondVersion.id);
 
-  const signedConcurrent = await createPurposeDocument('payment_offer_signed', 'Concurrent signed offer');
-  const unsignedConcurrent = await createPurposeDocument('organization_offer_unsigned', 'Concurrent unsigned offer');
-  const signedRaceUpload = await uploadFor(signedConcurrent, 'same-bytes-signed.pdf');
-  const unsignedRaceUpload = await uploadFor(unsignedConcurrent, 'same-bytes-unsigned.pdf');
+  const signedConcurrent = signed.body.document.id;
+  const unsignedConcurrent = unsigned.body.document.id;
+  const racePdf = new Blob(['%PDF-1.4\n% concurrent offer fixture\n%%EOF\n'], { type: 'application/pdf' });
+  const signedRaceUpload = await uploadFor(signedConcurrent, 'same-bytes-signed.pdf', racePdf);
+  const unsignedRaceUpload = await uploadFor(unsignedConcurrent, 'same-bytes-unsigned.pdf', racePdf);
   assert.equal(signedRaceUpload.status, 201, signedRaceUpload.text);
   assert.equal(unsignedRaceUpload.status, 201, unsignedRaceUpload.text);
   const removeCounterpartReadDelay = delayFindMany('api::site-document.site-document',
@@ -366,17 +380,10 @@ test('private site documents are role-gated, versioned, and absent from the publ
   });
   assert.equal(fakePdf.status, 400, 'PDF MIME and extension cannot make non-PDF bytes acceptable');
 
-  async function uploadFor(id, name) {
+  async function uploadFor(id, name, bytes = pdf) {
     return callMultipart(`/admin/site-documents/${id}/versions`, editorJwt, {
-      file: new File([pdf], name, { type: 'application/pdf' }),
+      file: new File([bytes], name, { type: 'application/pdf' }),
     });
-  }
-  async function createPurposeDocument(documentPurpose, title) {
-    const response = await call('POST', '/admin/site-documents', editorJwt, {
-      name: title, purpose: documentPurpose, confirmPurpose: true,
-    });
-    assert.equal(response.status, 201, response.text);
-    return response.body.document.id;
   }
   function delayFindMany(uid, predicate) {
     const originalQuery = app.db.query;
