@@ -250,7 +250,7 @@ export default function SiteOrganizationPages() {
           <Button onClick={() => void save()} disabled={busy || !isDirty}>Сохранить черновик</Button>
           <Button variant="secondary" onClick={() => void publish()} disabled={busy || isDirty}>Опубликовать запись CMS</Button>
           <Button variant="tertiary" onClick={discard} disabled={busy || !isDirty}>Отменить несохранённые правки</Button>
-          <Typography role="status">{isDirty ? 'Есть несохранённые изменения' : 'Все изменения сохранены в черновике'}</Typography>
+          <Typography role="status">{isDirty ? 'Есть несохранённые изменения' : 'Нет несохранённых правок'}</Typography>
         </Flex>
         {isDirty && <Typography>Сначала сохраните черновик. Публикация CMS доступна после сохранения.</Typography>}
         {feedback && <Flex gap={2} wrap="wrap" alignItems="center"><Typography role="status">{feedback}</Typography>{feedback.startsWith('Опубликовано в CMS.') && <Button size="S" variant="secondary" onClick={() => navigate('/site-refresh')}>Обновить сайт</Button>}</Flex>}
@@ -265,7 +265,7 @@ export default function SiteOrganizationPages() {
     </Field.Root>
 
     <Box padding={5} background="neutral100" hasRadius><Flex direction="column" alignItems="stretch" gap={3}>
-      <Typography variant="beta" tag="h2">Черновик</Typography>
+      <Typography variant="beta" tag="h2">Редактирование страницы</Typography>
       {!isOrganization && <>
         {pageFields}
         <Typography>Текст политики. Пишите обычным текстом: абзац с новой строки, заголовок с #, список с «-», ссылка как [название](https://адрес).</Typography>

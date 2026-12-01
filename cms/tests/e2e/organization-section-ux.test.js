@@ -111,6 +111,12 @@ test('overview adds a new section and edits one section at a time while keeping 
   const page = await login();
   try {
     await openOrganization(page);
+    const editingHeading = page.getByRole('heading', { name: 'Редактирование страницы', exact: true });
+    const savedStatus = page.getByRole('status').filter({ hasText: /^Нет несохранённых правок$/ });
+    assert.deepEqual({
+      'Редактирование страницы': await editingHeading.isVisible(),
+      'Нет несохранённых правок': await savedStatus.isVisible(),
+    }, { 'Редактирование страницы': true, 'Нет несохранённых правок': true });
     assert.equal(await page.getByRole('textbox', { name: 'Заголовок страницы', exact: true }).isVisible(), false);
     await page.getByText('Основные сведения', { exact: true }).first().waitFor();
     await page.getByText('Образование', { exact: true }).first().waitFor();
