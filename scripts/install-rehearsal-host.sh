@@ -343,7 +343,7 @@ PY
   fi
   if [[ "$service_profile" != initial-prod && "$PREFIX" == /usr/local ]]; then
     cms_user=$(python3 - "$CONFIG" <<'PY'
-import json, os, pwd, re, stat, sys
+import json, os, pwd, re, stat, subprocess, sys, tempfile
 from pathlib import Path
 with open(sys.argv[1], encoding="utf-8") as source:
     config = json.load(source)
@@ -359,6 +359,42 @@ for path in (Path("/var/www/ikpk/.cms-publication-candidates"), database.parent 
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
         raise SystemExit("CMS publication private directory has unsafe identity or mode")
+locations = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+if not os.path.lexists(locations):
+    with locations.open("xb") as output:
+        os.fchmod(output.fileno(), 0o644)
+        output.write(b"# Managed legacy upload PDFs, served from the active release only.\n")
+        output.flush()
+        os.fsync(output.fileno())
+info = locations.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o644:
+    raise SystemExit("managed raw PDF locations file has unsafe identity or mode")
+gate = Path(config["nginxServerGateFile"])
+if os.path.lexists(gate):
+    info = gate.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+        raise SystemExit("nginx writer gate file has unsafe identity or mode")
+    original = gate.read_bytes()
+    include = f"include {locations};\n".encode("utf-8")
+    if include not in original.splitlines(keepends=True):
+        def replace_gate(data):
+            with tempfile.NamedTemporaryFile(dir=gate.parent, prefix=".writer-gate-", delete=False) as output:
+                path = Path(output.name)
+                try:
+                    os.fchmod(output.fileno(), stat.S_IMODE(info.st_mode))
+                    os.fchown(output.fileno(), info.st_uid, info.st_gid)
+                    output.write(data)
+                    output.flush()
+                    os.fsync(output.fileno())
+                    os.replace(path, gate)
+                finally:
+                    path.unlink(missing_ok=True)
+        replace_gate(original.rstrip(b"\n") + b"\n" + include)
+        try:
+            subprocess.run([config["nginxBinary"], "-t"], check=True, stdout=sys.stderr, timeout=30)
+        except Exception:
+            replace_gate(original)
+            raise
 print(user)
 PY
     )

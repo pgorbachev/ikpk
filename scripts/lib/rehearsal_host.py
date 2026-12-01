@@ -2116,6 +2116,10 @@ def _write_gate(config: dict[str, Any], enabled: bool) -> None:
     # The fixed setup binds this server-level include to every CMS-proxy vhost; no locations are added.
     server_bytes = ("# managed by ikpk-rehearsal; included from each configured CMS-proxy vhost\n"
                     "if ($ikpk_rehearsal_write_block) { return 503; }\n").encode()
+    if config.get("sitePublicationMarker"):
+        managed_locations = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+        if managed_locations.exists():
+            server_bytes += f"include {managed_locations};\n".encode()
     map_path = Path(config["nginxMapFile"])
     server_path = Path(config["nginxServerGateFile"])
     old_map = map_path.read_bytes() if map_path.exists() else None
@@ -2571,7 +2575,55 @@ def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict
         raise HostFailure(f"CMS managed PDF recovery refused: {error}") from error
 
 
+def _managed_upload_locations(config: dict[str, Any], committed: dict[str, Any]) -> bytes:
+    current = config["currentStatic"]
+    if current != "/var/www/ikpk/current":
+        raise HostFailure("managed raw PDF routes require the fixed static pointer")
+    routes = set(committed["retired"])
+    for item in committed["active"]:
+        routes.update([item["url"], *item["aliases"]])
+    lines = ["# Managed legacy upload PDFs, served from the active release only."]
+    for route in sorted(routes):
+        if not route.startswith("/uploads/"):
+            continue
+        if any(not (char.isalnum() or char in "/._~-") for char in route):
+            raise HostFailure("invalid legacy upload PDF route in committed history")
+        lines.extend([f'location = "{route}" {{', f"    root {current};", "    try_files $uri =404;",
+                      '    add_header Cache-Control "no-cache" always;',
+                      '    add_header X-Robots-Tag "noindex, nofollow" always;', "}"])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _update_managed_upload_locations(config: dict[str, Any], committed: dict[str, Any]) -> None:
+    path = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
+    expected = _managed_upload_locations(config, committed)
+    if not os.path.lexists(path) and b'location =' not in expected:
+        return
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o644):
+        raise HostFailure("managed raw PDF locations file is not protected")
+    previous = path.read_bytes()
+    if previous == expected:
+        return
+    old_locations = set(re.findall(rb'^location = "([^"\n]+)"', previous, re.MULTILINE))
+    new_locations = set(re.findall(rb'^location = "([^"\n]+)"', expected, re.MULTILINE))
+    if not old_locations.issubset(new_locations):
+        raise HostFailure("publication cannot remove a previously controlled raw PDF route")
+    try:
+        _save_bytes(path, expected, 0o644)
+        probe = run([config["nginxBinary"], "-T"], timeout=30)
+        if f"# configuration file {path}:" not in probe.stdout + probe.stderr:
+            raise HostFailure("nginx does not include managed raw PDF locations")
+        run([config["nginxBinary"], "-t"], timeout=30)
+        run(["/usr/bin/systemctl", "reload", config["nginxService"]], timeout=30)
+    except Exception:
+        _save_bytes(path, previous, 0o644)
+        raise
+
+
 def _verify_managed_pdf_serving(config: dict[str, Any], committed: dict[str, Any]) -> None:
+    _update_managed_upload_locations(config, committed)
     site = config["siteBaseUrl"].rstrip("/")
     with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-probes-") as temporary:
         pdf = Path(temporary) / "response.pdf"
@@ -8247,12 +8299,15 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         if not isinstance(media_inventory, list) or not media_inventory:
             raise HostFailure("static-main sealed capture has no media inventory for serving probes")
         retired_routes = set(managed_admission.get("retired", [])) if managed_admission else set()
-        for retired_url in sorted(retired_routes):
-            response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
-                            "--max-time", "15", config["siteBaseUrl"].rstrip("/")
-                            + quote(retired_url, safe="/%")], timeout=20)
-            if response.returncode or response.stdout.strip() not in ("404", "410"):
-                raise HostFailure(f"retired managed PDF route is not absent after activation: {retired_url}")
+        if managed_admission and config.get("sitePublicationMarker"):
+            _verify_managed_pdf_serving(config, managed_admission)
+        else:
+            for retired_url in sorted(retired_routes):
+                response = run(["/usr/bin/curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
+                                "--max-time", "15", config["siteBaseUrl"].rstrip("/")
+                                + quote(retired_url, safe="/%")], timeout=20)
+                if response.returncode or response.stdout.strip() not in ("404", "410"):
+                    raise HostFailure(f"retired managed PDF route is not absent after activation: {retired_url}")
         for item in media_inventory:
             media_url = item.get("url") if isinstance(item, dict) else None
             if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
@@ -8382,6 +8437,10 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
                     raise
                 _wait_health(config["siteHealthUrl"], 120)
                 _served_release_matches(config, start["sourceSha"], operation_id, expected_digest)
+                if config.get("sitePublicationMarker"):
+                    pdf_state = _static_main_managed_pdf_session(config).managed_pdf_state_value()
+                    if pdf_state and pdf_state["committed"]["generation"] > 0:
+                        _verify_managed_pdf_serving(config, pdf_state["committed"])
                 state._append({"version": 1, "record": "static-main-recovered", "operationKind": "static-main",
                                "operationId": operation_id, "sourceSha": start["sourceSha"],
                                "restoredStaticPath": str(candidate), "staticTreeSha256": expected_digest,
