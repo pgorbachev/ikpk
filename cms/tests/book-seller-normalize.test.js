@@ -93,23 +93,23 @@ test('applies an admitted tuple only to Books versions with the exact same selle
   assert.ok(books[1].body.includes('Продавец книг — ИП Тучанфа В.А.'));
 });
 
-test('preserves ambiguous Books markers and unrecognized Cooperation blocks', async (t) => {
+test('refuses an ambiguous published Books marker without changing unreconciled content', async (t) => {
   const db = database(t, {
     books: { publishedBody: '<p>Продавец книг — неизвестное лицо</p>' },
     cooperation: { publishedBody: '<div class="cooperation_literatureCompanyInfo__EKJn2">ИП Тест<br>Другой блок</div>' },
   });
   const apply = await applyMigration();
-  apply(db, { admittedOrganizationSeed: ADMITTED_ORGANIZATION_SEED });
+  assert.throws(() => apply(db, { admittedOrganizationSeed: ADMITTED_ORGANIZATION_SEED }), /published Books seller/);
   assert.equal(pages(db, 'knigi-i-uchebnye-materialy')[0].body, '<p>Продавец книг — неизвестное лицо</p>');
   assert.equal(pages(db, 'sotrudnichestvo-s-nami')[0].body,
     '<div class="cooperation_literatureCompanyInfo__EKJn2">ИП Тест<br>Другой блок</div>');
 });
 
-test('preserves a Books field/body identity conflict and leaves Cooperation legacy content in place', async (t) => {
+test('refuses a published Books field/body identity conflict without mutating either page', async (t) => {
   const conflictBody = 'Издательский дом ИКПК выпускает книги и учебные материалы. Продавец книг — ИП Пилявский Д.С.';
   const db = database(t, { books: { publishedBody: conflictBody, publishedName: 'ИП Тучанфа В.А.' } });
   const apply = await applyMigration();
-  apply(db, { admittedOrganizationSeed: ADMITTED_ORGANIZATION_SEED });
+  assert.throws(() => apply(db, { admittedOrganizationSeed: ADMITTED_ORGANIZATION_SEED }), /published Books seller/);
   const publishedBooks = pages(db, 'knigi-i-uchebnye-materialy')[0];
   const publishedCooperation = pages(db, 'sotrudnichestvo-s-nami')[0];
   assert.equal(publishedBooks.body, conflictBody);
