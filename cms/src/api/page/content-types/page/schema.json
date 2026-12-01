@@ -25,6 +25,30 @@
       "type": "richtext",
       "required": false
     },
+    "organization_seed_sha256": {
+      "type": "string",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "svedeniya-ob-obrazovatelnoy-organizatsii"
+          ]
+        }
+      }
+    },
+    "privacy_seed_sha256": {
+      "type": "string",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "politika-konfidencialnosti"
+          ]
+        }
+      }
+    },
     "legacy_id": {
       "type": "string",
       "unique": true

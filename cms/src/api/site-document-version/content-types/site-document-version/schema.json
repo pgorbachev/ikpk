@@ -23,6 +23,7 @@
     "version_number": { "type": "integer", "required": true, "min": 1 },
     "sha256": { "type": "string", "required": true, "minLength": 64, "maxLength": 64 },
     "storage_key": { "type": "string", "required": true, "private": true },
+    "legacy_aliases": { "type": "json", "private": true },
     "original_name": { "type": "string", "required": true },
     "mime_type": { "type": "string", "required": true, "default": "application/pdf" },
     "file_size": { "type": "biginteger", "required": true, "min": 1 }
