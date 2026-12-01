@@ -105,6 +105,18 @@ test('preserves ambiguous Books markers and unrecognized Cooperation blocks', as
     '<div class="cooperation_literatureCompanyInfo__EKJn2">ИП Тест<br>Другой блок</div>');
 });
 
+test('preserves a Books field/body identity conflict and leaves Cooperation legacy content in place', async (t) => {
+  const conflictBody = 'Издательский дом ИКПК выпускает книги и учебные материалы. Продавец книг — ИП Пилявский Д.С.';
+  const db = database(t, { books: { publishedBody: conflictBody, publishedName: 'ИП Тучанфа В.А.' } });
+  const apply = await applyMigration();
+  apply(db, { admittedOrganizationSeed: ADMITTED_ORGANIZATION_SEED });
+  const publishedBooks = pages(db, 'knigi-i-uchebnye-materialy')[0];
+  const publishedCooperation = pages(db, 'sotrudnichestvo-s-nami')[0];
+  assert.equal(publishedBooks.body, conflictBody);
+  assert.equal(publishedBooks.seller_name, 'ИП Тучанфа В.А.');
+  assert.ok(publishedCooperation.body.includes('cooperation_literatureCompanyInfo__'));
+});
+
 test('requires a valid admitted organization seed binding before any page write', async (t) => {
   const db = database(t);
   const before = db.prepare('SELECT * FROM pages ORDER BY id').all();

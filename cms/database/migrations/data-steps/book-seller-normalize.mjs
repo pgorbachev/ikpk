@@ -96,21 +96,27 @@ export function apply(db, { admittedOrganizationSeed, sellerTuple = null, onAppl
     const books = pagePair(db, BOOKS, 'Books');
     const cooperation = pagePair(db, COOPERATION, 'Cooperation', { optional: true });
     const publishedBooks = books.find((row) => row.published_at !== null);
-    const expectedTupleNameFound = !tuple || books.some((row) => (
-      (row.seller_name?.trim() || legacyBookSeller(row.body)?.name) === tuple.seller_name
-    ));
+    const bookState = new Map(books.map((row) => {
+      const existingName = row.seller_name?.trim() || '';
+      const marker = legacyBookSeller(row.body);
+      const name = existingName || marker?.name || null;
+      return [row.id, { marker, name, markerMatches: !marker || marker.name === name }];
+    }));
+    const expectedTupleNameFound = !tuple || books.some((row) => {
+      const state = bookState.get(row.id);
+      return state.markerMatches && state.name === tuple.seller_name;
+    });
     if (!expectedTupleNameFound) throw new Error('Cannot normalize book seller: sealed seller name does not match any Books version');
 
     const update = db.prepare(`UPDATE pages SET body = ?, seller_name = ?, seller_inn = ?, seller_ogrnip = ? WHERE id = ?`);
     const bookResults = books.map((row) => {
-      const existingName = row.seller_name?.trim() || '';
-      const marker = legacyBookSeller(row.body);
-      const name = existingName || marker?.name || null;
-      const matchingMarkerName = marker && name === marker.name ? name : null;
+      const state = bookState.get(row.id);
+      const { name, marker } = state;
+      const matchingMarkerName = marker && state.markerMatches ? name : null;
       const body = matchingMarkerName ? stripBookSellerMarker(row.body, matchingMarkerName) : String(row.body ?? '');
       let inn = row.seller_inn ?? null;
       let ogrnip = row.seller_ogrnip ?? null;
-      if (tuple && name === tuple.seller_name && inn == null && ogrnip == null) {
+      if (tuple && state.markerMatches && name === tuple.seller_name && inn == null && ogrnip == null) {
         inn = tuple.seller_inn;
         ogrnip = tuple.seller_ogrnip;
       }
@@ -132,9 +138,8 @@ export function apply(db, { admittedOrganizationSeed, sellerTuple = null, onAppl
       };
     });
 
-    const sharedSellerConfigured = Boolean(
-      publishedBooks.seller_name?.trim() || legacyBookSeller(publishedBooks.body)?.name,
-    );
+    const publishedState = bookState.get(publishedBooks.id);
+    const sharedSellerConfigured = Boolean(publishedState.name && publishedState.markerMatches);
     const cooperationResults = cooperation.map((row) => {
       const result = sharedSellerConfigured
         ? recognizedCooperationCompanyInfo(row.body)
