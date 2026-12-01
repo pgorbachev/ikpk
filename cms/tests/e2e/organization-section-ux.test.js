@@ -281,3 +281,32 @@ test('saving and publishing still use the organization page draft endpoints', { 
     assert.equal(publishedRequest.headers()['if-match'], `"${savedRevision}"`);
   } finally { await page.close(); }
 });
+
+test('selecting a PDF for a document enables upload without crashing the editor', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await page.goto(`${base}/admin/content-manager/collection-types/site-documents`);
+    const heading = page.getByRole('heading', { name: 'Документы организации' });
+    await heading.waitFor();
+    const documentName = 'Тестовый документ';
+    await page.locator('input[name="name"]').fill(documentName);
+    await page.getByRole('button', { name: 'Создать карточку' }).click();
+
+    const file = page.getByLabel(`PDF для ${documentName}`);
+    const upload = page.getByRole('button', { name: 'Загрузить новую версию' });
+    const enabledUpload = upload.and(page.locator(':enabled'));
+    await upload.waitFor();
+    assert.equal(await upload.isDisabled(), true);
+
+    const renderFailure = page.getByText('Что-то пошло не так', { exact: true });
+    await file.setInputFiles(path.join(cmsRoot, 'tests/fixtures/blank.pdf'));
+    await enabledUpload.or(renderFailure).waitFor();
+    if (await renderFailure.isVisible()) {
+      const exception = page.getByText(/Cannot read properties of null/);
+      const message = await exception.isVisible() ? await exception.innerText() : await renderFailure.innerText();
+      assert.fail(`document editor crashed after selecting a PDF: ${message}`);
+    }
+    assert.equal(await heading.isVisible(), true);
+    assert.equal(await upload.isEnabled(), true);
+  } finally { await page.close(); }
+});
