@@ -46,6 +46,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
       anchor: 'section-core', legacy_anchor: '14', title: 'Организация: основные сведения', visible: true, kind: 'basic',
       details: [
         { label: 'Полное наименование', value: 'ООО «Тестовая организация»' },
+        { label: 'Лицензия', value: 'Тестовая запись в [реестре лицензий](https://example.org/licenses)' },
         { label: 'Телефон центра', value: 'не использовать', phone_source: 'center' },
         { label: 'Телефоны центра и менеджера', value: 'не использовать', phone_source: 'center_and_manager' },
       ],
@@ -214,6 +215,13 @@ describe('публичные страницы из опубликованног�
   it('выводит именованные поля основных сведений', () => {
     const page = html(enabled, ORG);
     expect(page.includes('Полное наименование') && page.includes('ООО «Тестовая организация»'), 'поля основных сведений выведены как данные').toBe(true);
+  });
+
+  it('сохраняет обычную ссылку внутри значения строки основных сведений', () => {
+    const page = html(enabled, ORG);
+    const detail = findAll(page, (element) => element.tagName === 'dd' && textOf(element).includes('Тестовая запись'))[0];
+    expect([...walk(detail)].filter((element) => element.tagName === 'a').map((link) => [textOf(link), attr(link, 'href')]))
+      .toEqual([['реестре лицензий', 'https://example.org/licenses']]);
   });
 
   it('связывает структурные контакты только по явно заданному phone_source', () => {
