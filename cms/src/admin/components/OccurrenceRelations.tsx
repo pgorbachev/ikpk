@@ -15,7 +15,7 @@ import { useDocumentContext } from '@ikpk/document-context';
 
 const SEMINAR = 'api::seminar.seminar';
 const ENTRY = 'api::schedule-entry.schedule-entry';
-type Relation = { id: number; documentId: string; name?: string; label?: string; admin_label?: string; __temp_key__?: string; apiData?: { documentId?: string } };
+type Relation = { id: number; documentId: string; name?: string; label?: string; admin_label?: string; hidden_from_listings?: boolean; __temp_key__?: string; apiData?: { documentId?: string } };
 type Props = { name: string; disabled?: boolean; [key: string]: unknown };
 type ViewedDocument = { currentDocumentMeta?: { model?: string; documentId?: string } };
 type Fetcher = (url: string) => Promise<{ data: { results: Relation[]; pagination: { pageCount: number } } }>;
@@ -87,9 +87,10 @@ function OccurrenceTeachers({ id, creating, disabled, presetSeminar }: { id?: st
     setLoading(true);
     allRelations(getter.current as Fetcher, SEMINAR, activeSeminar, 'teachers').then(rows => {
       if (!active) return;
-      setAvailable(rows); setAvailableSeminar(activeSeminar); setError(''); setLoading(false);
+      const visible = rows.filter(row => row.hidden_from_listings !== true);
+      setAvailable(visible); setAvailableSeminar(activeSeminar); setError(''); setLoading(false);
       if (creating) {
-        const next = rows.length === 1 ? rows : [];
+        const next = visible.length === 1 ? visible : [];
         setSelected(next);
         setValue('teachers.disconnect', []);
         setValue('teachers.connect', next.map(row => ({ ...row, label: row.name ?? row.label, __temp_key__: 'a0', apiData: { id: row.id, documentId: row.documentId, isTemporary: true } })));
@@ -123,7 +124,8 @@ function OccurrenceTeachers({ id, creating, disabled, presetSeminar }: { id?: st
       const label = row.name ?? row.label ?? row.documentId;
       return <li key={row.documentId}>
         <Typography>{label}</Typography>
-        {!availableIds.has(row.documentId) && availabilityReady && <Typography tag="small"> (ранее назначен, сейчас отсутствует в семинаре)</Typography>}
+        {row.hidden_from_listings && <Typography tag="small"> (скрыт из списков; ранее назначен)</Typography>}
+        {!row.hidden_from_listings && !availableIds.has(row.documentId) && availabilityReady && <Typography tag="small"> (ранее назначен, сейчас отсутствует в семинаре)</Typography>}
         <Box paddingTop={1} paddingBottom={2}>
           <Button size="S" variant="tertiary" disabled={disabled || index === 0} aria-label={`Поднять ${label}`} onClick={() => move(index, -1)}>Поднять</Button>
           {' '}

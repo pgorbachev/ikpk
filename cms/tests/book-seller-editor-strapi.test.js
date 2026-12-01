@@ -90,7 +90,7 @@ after(async () => {
   fs.rmSync(work, { recursive: true, force: true });
 });
 
-test('real Strapi narrow form saves a draft, detects stale writes and publishes only body', async () => {
+test('real Strapi narrow form publishes draft seller values and keeps unrelated draft changes', async () => {
   const read = await call('GET', '/admin/site-books', editorJwt);
   assert.equal(read.status, 200, read.text);
   assert.equal(read.body.draft, 'Исходный опубликованный текст');
@@ -113,6 +113,17 @@ test('real Strapi narrow form saves a draft, detects stale writes and publishes 
   assert.equal((await app.documents('api::page.page').findOne({ documentId: pageDocumentId, status: 'published' })).body, 'Исходный опубликованный текст');
   assert.equal((await app.documents('api::page.page').findOne({ documentId: pageDocumentId, status: 'draft' })).body, 'Черновик ИП Первый & Партнёры <script>текст</script>');
 
+  const sellerDraft = await call('PUT', '/admin/site-books/draft', editorJwt, {
+    body: draft.body.draft,
+    seller_name: 'ИП Тестовый продавец',
+    seller_inn: '123456789012',
+    seller_ogrnip: '123456789012345',
+  }, { 'if-match': `"${draft.body.revision}"` });
+  assert.equal(sellerDraft.status, 200, sellerDraft.text);
+  assert.deepEqual(sellerDraft.body.draftSeller, {
+    name: 'ИП Тестовый продавец', inn: '123456789012', ogrnip: '123456789012345',
+  });
+
   const conflict = await call('POST', '/admin/site-books/publish', editorJwt, { body: 'Устаревшая запись' }, {
     'if-match': `"${read.body.revision}"`,
   });
@@ -122,13 +133,16 @@ test('real Strapi narrow form saves a draft, detects stale writes and publishes 
     seo: { seo_title: 'SEO черновика', seo_description: 'Описание черновика' },
   } });
   const beforePublish = await call('GET', '/admin/site-books', editorJwt);
-  const publish = await call('POST', '/admin/site-books/publish', editorJwt, { body: draft.body.draft }, {
+  const publish = await call('POST', '/admin/site-books/publish', editorJwt, { body: sellerDraft.body.draft }, {
     'if-match': `"${beforePublish.body.revision}"`,
   });
   assert.equal(publish.status, 200, publish.text);
   for (const status of ['draft', 'published']) {
     const page = await app.documents('api::page.page').findOne({ documentId: pageDocumentId, status, populate: ['seo'] });
-    assert.equal(page.body, draft.body.draft);
+    assert.equal(page.body, sellerDraft.body.draft);
+    assert.equal(page.seller_name, 'ИП Тестовый продавец');
+    assert.equal(page.seller_inn, '123456789012');
+    assert.equal(page.seller_ogrnip, '123456789012345');
     assert.equal(page.title, status === 'draft' ? 'Редакторский заголовок черновика' : 'Книги и учебные материалы');
     assert.equal(page.seo.seo_title, status === 'draft' ? 'SEO черновика' : 'Исходный SEO');
   }
@@ -167,6 +181,41 @@ test('Pages-menu server capability permits the three editor roles and rejects an
   }
   const refused = await call('GET', '/admin/site-books', outsideRoleJwt);
   assert.equal(refused.status, 403);
+});
+
+test('real Strapi protects organization section keys across reordering, renaming, removal and reuse', async () => {
+  const pages = app.documents('api::page.page');
+  const created = await pages.create({ status: 'draft', data: {
+    title: 'Сведения об организации',
+    slug: 'svedeniya-ob-obrazovatelnoy-organizatsii',
+    legacy_id: 'svedeniya-ob-obrazovatelnoy-organizatsii',
+    organization_sections: [
+      { anchor: 'alpha-section', legacy_anchor: 'old-alpha', title: 'Первый раздел', kind: 'content', visible: true },
+      { anchor: 'beta-section', legacy_anchor: 'old-beta', title: 'Второй раздел', kind: 'content', visible: true },
+    ],
+  } });
+  const initial = await pages.findOne({ documentId: created.documentId, status: 'draft', populate: ['organization_sections'] });
+  const reordered = [
+    { ...initial.organization_sections[1], title: 'Переименованный второй раздел' },
+    { ...initial.organization_sections[0], title: 'Переименованный первый раздел' },
+  ];
+  await pages.update({ documentId: created.documentId, status: 'draft', data: { organization_sections: reordered } });
+  const afterRename = await pages.findOne({ documentId: created.documentId, status: 'draft', populate: ['organization_sections'] });
+  assert.deepEqual(afterRename.organization_sections.map(({ anchor }) => anchor), ['beta-section', 'alpha-section']);
+  assert.equal(afterRename.organization_sections[1].title, 'Переименованный первый раздел');
+  await assert.rejects(() => pages.update({ documentId: created.documentId, status: 'draft', data: {
+    organization_sections: [{ ...afterRename.organization_sections[1], anchor: 'renamed-key' }],
+  } }), /Стабильный адрес существующего раздела/);
+
+  await pages.update({ documentId: created.documentId, status: 'draft', data: {
+    organization_sections: [afterRename.organization_sections[0]],
+  } });
+  await assert.rejects(() => pages.update({ documentId: created.documentId, status: 'draft', data: {
+    organization_sections: [
+      afterRename.organization_sections[0],
+      { anchor: 'alpha-section', title: 'Повторный адрес', kind: 'content', visible: true },
+    ],
+  } }), /зарезервирован для исторической ссылки/);
 });
 
 test('clean import creates the seed through Strapi and a replay preserves editor draft and publication', async () => {

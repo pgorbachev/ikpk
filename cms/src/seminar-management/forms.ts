@@ -73,6 +73,26 @@ const ARTICLE_FIELD_LABELS = [
   ['categories', 'Категории', ''],
 ];
 
+const TEACHER_FIELD_LABELS = [
+  ['name', 'Имя преподавателя или автора', 'Имя, которое показывается в карточке специалиста.'],
+  ['slug', 'Адрес карточки', 'Создаётся из имени и сохраняется как постоянный адрес.'],
+  ['trait', 'Тип карточки', 'Определяет, показывается ли карточка в списке преподавателей или авторов методических материалов.'],
+  ['order', 'Порядок', 'Меньшее число поднимает карточку выше в списке; пустое значение оставляет её в конце.'],
+  ['institute', 'Институт', 'Институт, к которому относится карточка.'],
+  ['photo', 'Фотографии', 'Изображения для карточки специалиста.'],
+  ['bio', 'Биография', 'Текст карточки. Используйте форматирование редактора без HTML.'],
+  ['hidden_from_listings', 'Скрыть из списков', 'Скрывает опубликованную карточку из публичных списков. Прямая ссылка продолжит открываться; существующие назначения сохраняются.'],
+];
+
+const PAGE_FIELD_LABELS = [
+  ['organization_sections', 'Разделы страницы', 'Добавляйте разделы и задавайте порядок. Черновик попадёт на сайт после публикации страницы и отдельного обновления сайта.'],
+  ['privacy_previous_edition', 'Предыдущая редакция политики', 'Выберите ранее опубликованный документ. Ссылка отображается только при включённом поле ниже.'],
+  ['show_privacy_previous_edition', 'Показывать ссылку на прежнюю редакцию', 'Снимите отметку, чтобы убрать ссылку, не меняя основной текст политики.'],
+  ['seller_name', 'Продавец: имя или наименование', 'Общие реквизиты продавца для страниц книг и сотрудничества.'],
+  ['seller_inn', 'Продавец: ИНН', 'Укажите ИНН без лишнего текста.'],
+  ['seller_ogrnip', 'Продавец: ОГРНИП', 'Укажите ОГРНИП без лишнего текста.'],
+];
+
 // The approved migration carries this source flag as data without adding editor UI.
 const HIDDEN = new Set(['name', 'admin_label', 'legacy_id', 'isEventCollection']);
 
@@ -182,6 +202,25 @@ async function applyArticleFieldLabels(strapi) {
   await contentTypes.updateConfiguration(contentType, { ...current, metadatas });
 }
 
+async function applyFieldLabels(strapi, uid, fields) {
+  const contentTypes = strapi.plugin('content-manager').service('content-types');
+  const contentType = strapi.contentType(uid);
+  const current = await contentTypes.findConfiguration(contentType);
+  const metadatas = { ...current.metadatas };
+
+  for (const [name, label, description] of fields) {
+    const existing = metadatas[name] ?? { edit: {}, list: {} };
+    metadatas[name] = {
+      ...existing,
+      edit: { ...existing.edit, label, description },
+      list: { ...existing.list, label },
+    };
+  }
+
+  // Only metadata is changed: custom layouts, field visibility/editability and other rights persist.
+  await contentTypes.updateConfiguration(contentType, { ...current, metadatas });
+}
+
 export async function applyEditorForms(strapi) {
   await applyOne(
     strapi,
@@ -221,6 +260,8 @@ export async function applyEditorForms(strapi) {
   );
   await applyInstituteProgramField(strapi);
   await applyArticleFieldLabels(strapi);
+  await applyFieldLabels(strapi, 'api::teacher.teacher', TEACHER_FIELD_LABELS);
+  await applyFieldLabels(strapi, 'api::page.page', PAGE_FIELD_LABELS);
 }
 
 async function applyInstituteProgramField(strapi) {

@@ -15,10 +15,11 @@ type Context = {
 type Middleware = (context: Context, next: () => Promise<unknown>) => Promise<unknown>;
 
 const SEMINAR_UID = 'api::seminar.seminar';
+const TEACHER_UID = 'api::teacher.teacher';
 const documentId = 'seminar-draft';
 const anchors = { intro: ['section-intro'], documents: ['section-documents'] };
 
-function makeStrapi({ trustedImport = false, draft = {}, entries = [], teacherRows = [] }: { trustedImport?: boolean; draft?: Record<string, unknown>; entries?: Record<string, unknown>[]; teacherRows?: Record<string, unknown>[] } = {}) {
+function makeStrapi({ trustedImport = false, draft = {}, entries = [], publishedEntries = [], publishedSeminar = null, teacherRows = [], teacherDraft = null, publishedTeacher = null }: { trustedImport?: boolean; draft?: Record<string, unknown>; entries?: Record<string, unknown>[]; publishedEntries?: Record<string, unknown>[]; publishedSeminar?: Record<string, unknown> | null; teacherRows?: Record<string, unknown>[]; teacherDraft?: Record<string, unknown> | null; publishedTeacher?: Record<string, unknown> | null } = {}) {
   let middleware!: Middleware;
   const current = {
     id: 1,
@@ -48,9 +49,17 @@ function makeStrapi({ trustedImport = false, draft = {}, entries = [], teacherRo
         return {
           async findOne({ where }: { where: Record<string, unknown> }) {
             if (uid === SCHEDULE_ENTRY_UID && where.documentId) {
+              if (where.publishedAt?.$notNull) return publishedEntries.find((entry) => entry.documentId === where.documentId) ?? null;
               return entries.find((entry) => entry.documentId === where.documentId) ?? null;
             }
-            if (uid === SEMINAR_UID && where.documentId === documentId) return current;
+            if (uid === SEMINAR_UID && where.documentId === documentId) {
+              if (where.publishedAt?.$notNull) return publishedSeminar;
+              return current;
+            }
+            if (uid === TEACHER_UID && where.documentId) {
+              if (where.publishedAt?.$notNull) return publishedTeacher;
+              return teacherDraft;
+            }
             if (uid === SEMINAR_UID && where.slug) return null;
             if (uid === 'api::course-group.course-group' && where.documentId === 'program') {
               return { documentId: 'program', publishedAt: '2026-01-01', legacy_id: 'program', institute: { documentId: 'institute' } };
@@ -61,7 +70,7 @@ function makeStrapi({ trustedImport = false, draft = {}, entries = [], teacherRo
             return null;
           },
           async findMany() {
-            if (uid === 'api::teacher.teacher') return teacherRows;
+            if (uid === TEACHER_UID) return teacherRows;
             return [];
           },
         };
@@ -127,6 +136,61 @@ test('a direct new assignment of a hidden teacher is rejected by the CMS middlew
       },
     },
   }), /скрыт|назнач|преподав/i);
+});
+
+test('inverse teacher.seminars cannot add a seminar to a hidden teacher, but removal and unrelated edits remain allowed', async () => {
+  const options = {
+    teacherDraft: { documentId: 'teacher-doc', hidden_from_listings: true, seminars: [{ documentId: 'seminar-old' }] },
+    publishedTeacher: { documentId: 'teacher-doc', hidden_from_listings: true, seminars: [{ documentId: 'seminar-old' }] },
+  };
+  const blocked = makeStrapi(options);
+  await assert.rejects(() => blocked.run({
+    uid: TEACHER_UID,
+    action: 'update',
+    params: { documentId: 'teacher-doc', data: { seminars: { connect: [{ documentId: 'seminar-new' }] } } },
+  }), /Скрытой карточке нельзя назначать новые семинары/);
+
+  const unrelated = makeStrapi(options);
+  const independent = await unrelated.run({
+    uid: TEACHER_UID,
+    action: 'update',
+    params: { documentId: 'teacher-doc', data: { name: 'Новое имя' } },
+  });
+  assert.equal(independent.result, 'saved');
+
+  const removal = makeStrapi(options);
+  const result = await removal.run({
+    uid: TEACHER_UID,
+    action: 'update',
+    params: { documentId: 'teacher-doc', data: { seminars: { disconnect: [{ documentId: 'seminar-old' }] } } },
+  });
+  assert.equal(result.result, 'saved');
+});
+
+test('cloning a seminar cannot create a new assignment of a hidden teacher', async () => {
+  const { run } = makeStrapi({
+    draft: { teachers: [{ documentId: 'hidden-teacher', hidden_from_listings: true }] },
+    teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
+  });
+  await assert.rejects(() => run({ uid: SEMINAR_UID, action: 'clone', params: { documentId } }), /Скрытого преподавателя нельзя назначить заново/);
+});
+
+test('publishing a draft cannot introduce hidden teachers through an existing relation delta', async () => {
+  const hidden = { documentId: 'hidden-teacher', hidden_from_listings: true };
+  const entry = {
+    id: 2,
+    documentId: 'entry-doc',
+    seminar: { documentId },
+    teachers: [hidden],
+    isFree: false,
+  };
+  const published = { ...entry, id: 3, teachers: [] };
+  const { run } = makeStrapi({ entries: [entry], publishedEntries: [published], teacherRows: [hidden] });
+  await assert.rejects(() => run({
+    uid: SCHEDULE_ENTRY_UID,
+    action: 'update',
+    params: { documentId: 'entry-doc', status: 'published', data: { additionalText: 'Изменение поля' } },
+  }), /Скрытого преподавателя нельзя назначить заново/);
 });
 
 test('untrusted updates cannot change either migration-controlled field', async () => {

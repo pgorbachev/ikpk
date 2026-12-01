@@ -78,6 +78,18 @@
         }
       }
     },
+    "organization_anchor_history": {
+      "type": "json",
+      "private": true,
+      "conditions": {
+        "visible": {
+          "==": [
+            { "var": "slug" },
+            "svedeniya-ob-obrazovatelnoy-organizatsii"
+          ]
+        }
+      }
+    },
     "privacy_previous_edition": {
       "type": "relation",
       "relation": "manyToOne",
@@ -137,7 +149,7 @@
       "organization_sections": {
         "edit": {
           "label": "Разделы страницы",
-          "description": "Добавляйте разделы и задавайте порядок. Содержимое черновика попадёт на сайт только после публикации страницы и отдельного обновления сайта."
+          "description": "Добавляйте разделы и задавайте порядок. Черновик попадёт на сайт после публикации страницы и отдельного обновления сайта. При скрытии или удалении раздела проверьте ссылки, ведущие на его адрес."
         }
       },
       "privacy_previous_edition": {

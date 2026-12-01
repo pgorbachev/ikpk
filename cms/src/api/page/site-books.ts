@@ -35,13 +35,13 @@ function version(draft: PageRow, published: PageRow) {
   };
 }
 
-async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow) {
+async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow, changes: Record<string, unknown> = {}) {
   const rows = await strapi.db.query('api::page.page').findMany({
     where: { id: { $in: [draft.id, published.id] } },
     select: ['title', 'slug', 'legacy_id', 'center_phone', 'manager_phone', 'seller_name', 'seller_inn', 'seller_ogrnip'],
     populate: { seo: { populate: { og_image: { select: ['id'] } } } },
   });
-  const [first, second] = rows.map((row) => ({
+  const normalize = (row) => ({
     title: row.title,
     slug: row.slug,
     legacy_id: row.legacy_id,
@@ -56,8 +56,11 @@ async function hasOtherDraftChanges(strapi, draft: PageRow, published: PageRow) 
       noindex: row.seo.noindex,
       og_image: row.seo.og_image?.id ?? null,
     } : null,
-  }));
-  return !isDeepStrictEqual(first, second);
+  });
+  const byId = new Map<number, PageRow>(rows.map((row) => [row.id, row as PageRow]));
+  const nextDraft = { ...(byId.get(draft.id) ?? {}), ...changes };
+  const nextPublished = { ...(byId.get(published.id) ?? {}), ...changes };
+  return !isDeepStrictEqual(normalize(nextDraft), normalize(nextPublished));
 }
 
 async function actorMayEdit(strapi, user) {
@@ -122,7 +125,14 @@ export function registerSiteBooks(strapi) {
             const changes = Object.fromEntries(['body', ...sellerFields]
               .filter(owns)
               .map((field) => [field, body[field]]));
-            const pending = await hasOtherDraftChanges(strapi, draft, published);
+            if (action === 'publish') {
+              for (const field of sellerFields) {
+                if (!owns(field) && draft[field] !== published[field]) changes[field] = draft[field];
+              }
+            }
+            const pending = action === 'publish'
+              ? await hasOtherDraftChanges(strapi, draft, published, changes)
+              : false;
             const previousPublication = new Date(published.updated_at ?? 0).getTime();
             const now = Math.max(Date.now(), previousPublication + 1);
             const publishedTime = action === 'publish' ? new Date(now) : published.updated_at;

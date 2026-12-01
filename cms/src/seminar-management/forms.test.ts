@@ -23,6 +23,8 @@ const SCHEMAS = {
   'api::schedule-entry.schedule-entry': 'schedule-entry',
   'api::course-group.course-group': 'course-group',
   'api::institute.institute': 'institute',
+  'api::teacher.teacher': 'teacher',
+  'api::page.page': 'page',
 } as const;
 
 const OWNED_LAYOUTS = new Set([
@@ -213,6 +215,36 @@ test('подписи и подсказки статьи синхронизиру
 
   assert.deepEqual(config.layouts, ARTICLE_EXISTING_CONFIGURATION.layouts);
   assert.deepEqual(config.settings, ARTICLE_EXISTING_CONFIGURATION.settings);
+});
+
+test('подписи преподавателя и страницы синхронизируются на существующей форме без изменения её прав и раскладки', async () => {
+  const saved = await configurations(undefined, (uid, configuration) => {
+    if (!['api::teacher.teacher', 'api::page.page'].includes(uid)) return;
+    configuration.settings = { mainField: 'name', customSetting: 'keep' };
+    configuration.layouts = { edit: [[{ name: 'name', size: 6 }]], list: ['name'] };
+    const key = uid === 'api::teacher.teacher' ? 'hidden_from_listings' : 'organization_sections';
+    configuration.metadatas[key].edit = {
+      ...configuration.metadatas[key].edit,
+      visible: true,
+      editable: false,
+      customPermissionHint: 'keep',
+    };
+  });
+  const teacher = saved.get('api::teacher.teacher');
+  const page = saved.get('api::page.page');
+  assert.ok(teacher && page);
+  assert.equal(teacher.metadatas.hidden_from_listings?.edit?.label, 'Скрыть из списков');
+  assert.match(teacher.metadatas.hidden_from_listings?.edit?.description ?? '', /существующие назначения сохраняются/);
+  assert.equal(teacher.metadatas.hidden_from_listings?.edit?.visible, true);
+  assert.equal(teacher.metadatas.hidden_from_listings?.edit?.editable, false);
+  assert.equal(teacher.metadatas.hidden_from_listings?.edit?.customPermissionHint, 'keep');
+  assert.equal(page.metadatas.organization_sections?.edit?.label, 'Разделы страницы');
+  assert.equal(page.metadatas.organization_sections?.edit?.visible, true);
+  assert.equal(page.metadatas.organization_sections?.edit?.editable, false);
+  assert.deepEqual(teacher.layouts, { edit: [[{ name: 'name', size: 6 }]], list: ['name'] });
+  assert.deepEqual(page.layouts, { edit: [[{ name: 'name', size: 6 }]], list: ['name'] });
+  assert.deepEqual(teacher.settings, { mainField: 'name', customSetting: 'keep' });
+  assert.deepEqual(page.settings, { mainField: 'name', customSetting: 'keep' });
 });
 
 test('preservation audit accepts the exact article configuration written by applyEditorForms and rejects a changed SEO description', async () => {
