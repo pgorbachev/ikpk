@@ -8,6 +8,7 @@ unit names, executable paths, or filesystem destinations from an SSH caller.
 from __future__ import annotations
 
 import argparse
+import array
 import base64
 import secrets
 import io
@@ -21,7 +22,9 @@ import pwd
 import re
 import shutil
 import shlex
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -2466,12 +2469,199 @@ def _static_main_managed_pdf_session(config: dict[str, Any]):
         spec.loader.exec_module(module)
         _PUBLICATION_REMOTE_MODULE = module
     profile = config.get("profile", "staging194")
-    destination = "prod" if profile == "production-static" else "stand"
+    destination = "prod" if profile in ("production-static", "production-paired") else "stand"
     root = Path(config["staticReleaseRoot"]).parent
     try:
         return _PUBLICATION_REMOTE_MODULE.PublicationSession(str(root), destination)
     except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
         raise HostFailure(f"shared managed-PDF journal is unavailable: {error}") from error
+
+
+def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    session = _static_main_managed_pdf_session(config)
+    publisher = _PUBLICATION_REMOTE_MODULE
+    keys = set(request) if isinstance(request, dict) else set()
+    if keys == {"recoverPending"} and request["recoverPending"] is True:
+        return _recover_cms_pdf_release(config, session, publisher)
+    restoring = keys == {"restoreReleaseId", "expectedCurrent"}
+    if not restoring and keys != {"releaseId", "expectedCurrent", "treeDigest"}:
+        raise HostFailure("invalid CMS managed PDF activation request")
+    release_id = request["restoreReleaseId" if restoring else "releaseId"]
+    if not isinstance(release_id, str) or not re.fullmatch(r"(?:content-\d{1,20}|[a-f0-9]{40}-[A-Za-z0-9][A-Za-z0-9._-]{0,80})", release_id):
+        raise HostFailure("invalid CMS managed PDF release identifier")
+    root = Path(session.root)
+    release_root = Path(session.releases)
+    if Path(config["currentStatic"]) != Path(session.current):
+        raise HostFailure("CMS managed PDF publication paths are inconsistent")
+    target = release_root / release_id
+    source = target if restoring else root / ".cms-publication-candidates" / release_id
+    try:
+        previous = session.current_identity()
+        if (previous or {}).get("target") != request["expectedCurrent"]:
+            raise HostFailure("current release changed before CMS managed PDF activation")
+        session.no_pending()
+        if not restoring:
+            inbox = source.parent
+            info = inbox.lstat()
+            if (inbox.resolve(strict=True) != inbox or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != pwd.getpwnam(config["cmsUser"]).pw_uid or stat.S_IMODE(info.st_mode) != 0o700):
+                raise HostFailure("CMS managed PDF publication inbox is unsafe")
+            if os.path.lexists(target):
+                raise HostFailure("CMS managed PDF staged release already exists")
+            digest = publisher.valid_digest(request["treeDigest"])
+            # Only the trusted helper can change the pointer or admitted release directories.
+            for path in (root, release_root):
+                info = path.lstat()
+                if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+                    raise HostFailure("CMS managed PDF serving directory is not protected")
+                path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
+            session.ensure_managed_pdf_directory()
+            session.copy_sealed_tree(str(source), str(target), digest)
+            publisher.sync_dir(session.releases)
+            session.mark_candidate(release_id)
+        else:
+            digest = publisher.tree_digest(str(target))
+        if not (target / ".ikpk-managed-pdfs.json").is_file():
+            raise HostFailure("CMS managed PDF activation requires an admitted release manifest")
+        meta = publisher.read_json(str(target / "release.json"))
+        operation = session.operation({
+            "publicationId": "cms-pdf-" + uuid.uuid4().hex,
+            "destinationId": session.destination,
+            "commit": meta.get("commit"), "snapshotId": meta.get("snapshotId"),
+            "releaseId": release_id, "treeDigest": digest,
+        })
+        session.staged[release_id] = digest
+        session.prepare({"operation": operation, "releaseId": release_id,
+                         "expectedDigest": digest, "rollback": restoring})
+        session.activate({"operation": operation})
+        session.complete_recovery({"operation": operation})
+        if config.get("siteBaseUrl"):
+            _verify_managed_pdf_serving(config, session.managed_pdf_state_value()["committed"])
+        session.clear_pending()
+        return {"releaseId": release_id, "commit": operation["commit"], "snapshotId": operation["snapshotId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF activation refused: {error}") from error
+
+
+def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict[str, Any]:
+    try:
+        if not os.path.lexists(session.pending):
+            if os.path.lexists(session.preparation):
+                raise HostFailure("CMS managed PDF activation has incomplete preparation evidence")
+            return {"status": "idle"}
+        operation = session.read_pending()
+        if not operation["publicationId"].startswith("cms-pdf-"):
+            raise HostFailure("pending publication is not a CMS managed PDF activation")
+        preparation = session.read_preparation(operation)
+        operation_data = {"operation": operation}
+        if preparation and session.current_identity() == preparation["previousCurrent"]:
+            session.cancel_recovery(operation_data)
+            return {"status": "cancelled", "releaseId": operation["releaseId"]}
+        session.complete_recovery(operation_data)
+        if config.get("siteBaseUrl"):
+            _verify_managed_pdf_serving(config, session.managed_pdf_state_value()["committed"])
+        session.clear_pending()
+        return {"status": "completed", "releaseId": operation["releaseId"]}
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"CMS managed PDF recovery refused: {error}") from error
+
+
+def _verify_managed_pdf_serving(config: dict[str, Any], committed: dict[str, Any]) -> None:
+    site = config["siteBaseUrl"].rstrip("/")
+    with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-probes-") as temporary:
+        pdf = Path(temporary) / "response.pdf"
+        for document in committed["active"]:
+            for route in [document["url"], *document["aliases"]]:
+                result = run(["/usr/bin/curl", "--silent", "--show-error", "--max-time", "15",
+                              "--max-filesize", str(10 * 1024 * 1024), "--output", str(pdf),
+                              "--write-out", "%{http_code} %{content_type}", site + quote(route, safe="/")],
+                             check=False, timeout=20)
+                if (result.returncode != 0 or result.stdout.split(";", 1)[0].strip() != "200 application/pdf"
+                        or not pdf.is_file() or sha256_file(pdf) != document["sha256"]):
+                    raise HostFailure(f"active managed PDF bytes are not served: {route}")
+                pdf.unlink()
+        for route in committed["retired"]:
+            result = run(["/usr/bin/curl", "--silent", "--show-error", "--max-time", "15", "--output", "/dev/null",
+                          "--write-out", "%{http_code}", site + quote(route, safe="/")], check=False, timeout=20)
+            if result.returncode != 0 or result.stdout.strip() not in ("404", "410"):
+                raise HostFailure(f"retired managed PDF remains accessible: {route}")
+
+
+def _read_cms_handoff(peer: socket.socket) -> tuple[dict[str, Any], int]:
+    descriptors = array.array("i")
+    payload, ancillary, flags, _ = peer.recvmsg(8193, socket.CMSG_SPACE(2 * descriptors.itemsize))
+    try:
+        for level, kind, value in ancillary:
+            if level != socket.SOL_SOCKET or kind != socket.SCM_RIGHTS:
+                raise HostFailure("CMS managed PDF activation received an unknown socket attachment")
+            descriptors.frombytes(value[:len(value) - (len(value) % descriptors.itemsize)])
+        if flags & socket.MSG_CTRUNC or len(descriptors) != 1:
+            raise HostFailure("CMS managed PDF activation must carry one publication lock descriptor")
+        while len(payload) <= 8192:
+            more = peer.recv(8193 - len(payload))
+            if not more:
+                break
+            payload += more
+        if not payload or len(payload) > 8192:
+            raise HostFailure("CMS managed PDF activation request has invalid size")
+        return json.loads(payload), descriptors.pop()
+    finally:
+        for fd in descriptors:
+            os.close(fd)
+
+
+def cms_publication_main(profile: str) -> int:
+    if sys.argv[1:] == ["serve"] and os.geteuid() == 0:
+        with socket.socket(fileno=0) as peer:
+            peer.settimeout(30)
+            try:
+                config = _root_config(_config_path_for_profile(profile), expected_profile=profile)
+                credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                _, uid, _ = struct.unpack("3i", credentials)
+                if uid != pwd.getpwnam(config["cmsUser"]).pw_uid:
+                    raise HostFailure("CMS managed PDF publication caller is not the configured CMS user")
+                request, lock_fd = _read_cms_handoff(peer)
+                try:
+                    with _destination_publication_lock(config, prelocked_fd=lock_fd):
+                        if _read_site_publication_marker(config) is not None:
+                            raise HostFailure("host publication must be recovered before CMS activation")
+                        result = _activate_cms_pdf_release(config, request)
+                finally:
+                    os.close(lock_fd)
+            except (OSError, ValueError, HostFailure) as error:
+                result = {"error": str(error)}
+            peer.sendall(json.dumps(result, sort_keys=True).encode("utf-8"))
+            return 0
+
+    try:
+        if len(sys.argv) != 1:
+            raise HostFailure("CMS managed PDF publication uses a fixed local socket")
+        request = sys.stdin.buffer.read(8193)
+        if not request or len(request) > 8192:
+            raise HostFailure("CMS managed PDF activation request has invalid size")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.settimeout(50 * 60)
+            peer.connect("/run/ikpk-cms-publication.sock")
+            credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            _, uid, _ = struct.unpack("3i", credentials)
+            if uid != 0:
+                raise HostFailure("CMS managed PDF publication socket is not root-owned")
+            sent = peer.sendmsg([request], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [3]))])
+            if sent < len(request):
+                peer.sendall(request[sent:])
+            peer.shutdown(socket.SHUT_WR)
+            with peer.makefile("rb") as response:
+                payload = response.read(8193)
+        if len(payload) > 8192:
+            raise HostFailure("CMS managed PDF publication response has invalid size")
+        result = json.loads(payload)
+        if "error" in result:
+            raise HostFailure(result["error"])
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (OSError, ValueError, HostFailure) as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 def _static_main_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):

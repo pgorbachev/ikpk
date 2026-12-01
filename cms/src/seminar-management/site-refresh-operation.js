@@ -153,7 +153,7 @@ export async function withPublicationLock(path, action, options = {}) {
       error.code = 'LOCK_BUSY';
       throw error;
     }
-    return await action();
+    return await action(fd);
   } finally { closeSync(fd); }
 }
 
@@ -674,15 +674,28 @@ export function installedCommit(_webRoot, envCommit) {
   return null;
 }
 
-export function publishTree(distDir, webRoot, releaseId, identity) {
+export function publishTree(distDir, webRoot, releaseId, identity, managed = false) {
   if (!releaseId || releaseId.includes('/') || releaseId.includes('..')) throw new Error('release-id');
   const declared = releaseIdentity(identity);
   if (!declared) throw new Error('release-identity');
-  const releaseDir = join(webRoot, 'releases', releaseId);
-  mkdirSync(join(webRoot, 'releases'), { recursive: true });
+  const releases = join(webRoot, managed ? '.cms-publication-candidates' : 'releases');
+  if (!managed) mkdirSync(releases, { recursive: true });
+  const releaseDir = join(releases, releaseId);
+  if (managed) mkdirSync(releaseDir, { mode: 0o700 });
   cpSync(distDir, releaseDir, { recursive: true });
   writeFileSync(join(releaseDir, 'release.json'), `${JSON.stringify(declared, null, 2)}\n`);
   return releaseDir;
+}
+
+export function handoffManagedRelease(lockFd, request, spawn = spawnSync) {
+  const result = spawn('/usr/local/sbin/ikpk-cms-publication', [], {
+    stdio: ['pipe', 'pipe', 'pipe', lockFd],
+    input: JSON.stringify(request), encoding: 'utf8', timeout: 50 * 60 * 1000,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(redact(result.stderr?.trim() || result.error?.message || 'Не удалось переключить релиз с опубликованными PDF.'));
+  }
+  return JSON.parse(result.stdout);
 }
 
 export async function verifyRelease({ url, expected, fetchImpl, host }) {

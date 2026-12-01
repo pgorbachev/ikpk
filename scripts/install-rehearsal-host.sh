@@ -341,6 +341,68 @@ PY
     echo 'rehearsal config validation failed; no operation is enabled' >&2
     exit 2
   fi
+  if [[ "$service_profile" != initial-prod && "$PREFIX" == /usr/local ]]; then
+    cms_user=$(python3 - "$CONFIG" <<'PY'
+import json, os, pwd, re, stat, sys
+from pathlib import Path
+with open(sys.argv[1], encoding="utf-8") as source:
+    config = json.load(source)
+user = config["cmsUser"]
+if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user) or config["staticReleaseRoot"] != "/var/www/ikpk/releases":
+    raise SystemExit("CMS publication handoff has an invalid configured site or user")
+account = pwd.getpwnam(user)
+database = Path(config["cmsDatabase"]).resolve(strict=True)
+for path in (Path("/var/www/ikpk/.cms-publication-candidates"), database.parent / "private-documents"):
+    if not os.path.lexists(path):
+        path.mkdir(mode=0o700)
+        os.chown(path, account.pw_uid, account.pw_gid)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
+        raise SystemExit("CMS publication private directory has unsafe identity or mode")
+print(user)
+PY
+    )
+    cat > "$SBIN/ikpk-cms-publication" <<EOF
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0, "$LIB")
+from rehearsal_host import cms_publication_main
+raise SystemExit(cms_publication_main("$service_profile"))
+EOF
+    chmod 0755 "$SBIN/ikpk-cms-publication"
+    cms_group=$(id -gn "$cms_user")
+    cat > "$systemd_dir/ikpk-cms-publication.socket" <<EOF
+[Unit]
+Description=IKPK managed PDF publication handoff
+
+[Socket]
+ListenStream=/run/ikpk-cms-publication.sock
+Accept=yes
+SocketUser=root
+SocketGroup=$cms_group
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+    cat > "$systemd_dir/ikpk-cms-publication@.service" <<EOF
+[Unit]
+Description=IKPK managed PDF publication handoff connection
+
+[Service]
+Type=exec
+ExecStart=$SBIN/ikpk-cms-publication serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=full
+EOF
+    chmod 0644 "$systemd_dir/ikpk-cms-publication.socket" "$systemd_dir/ikpk-cms-publication@.service"
+    systemctl daemon-reload
+    systemctl enable --now ikpk-cms-publication.socket
+  fi
   state_dir=$(python3 - "$CONFIG" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as source:

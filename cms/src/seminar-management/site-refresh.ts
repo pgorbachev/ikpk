@@ -7,6 +7,7 @@ import {
   childEnvironment,
   identityFromReleaseDir,
   hostPublicationStatus,
+  handoffManagedRelease,
   isPidAlive,
   launchPlan,
   mayRefresh,
@@ -302,10 +303,11 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
   const webRoot = process.env.IKPK_WEB_ROOT;
   const { state } = locations();
   try {
-    return await withPublicationLock(publicationLockPath(process.env), async () => {
+    return await withPublicationLock(publicationLockPath(process.env), async (lockFd) => {
       if (readHostPublication()) return { status: 'failed', message: MESSAGES.publicationBusy, switched: false };
       if (publicationTransportUnresolved(webRoot)) {
-        return { status: 'failed', message: MESSAGES.publicationBusy, switched: false };
+        try { handoffManagedRelease(lockFd, { recoverPending: true }); }
+        catch { return { status: 'failed', message: MESSAGES.publicationBusy, switched: false }; }
       }
       if (legacyRefreshLockExists(state)) return { status: 'running', message: MESSAGES.busy };
       const loaded = readStateFile(state);
@@ -453,7 +455,13 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
         },
         webRoot,
         readCurrentTarget: () => readlinkSync(join(webRoot, 'current')),
-        switchRelease: (releaseId, expected) => switchCurrent(webRoot, releaseId, expected),
+        switchRelease: (releaseId, expected) => {
+          if (existsSync(join(webRoot, 'current', '.ikpk-managed-pdfs.json'))) {
+            handoffManagedRelease(lockFd, { restoreReleaseId: releaseId, expectedCurrent: expected });
+          } else {
+            switchCurrent(webRoot, releaseId, expected);
+          }
+        },
         identityOf: (releaseId) => {
           try {
             const target = normalizeReleaseTarget(`releases/${releaseId}`, webRoot, true);

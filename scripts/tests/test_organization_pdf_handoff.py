@@ -1,10 +1,13 @@
+import array
 import getpass
 import hashlib
 import json
 import os
+import socket
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.lib import rehearsal_host
 
@@ -84,6 +87,42 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         self.assertEqual((self.current / active).read_bytes(), expected)
         self.assertFalse((self.current / retired).exists())
         self.assertIn('/' + retired, session.managed_pdf_state_value()['committed']['retired'])
+
+    def test_failed_http_after_switch_is_recovered_without_reopening_a_retired_url(self):
+        first, retired, _ = self.candidate(105)
+        self.switch(first, 'releases/legacy-static')
+        second, active, expected = self.candidate(106)
+        self.config['siteBaseUrl'] = 'https://example.invalid'
+        with patch.object(rehearsal_host, '_verify_managed_pdf_serving', side_effect=rehearsal_host.HostFailure('probe failed')):
+            with self.assertRaisesRegex(rehearsal_host.HostFailure, 'probe failed'):
+                self.switch(second, f'releases/{first.name}')
+        self.assertEqual(self.current.resolve(), self.release_root / second.name)
+        self.assertFalse((self.current / retired).exists())
+        with patch.object(rehearsal_host, '_verify_managed_pdf_serving') as probe:
+            self.assertEqual(rehearsal_host._activate_cms_pdf_release(self.config, {'recoverPending': True}),
+                             {'status': 'completed', 'releaseId': second.name})
+            probe.assert_called_once()
+        self.assertEqual((self.current / active).read_bytes(), expected)
+        self.assertFalse((self.current / retired).exists())
+
+    def test_socket_transfers_the_same_lock_file_and_bounded_json(self):
+        lock = self.root / '.publication.lock'
+        lock.touch(mode=0o600)
+        original_fd = os.open(lock, os.O_RDWR)
+        try:
+            client, server = socket.socketpair()
+            with client, server:
+                client.sendmsg([b'{"recoverPending":true}'],
+                               [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [original_fd]))])
+                client.shutdown(socket.SHUT_WR)
+                request, received = rehearsal_host._read_cms_handoff(server)
+                try:
+                    self.assertEqual(request, {'recoverPending': True})
+                    self.assertEqual(os.fstat(received).st_ino, os.fstat(original_fd).st_ino)
+                finally:
+                    os.close(received)
+        finally:
+            os.close(original_fd)
 
 
 if __name__ == '__main__':

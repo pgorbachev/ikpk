@@ -1,10 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   childEnvironment,
+  handoffManagedRelease,
   historicalRegistryEnvironment,
   installedCommit,
   publicationLockPath,
@@ -112,7 +114,7 @@ export async function executeRefresh({ registryReader = historicalRegistryEnviro
   const workspace = process.env.IKPK_BUILD_WORKSPACE;
   const webRoot = process.env.IKPK_WEB_ROOT;
   if (!webRoot || !isAbsolute(webRoot)) throw new Error('site root is invalid');
-  return withPublicationLock(publicationLockPath(process.env), async () => {
+  return withPublicationLock(publicationLockPath(process.env), async (lockFd) => {
     for (const name of ['.publication-pending.json', '.publication-preparation.json']) {
       try { lstatSync(join(webRoot, name)); throw new Error('host publication remains unresolved'); }
       catch (error) { if (error?.code !== 'ENOENT') throw error; }
@@ -128,15 +130,16 @@ export async function executeRefresh({ registryReader = historicalRegistryEnviro
     const intent = { ...loaded.record };
     delete intent.refreshOperationToken;
     writeState({ ...intent, pid: process.pid, workerPid: process.pid });
-    return executeRefreshUnderLock(workspace, webRoot, registryReader);
+    return executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd);
   }, { wait: true });
 }
 
-async function executeRefreshUnderLock(workspace, webRoot, registryReader) {
+async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd) {
   let result;
   let buildOutputName = null;
   let historicalRegistry;
   let registrationConfirmation;
+  let managedCandidate;
   const web = join(workspace, 'web');
   const snapshotDir = join(web, '.snapshot');
   const readSnapshot = () => readFileSync(join(snapshotDir, 'snapshot.json'));
@@ -208,7 +211,7 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader) {
         );
       },
       reuseDerivatives: () => reuseDerivatives(workspace, process.env.IKPK_MEDIA_CACHE),
-      build: () => {
+      build: async () => {
         const staging194 = process.env.IKPK_CAPTURE_PROFILE === 'staging194';
         const production = process.env.INITIAL_PROD_PROFILE === '1';
         try {
@@ -245,13 +248,25 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader) {
         const releaseId = `content-${Date.now()}`;
         const output = staging194 ? 'dist-demo193' : 'dist';
         buildOutputName = output;
-        const releaseDir = publishTree(join(web, output), webRoot, releaseId, identity);
+        const dist = join(web, output);
+        const managed = existsSync(join(dist, '.ikpk-managed-pdfs.json'));
+        if (!managed && existsSync(join(webRoot, 'current', '.ikpk-managed-pdfs.json'))) {
+          return { ok: false, detail: 'В кандидате отсутствуют опубликованные версии PDF.' };
+        }
+        const releaseDir = publishTree(dist, webRoot, releaseId, identity, managed);
         if (staging194) {
           const checked = checkRegistration('check', releaseDir, snapshotSha, buildNow);
           if (!checked.ok) return checked;
           const digest = checked.stdout?.trim() ?? '';
           if (!/^[a-f0-9]{64}$/.test(digest)) return { ok: false, detail: 'registration check returned no tree digest' };
           registrationConfirmation = { releaseDir, snapshotSha, buildNow, digest };
+        }
+        if (managed) {
+          const { digestTree } = await import(pathToFileURL(join(workspace, 'scripts', 'publication-launcher.mjs')).href);
+          const paths = readdirSync(releaseDir, { recursive: true, withFileTypes: true });
+          const names = paths.filter((entry) => !entry.isDirectory())
+            .map((entry) => relative(releaseDir, join(entry.parentPath, entry.name)));
+          managedCandidate = { releaseDir, treeDigest: registrationConfirmation?.digest ?? await digestTree(releaseDir, names) };
         }
         return { ok: true, releaseId, identity };
       },
@@ -261,7 +276,9 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader) {
         ? checkRegistration('confirm', registrationConfirmation.releaseDir, registrationConfirmation.snapshotSha,
           registrationConfirmation.buildNow, registrationConfirmation.digest)
         : { ok: true },
-      switchRelease: (releaseId, expectedPrevious) => switchCurrent(webRoot, releaseId, expectedPrevious),
+      switchRelease: (releaseId, expectedPrevious) => managedCandidate
+        ? handoffManagedRelease(lockFd, { releaseId, expectedCurrent: expectedPrevious, treeDigest: managedCandidate.treeDigest })
+        : switchCurrent(webRoot, releaseId, expectedPrevious),
       verify: (expected) =>
         verifyRelease({
           url: process.env.IKPK_VERIFY_URL,
@@ -272,6 +289,7 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader) {
   });
   if (result?.status === 'succeeded' && buildOutputName) {
     try {
+      if (managedCandidate) rmSync(managedCandidate.releaseDir, { recursive: true, force: true });
       removeBuiltOutput(workspace, buildOutputName);
       removeBuiltOutput(workspace, 'dist-snapshot');
       writeCleanupState(result.releaseId, { buildArtifactsCleanupPending: false });

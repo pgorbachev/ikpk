@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Strapi's dynamically registered admin routes are not typed. */
 import { createReadStream } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { UPLOAD_SIZE_LIMIT_BYTES } from '../../../config/plugins';
 import { PrivatePdfInputError, removePrivatePdf, storePrivatePdf } from './private-files';
 
@@ -8,7 +8,15 @@ const DOCUMENT_UID = 'api::site-document.site-document';
 const VERSION_UID = 'api::site-document-version.site-document-version';
 const EDITOR_ROLES = new Set(['strapi-editor', 'content-admin', 'strapi-super-admin']);
 const PURPOSES = new Set(['payment_offer_signed', 'organization_offer_unsigned', 'general']);
-const ROOT = () => process.env.IKPK_PRIVATE_DOCUMENTS_ROOT ?? '';
+function privateRoot(strapi: any): string {
+  const filename = strapi.config.get('database.connection.connection.filename');
+  const directory = process.env.IKPK_PRIVATE_DOCUMENTS_ROOT ||
+    (typeof filename === 'string' && isAbsolute(filename) ? join(dirname(filename), 'private-documents') : '');
+  const publicDir = strapi.dirs?.static?.public;
+  if (!directory || !isAbsolute(directory) || typeof publicDir !== 'string') return '';
+  const fromPublic = relative(publicDir, directory);
+  return fromPublic === '..' || fromPublic.startsWith('../') ? directory : '';
+}
 
 type Row = Record<string, any>;
 
@@ -118,12 +126,12 @@ export function registerSiteDocumentsAdmin(strapi: any) {
         || Number(upload.size) > UPLOAD_SIZE_LIMIT_BYTES) {
       return ctx.badRequest('Загрузите один PDF-файл допустимого размера.');
     }
-    const privateRoot = ROOT();
-    if (!privateRoot) return ctx.internalServerError('Не настроено приватное хранилище документов.');
+    const vault = privateRoot(strapi);
+    if (!vault) return ctx.internalServerError('Не настроено приватное хранилище документов.');
 
     let stored: Awaited<ReturnType<typeof storePrivatePdf>> | undefined;
     try {
-      stored = await storePrivatePdf({ directory: privateRoot, source: createReadStream(upload.filepath), maxBytes: UPLOAD_SIZE_LIMIT_BYTES });
+      stored = await storePrivatePdf({ directory: vault, source: createReadStream(upload.filepath), maxBytes: UPLOAD_SIZE_LIMIT_BYTES });
     } catch (error) {
       if (error instanceof PrivatePdfInputError) return ctx.badRequest('Файл должен быть непустым PDF допустимого размера.');
       throw error;
@@ -148,7 +156,7 @@ export function registerSiteDocumentsAdmin(strapi: any) {
     } catch (error) {
       if (stored) {
         try {
-          await removePrivatePdf(privateRoot, stored.storageKey);
+          await removePrivatePdf(vault, stored.storageKey);
         } catch (cleanupError) {
           strapi.log.error('Не удалось удалить незарегистрированный приватный PDF после ошибки записи метаданных.', cleanupError);
         }

@@ -845,38 +845,52 @@ class PublicationSession:
         os.mkdir(temporary, 0o700)
         directories = [temporary]
         try:
-            def copy_directory(src, dst):
-                with os.scandir(src) as entries:
+            def copy_directory(source_fd, dst):
+                with os.scandir(source_fd) as entries:
                     for entry in entries:
-                        source_path = entry.path
                         target_path = os.path.join(dst, entry.name)
                         info = entry.stat(follow_symlinks=False)
                         require(not stat.S_ISLNK(info.st_mode), "symlink in managed PDF seal source")
                         if stat.S_ISDIR(info.st_mode):
-                            os.mkdir(target_path, 0o755)
-                            directories.append(target_path)
-                            copy_directory(source_path, target_path)
+                            child_fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                               dir_fd=source_fd)
+                            try:
+                                opened = os.fstat(child_fd)
+                                require((opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino),
+                                        "managed PDF source directory changed while sealing")
+                                os.mkdir(target_path, 0o755)
+                                directories.append(target_path)
+                                copy_directory(child_fd, target_path)
+                            finally:
+                                os.close(child_fd)
                         else:
                             require(stat.S_ISREG(info.st_mode), "invalid managed PDF seal source member")
-                            src_fd = os.open(source_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                            dst_fd = os.open(target_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-                            with os.fdopen(src_fd, "rb") as inp, os.fdopen(dst_fd, "wb") as out:
+                            src_fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                             dir_fd=source_fd)
+                            with os.fdopen(src_fd, "rb") as inp:
                                 before = os.fstat(inp.fileno())
-                                require(stat.S_ISREG(before.st_mode) and before.st_size == info.st_size,
+                                require(stat.S_ISREG(before.st_mode)
+                                        and (before.st_dev, before.st_ino, before.st_size)
+                                        == (info.st_dev, info.st_ino, info.st_size),
                                         "managed PDF source changed while sealing")
-                                shutil.copyfileobj(inp, out, 1024 * 1024)
-                                out.flush()
-                                os.fsync(out.fileno())
+                                dst_fd = os.open(target_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                                with os.fdopen(dst_fd, "wb") as out:
+                                    shutil.copyfileobj(inp, out, 1024 * 1024)
+                                    out.flush()
+                                    os.fsync(out.fileno())
                                 after = os.fstat(inp.fileno())
                                 require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
                                         == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
                                         "managed PDF source changed while sealing")
-            copy_directory(source, temporary)
+            source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                copy_directory(source_fd, temporary)
+            finally:
+                os.close(source_fd)
             for directory in sorted(directories, key=len, reverse=True):
                 os.chmod(directory, 0o755)
                 sync_dir(directory)
             require(tree_digest(temporary) == expected, "sealed release digest mismatch")
-            require(tree_digest(source) == expected, "candidate changed while sealing")
             require(not os.path.lexists(target), "managed PDF seal path already exists")
             os.rename(temporary, target)
             sync_dir(self.managed_pdf_seals)

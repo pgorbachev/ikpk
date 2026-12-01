@@ -246,6 +246,7 @@ export class ProvisionTarget {
     this.write('/repo/cms/src/.gitkeep', '');
     this.write('/repo/cms/scripts/capture-staging194.py', readFileSync(join(REPO_ROOT, 'cms/scripts/capture-staging194.py'), 'utf8'));
     this.write('/repo/scripts/lib/private_document_files.py', readFileSync(join(REPO_ROOT, 'scripts/lib/private_document_files.py'), 'utf8'));
+    this.write('/repo/scripts/publication-launcher.mjs', readFileSync(join(REPO_ROOT, 'scripts/publication-launcher.mjs'), 'utf8'));
     this.write('/repo/fixtures/content-snapshot/collapsible_panels.json', '{}\n');
     this.write('/repo/fixtures/content-snapshot/url_map.csv', 'from,to\n');
     this.write('/var/lib/ikpk-site-build/web/node_modules/astro/package.json', '{}\n');
@@ -255,7 +256,7 @@ export class ProvisionTarget {
       'git init -b main /repo >/dev/null && git -C /repo config user.email fixture@example.com && ' +
         'git -C /repo config user.name fixture && git -C /repo add web media-originals cms fixtures ' +
         'scripts/lib/seal-staging193-capture.mjs scripts/lib/staging193-capture-bundle.mjs ' +
-        'scripts/lib/server-capture-sqlite.mjs scripts/lib/private_document_files.py && git -C /repo commit -m fixture >/dev/null',
+        'scripts/lib/server-capture-sqlite.mjs scripts/lib/private_document_files.py scripts/publication-launcher.mjs && git -C /repo commit -m fixture >/dev/null',
     );
   }
 
