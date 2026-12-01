@@ -1,5 +1,5 @@
 // @ts-check
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
@@ -7,6 +7,7 @@ import sitemap from '@astrojs/sitemap';
 import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
 import { getTeachers, teacherPageHref } from './src/lib/data.ts';
+import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
 const demoProfile = String(process.env.DEMO_PROFILE ?? '').trim();
@@ -78,17 +79,23 @@ const isHiddenCanonicalTeacher = (page) => {
 // из public/ в вывод и остаётся недостижимым — гейт «PDF без ссылки» это
 // краснит. На стенде и в preview форма есть, файл остаётся.
 /** @param {{ dir: URL }} options */
-function dropStampedOffer(options) {
+function preparePdfRelease(options) {
   const role = String(process.env.PAYMENT_ROLE ?? '').trim();
-  if (role !== '' && role !== 'ci') return;
-  rmSync(join(fileURLToPath(options.dir), 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
+  const paymentEnabled = role !== '' && role !== 'ci';
+  const dist = fileURLToPath(options.dir);
+  const snapshotPath = [process.env.CONTENT_SNAPSHOT_DIR, join(webRoot, '.snapshot'), join(webRoot, '..', 'fixtures', 'content-snapshot')]
+    .map((directory) => directory && join(directory, 'snapshot.json'))
+    .find((file) => file && existsSync(file));
+  if (!snapshotPath) throw new Error('PDF release requires a content snapshot');
+  if (publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, siteUrl: new URL(demoProfile || demoOutput ? demoSite : 'https://ikpk.su') })) return;
+  if (!paymentEnabled) rmSync(join(dist, 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
 }
 
-function omitStampedOfferWithoutPaymentForm() {
+function preparePdfReleaseIntegration() {
   return {
-    name: 'omit-stamped-offer-without-payment-form',
+    name: 'prepare-pdf-release',
     hooks: {
-      'astro:build:done': dropStampedOffer,
+      'astro:build:done': preparePdfRelease,
     },
   };
 }
@@ -109,7 +116,7 @@ const isNoindexFlatDetail = (page) => /\/(instituty|programmy|seminary|specialis
 export default defineConfig({
   site: demoProfile === 'demo193' || demoOutput ? demoSite : 'https://ikpk.su',
   integrations: [
-    omitStampedOfferWithoutPaymentForm(),
+    preparePdfReleaseIntegration(),
     sitemap({
       // Вне карты сайта:
       // - /preview/* — noindex-черновики вариантов;
