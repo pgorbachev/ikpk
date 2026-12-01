@@ -1594,6 +1594,9 @@ describe('редактируемое содержимое организации
       const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir });
 
       expect(run.status, `опубликованный снимок не собран:\n${run.output}`).toBe(0);
+      const pageQuery = new URLSearchParams(cms.requests.find((request) => request.endpoint === 'pages')!.query.slice(1));
+      expect(pageQuery.get('populate[organization_sections][populate][details]')).toBe('true');
+      expect(pageQuery.get('populate[organization_sections][populate][programs]')).toBe('true');
 
       const types = typesOf(readSnapshot(dir));
       const capturedPages = types.static_pages!;
@@ -1628,6 +1631,35 @@ describe('редактируемое содержимое организации
       });
       expect(types.teachers!.find((teacher) => teacher.legacy_id === 'teach-001'))
         .toMatchObject({ hidden_from_listings: true });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('refuses a configured section when deep nested detail fields were not returned', async () => {
+    const source = dataset();
+    const organization = source.pages!.records.find((page) => page.slug === 'page-002')!;
+    Object.assign(organization, {
+      slug: organizationSlug,
+      legacy_id: organizationSlug,
+      title: 'Сведения об организации',
+      body: '<p>Вступительный текст страницы сведений.</p>',
+      organization_sections: [{
+        anchor: 'about',
+        legacy_anchor: 'section-1',
+        title: 'Основные сведения',
+        visible: true,
+        kind: 'basic',
+        body: '<p>Текст раздела сведений.</p>',
+        programs: [],
+      }],
+    });
+
+    const cms = await stub({ pages: { records: source.pages!.records } });
+    const dir = outDir();
+    try {
+      const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir });
+      expect(run.status, run.output).toBe(1);
+      expect(run.output).toMatch(/organization_sections\[0\]\.details is missing/);
+      expect(existsSync(join(dir, 'snapshot.json'))).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

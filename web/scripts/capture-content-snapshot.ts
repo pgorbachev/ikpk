@@ -369,14 +369,31 @@ function mapRecord(type: string, record: Record<string, unknown>): Record<string
       if (hasValue(source.documents)) {
         throw new Error(`Page ${String(record.slug)} has managed organization documents; private-file projection is not supported`);
       }
-      const details = Array.isArray(source.details) ? source.details.map((detail) => {
+      for (const field of ['details', 'programs'] as const) {
+        if (!Object.hasOwn(source, field)) {
+          throw new Error(`organization_sections[${index}].${field} is missing; deep populate is required, refusing an incomplete snapshot`);
+        }
+        if (source[field] !== null && !Array.isArray(source[field])) {
+          throw new Error(`organization_sections[${index}].${field} must be an explicit array or null`);
+        }
+      }
+      const details = Array.isArray(source.details) ? source.details.map((detail, rowIndex) => {
         if (!detail || typeof detail !== 'object' || Array.isArray(detail)) throw new Error(`organization detail must be an object (${recordKey(record)})`);
         const row = detail as Record<string, unknown>;
+        if (typeof row.label !== 'string' || typeof row.value !== 'string' ||
+            (row.phone_source != null && !['center', 'center_and_manager'].includes(String(row.phone_source)))) {
+          throw new Error(`organization detail ${rowIndex} has an invalid shape (${recordKey(record)})`);
+        }
         return { label: row.label, value: row.value, phone_source: row.phone_source ?? null };
       }) : [];
-      const programs = Array.isArray(source.programs) ? source.programs.map((program) => {
+      const programs = Array.isArray(source.programs) ? source.programs.map((program, rowIndex) => {
         if (!program || typeof program !== 'object' || Array.isArray(program)) throw new Error(`organization program must be an object (${recordKey(record)})`);
         const row = program as Record<string, unknown>;
+        if (typeof row.name !== 'string' ||
+            (row.duration != null && typeof row.duration !== 'string') ||
+            (row.format != null && typeof row.format !== 'string')) {
+          throw new Error(`organization program ${rowIndex} has an invalid shape (${recordKey(record)})`);
+        }
         return { name: row.name, duration: row.duration ?? null, format: row.format ?? null };
       }) : [];
       return {
@@ -464,6 +481,8 @@ async function fetchAllPages(endpoint: string): Promise<Record<string, unknown>[
     assertWithinBudget(`${endpoint}, страница ${page}`);
     const populate = endpoint === 'seminars'
       ? 'populate[seo][populate][og_image]=true&populate[image]=true&populate[course_group]=true&populate[teachers]=true&populate[documents][populate][registry]=true&populate[training_registries]=true&populate[nmo]=true'
+      : endpoint === 'pages'
+        ? 'populate[seo][populate][og_image]=true&populate[organization_sections][populate][details]=true&populate[organization_sections][populate][programs]=true&populate[organization_sections][populate][documents]=true&populate[privacy_previous_edition]=true'
       : endpoint === 'course-groups'
         ? 'populate[seo][populate][og_image]=true&populate[image]=true&populate[institute]=true'
       : endpoint === 'articles'
