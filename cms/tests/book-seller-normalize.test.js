@@ -55,6 +55,7 @@ test('moves the exact Books marker per version, leaves missing staging tax ids b
 
   const cooperation = pages(db, 'sotrudnichestvo-s-nami');
   assert.ok(cooperation.every((row) => !row.body.includes('cooperation_literatureCompanyInfo__')));
+  assert.ok(cooperation.every((row) => row.body.includes('Официальный дистрибьютор издательского дома')));
   assert.ok(cooperation.every((row) => row.body.includes('Приобретение литературы') || row.body.includes('Черновая редакция')));
   assert.ok(cooperation.every((row) => row.body.includes('Описание издательства') || row.body.includes('Черновой текст')));
   assert.equal(cooperation[0].seller_name, 'ИП Пилявский Д.С.');

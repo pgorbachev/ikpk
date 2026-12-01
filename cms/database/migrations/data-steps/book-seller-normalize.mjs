@@ -44,9 +44,10 @@ function recognizedCooperationCompanyInfo(body) {
     /<div\b(?=[^>]*class=(['"])[^'"]*\bcooperation_literatureCompanyInfo__[A-Za-z0-9_-]+[^'"]*\1)[^>]*>([\s\S]*?)<\/div>/gi,
     (block, _quote, inner) => {
       const text = normalizeText(inner);
-      if (!/^ИП\s+[\p{L}-]+(?:\s*[\p{Lu}]\.){1,2}\s+Официальный дистрибьютор издательского дома\s+["«]ИКПК["»]\s+ИНН\s+\d{10,12}\s*\|\s*ОГРНИП\s+\d{15}$/u.test(text)) return block;
+      const match = text.match(/^ИП\s+[\p{L}-]+(?:\s*[\p{Lu}]\.){1,2}\s+(Официальный дистрибьютор издательского дома\s+["«]ИКПК["»])\s+ИНН\s+\d{10,12}\s*\|\s*ОГРНИП\s+\d{15}$/u);
+      if (!match) return block;
       matches += 1;
-      return '';
+      return `<p>${match[1]}</p>`;
     },
   );
   return matches === 1 ? { body: cleaned, removed: true } : { body: String(body ?? ''), removed: false };
@@ -102,6 +103,11 @@ export function apply(db, { admittedOrganizationSeed, sellerTuple = null, onAppl
       const name = existingName || marker?.name || null;
       return [row.id, { marker, name, markerMatches: !marker || marker.name === name }];
     }));
+    const publishedState = bookState.get(publishedBooks.id);
+    if (/Продавец книг\s*[-–—]/iu.test(normalizeText(publishedBooks.body))
+        && (!publishedState.marker || !publishedState.markerMatches)) {
+      throw new Error('Cannot normalize book seller: published Books seller is ambiguous or conflicts with its existing field');
+    }
     const expectedTupleNameFound = !tuple || books.some((row) => {
       const state = bookState.get(row.id);
       return state.markerMatches && state.name === tuple.seller_name;
@@ -138,7 +144,6 @@ export function apply(db, { admittedOrganizationSeed, sellerTuple = null, onAppl
       };
     });
 
-    const publishedState = bookState.get(publishedBooks.id);
     const sharedSellerConfigured = Boolean(publishedState.name && publishedState.markerMatches);
     const cooperationResults = cooperation.map((row) => {
       const result = sharedSellerConfigured
