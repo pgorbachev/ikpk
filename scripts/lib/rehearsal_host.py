@@ -2811,7 +2811,7 @@ def _assert_static_main_automatic_rollback_pdf_compatible(config: dict[str, Any]
 
 
 def _assert_paired_managed_pdf_release_protected(config: dict[str, Any], candidate: Path,
-                                                 digest: str) -> None:
+                                                 digest: str, *, legacy_parents: bool = False) -> None:
     """Require a static release to be immutable to CMS before it seeds PDF history."""
     release_root = Path(config["staticReleaseRoot"])
     try:
@@ -2822,10 +2822,10 @@ def _assert_paired_managed_pdf_release_protected(config: dict[str, Any], candida
         owner = os.geteuid()
         if (publication_root.resolve(strict=True) != publication_root
                 or not stat.S_ISDIR(publication_root_info.st_mode) or publication_root_info.st_uid != owner
-                or stat.S_IMODE(publication_root_info.st_mode) & 0o022
+                or (not legacy_parents and publication_root_info.st_mode & 0o022)
                 or release_root.resolve(strict=True) != release_root or candidate.resolve(strict=True) != candidate
                 or not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != owner
-                or stat.S_IMODE(root_info.st_mode) & 0o022
+                or (not legacy_parents and root_info.st_mode & 0o022)
                 or not stat.S_ISDIR(candidate_info.st_mode) or candidate_info.st_uid != owner
                 or stat.S_IMODE(candidate_info.st_mode) & 0o022
                 or candidate.parent != release_root):
@@ -2842,6 +2842,83 @@ def _assert_paired_managed_pdf_release_protected(config: dict[str, Any], candida
             raise HostFailure("paired managed PDF candidate changed during protection checks")
     except OSError as error:
         raise HostFailure("paired managed PDF candidate could not be protected") from error
+
+
+def _paired_pdf_directory_modes(config: dict[str, Any]) -> list[dict[str, int]]:
+    releases = Path(config["staticReleaseRoot"])
+    modes = []
+    for path in (releases.parent, releases):
+        info = path.lstat()
+        if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise HostFailure("paired PDF publication directories are not controlled by the host helper")
+        modes.append({"device": info.st_dev, "inode": info.st_ino, "mode": stat.S_IMODE(info.st_mode)})
+    return modes
+
+
+def _set_paired_pdf_directory_modes(config: dict[str, Any], modes: list[dict[str, int]], *, restore: bool) -> None:
+    releases = Path(config["staticReleaseRoot"])
+    if len(modes) != 2:
+        raise HostFailure("paired PDF publication directory evidence is invalid")
+    for path, saved in zip((releases.parent, releases), modes):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            current = os.fstat(fd)
+            original = saved["mode"]
+            protected = original & ~0o022
+            if ((current.st_dev, current.st_ino) != (saved["device"], saved["inode"])
+                    or current.st_uid != os.geteuid()
+                    or stat.S_IMODE(current.st_mode) not in (original, protected)):
+                raise HostFailure("paired PDF publication directory identity changed")
+            os.fchmod(fd, original if restore else protected)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _paired_pdf_directory_record(state: RehearsalState, operation_id: str) -> Optional[dict]:
+    return next((row for row in state._operation_rows(operation_id)
+                 if row.get("record") == "paired-pdf-directory-protection"), None)
+
+
+def _prepare_paired_pdf_directories(config: dict[str, Any], state: RehearsalState,
+                                     operation_id: str, candidate: Path, digest: str) -> None:
+    if config.get("profile") not in ("staging194", "production-paired"):
+        return
+    session = _static_main_managed_pdf_session(config)
+    if session.managed_pdf_manifest(str(candidate)) is None:
+        return
+    evidence = _paired_pdf_directory_record(state, operation_id)
+    if evidence is not None:
+        if evidence.get("candidateDigest") != digest:
+            raise HostFailure("paired PDF directory transition names a different candidate")
+        _set_paired_pdf_directory_modes(config, evidence["directories"], restore=False)
+        return
+    modes = _paired_pdf_directory_modes(config)
+    if not any(item["mode"] & 0o022 for item in modes):
+        return
+    _assert_paired_managed_pdf_release_protected(config, candidate, digest, legacy_parents=True)
+    _validate_managed_payment_tree(session, candidate)
+    history = session.managed_pdf_state_value()
+    if history is not None and (history["committed"]["generation"] != 0 or history["intent"] is not None):
+        raise HostFailure("existing managed PDF history has unexpectedly writable publication directories")
+    state._append({"version": 1, "record": "paired-pdf-directory-protection", "operationKind": "paired",
+                   "operationId": operation_id, "candidateDigest": digest, "directories": modes})
+    _set_paired_pdf_directory_modes(config, modes, restore=False)
+
+
+def _restore_paired_pdf_directories(config: dict[str, Any], state: RehearsalState,
+                                     operation_id: str, active: Path) -> None:
+    evidence = _paired_pdf_directory_record(state, operation_id)
+    if evidence is None:
+        return
+    session = _static_main_managed_pdf_session(config)
+    if session.managed_pdf_manifest(str(active)) is not None:
+        return
+    history = session.managed_pdf_state_value()
+    if (history is not None and (history["committed"]["generation"] != 0 or history["intent"] is not None)
+            or _current_target(Path(config["currentStatic"])) != active):
+        raise HostFailure("cannot restore legacy publication directories after managed PDF activation")
+    _set_paired_pdf_directory_modes(config, evidence["directories"], restore=True)
 
 
 def _paired_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, reconcile: bool = True):
@@ -9024,6 +9101,7 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
         already_switched = _current_target(Path(config["currentStatic"])) == release.resolve(strict=True)
     except HostFailure:
         already_switched = False
+    _prepare_paired_pdf_directories(config, state, op, release, digest)
     pdf_session, managed_admission = _admit_paired_managed_pdf_candidate(
         config, release, digest, reconcile=not (already_switched and prior_switch_intent is not None))
     if managed_admission and managed_admission.get("managed"):
@@ -9278,6 +9356,7 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
             raise HostFailure("restored static pointer does not identify the recorded old bytes")
         if config.get("profile") in ("staging194", "production-paired"):
             _finish_paired_managed_pdf_commit(config, old_static, old_pair["staticTreeSha256"])
+            _restore_paired_pdf_directories(config, state, operation_id, old_static)
         if config.get("profile") == "production-paired":
             previous_environment = old_pair.get("cmsSourceEnvironment")
             if not isinstance(previous_environment, dict) or set(previous_environment) != set(PAIRED_CMS_ENV_KEYS):
