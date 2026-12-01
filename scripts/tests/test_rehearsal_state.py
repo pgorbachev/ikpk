@@ -150,7 +150,7 @@ class RehearsalStateTests(unittest.TestCase):
                 {"version": 1, "record": "organization-seed-admitted", "operationId": "paired-complete",
                  "sourceSha": SOURCE_SHA, "seedSha256": "a" * 64},
                 {"version": 1, "record": "paired-pdf-directory-protection", "operationKind": "paired",
-                 "operationId": "paired-complete", "sourceSha": SOURCE_SHA, "candidateDigest": "b" * 64,
+                 "operationId": "paired-complete", "candidateDigest": "b" * 64,
                  "directories": [{"device": 1, "inode": 2, "mode": 0o775},
                                  {"device": 1, "inode": 3, "mode": 0o775}]},
                 {"version": 1, "record": "paired-static-switch-intent", "operationKind": "paired",
@@ -163,6 +163,10 @@ class RehearsalStateTests(unittest.TestCase):
                  "retiredManagedPdfRoutes": ["/media/uploads/old.pdf"]},
                 {"version": 1, "record": "new-bundle", "operationId": "paired-complete",
                  "sourceSha": SOURCE_SHA, "newPair": new_pair},
+                {"version": 1, "record": "paired-static-switched", "operationKind": "paired",
+                 "operationId": "paired-complete", "sourceSha": SOURCE_SHA,
+                 "candidateStaticPath": "/releases/candidate", "staticTreeSha256": "b" * 64,
+                 "retiredManagedPdfRoutes": ["/media/uploads/old.pdf"]},
                 {"version": 1, "record": "committed", "operationId": "paired-complete",
                  "sourceSha": SOURCE_SHA}]
 
@@ -171,6 +175,37 @@ class RehearsalStateTests(unittest.TestCase):
         bad_kind[2]["operationKind"] = "static-main"
         with self.assertRaisesRegex(ValueError, "paired operation kind"):
             validate_journal_history(bad_kind)
+        no_bundle = rows[:5] + rows[6:]
+        with self.assertRaisesRegex(ValueError, "invalid paired sequence"):
+            validate_journal_history(no_bundle)
+
+    def test_paired_recovery_tail_after_switch_intent_and_switched_retry_is_valid(self):
+        op = "paired-recovery-tail"
+        rows = [
+            {"version": 1, "record": "start", "operationId": op, "sourceSha": SOURCE_SHA,
+             "oldPair": {"cmsPath": "/releases/old-cms", "staticPath": "/releases/old-static",
+                         "staticTreeSha256": "5" * 64}},
+            {"version": 1, "record": "paired-static-switch-intent", "operationKind": "paired",
+             "operationId": op, "sourceSha": SOURCE_SHA,
+             "candidateStaticPath": "/releases/candidate", "staticTreeSha256": "b" * 64,
+             "retiredManagedPdfRoutes": ["/media/uploads/old.pdf"]},
+            {"version": 1, "record": "paired-static-switched", "operationKind": "paired",
+             "operationId": op, "sourceSha": SOURCE_SHA,
+             "candidateStaticPath": "/releases/candidate", "staticTreeSha256": "b" * 64,
+             "retiredManagedPdfRoutes": ["/media/uploads/old.pdf"]},
+            {"version": 1, "record": "paired-static-switched", "operationKind": "paired",
+             "operationId": op, "sourceSha": SOURCE_SHA,
+             "candidateStaticPath": "/releases/candidate", "staticTreeSha256": "b" * 64,
+             "retiredManagedPdfRoutes": ["/media/uploads/old.pdf"]},
+            {"version": 1, "record": "historical-cohort-baseline", "operationId": op,
+             "sourceSha": SOURCE_SHA, "previousManifest": None},
+            {"version": 1, "record": "historical-cohort-restored", "operationId": op,
+             "sourceSha": SOURCE_SHA, "manifest": None, "databaseSha256": "d" * 64,
+             "database": {"device": 1, "inode": 2, "path": "/var/lib/cms.sqlite"}},
+            {"version": 1, "record": "recovered", "operationId": op, "sourceSha": SOURCE_SHA},
+        ]
+
+        self.assertEqual(validate_journal_history(rows), {"/releases/old-cms", "/releases/old-static"})
 
     def test_unknown_journal_phase_stays_fail_closed(self):
         self.state.begin("unknown-phase", SOURCE_SHA, OLD_PAIR)
