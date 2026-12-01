@@ -31,6 +31,7 @@ const ARTICLE_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::
 const SEO_COMPONENT_CONFIG_KEY = 'plugin_content_manager_configuration_components::shared.seo';
 const COURSE_GROUP_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::course-group.course-group';
 const INSTITUTE_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::institute.institute';
+const TEACHER_CONFIG_KEY = 'plugin_content_manager_configuration_content_types::api::teacher.teacher';
 const CORE_STORE_KEYS = new Set([
   PAGE_CONFIG_KEY,
   'plugin_content_manager_configuration_content_types::api::promotion.promotion',
@@ -38,8 +39,14 @@ const CORE_STORE_KEYS = new Set([
   'plugin_content_manager_configuration_content_types::api::seminar.seminar',
   COURSE_GROUP_CONFIG_KEY,
   INSTITUTE_CONFIG_KEY,
+  TEACHER_CONFIG_KEY,
   ARTICLE_CONFIG_KEY,
   SEO_COMPONENT_CONFIG_KEY,
+  'plugin_content_manager_configuration_components::organization.detail',
+  'plugin_content_manager_configuration_components::organization.program',
+  'plugin_content_manager_configuration_components::organization.section',
+  'plugin_content_manager_configuration_content_types::api::site-document.site-document',
+  'plugin_content_manager_configuration_content_types::api::site-document-version.site-document-version',
   'plugin_upload_metrics',
   'strapi_content_types_schema',
 ]);
@@ -138,6 +145,40 @@ const IN_PLACE_PERMISSION_FIELD_ADDITIONS = new Map([
     `content-admin\0plugin::content-manager.explorer.${action}\0api::seminar.seminar`, ['seo.og_title', 'seo.og_description'],
   ]),
 ]);
+const ORGANIZATION_TEACHER_FIELDS = ['hidden_from_listings'];
+const ORGANIZATION_PAGE_PERMISSION_FIELDS = [
+  'organization_seed_sha256', 'privacy_seed_sha256',
+  'organization_sections.anchor', 'organization_sections.legacy_anchor', 'organization_sections.title',
+  'organization_sections.visible', 'organization_sections.kind', 'organization_sections.body',
+  'organization_sections.details.label', 'organization_sections.details.value', 'organization_sections.details.phone_source',
+  'organization_sections.programs.name', 'organization_sections.programs.duration', 'organization_sections.programs.format',
+  'organization_sections.documents', 'organization_anchor_history', 'privacy_previous_edition',
+  'show_privacy_previous_edition', 'seller_name', 'seller_inn', 'seller_ogrnip',
+];
+const ORGANIZATION_DOCUMENT_GRANTS = new Map([
+  ['strapi-super-admin\0plugin::content-manager.explorer.read\0api::site-document.site-document',
+    ['name', 'purpose', 'description', 'migration_identity', 'versions', 'active_version']],
+  ['strapi-super-admin\0plugin::content-manager.explorer.read\0api::site-document-version.site-document-version',
+    ['document', 'version_number', 'sha256', 'storage_key', 'legacy_aliases', 'original_name', 'mime_type', 'file_size']],
+]);
+const ORGANIZATION_CORE_CONFIGS = new Map([
+  ['plugin_content_manager_configuration_components::organization.detail', ['label', 'value', 'phone_source']],
+  ['plugin_content_manager_configuration_components::organization.program', ['name', 'duration', 'format']],
+  ['plugin_content_manager_configuration_components::organization.section', ['anchor', 'legacy_anchor', 'title', 'visible', 'kind', 'body', 'details', 'programs', 'documents']],
+  ['plugin_content_manager_configuration_content_types::api::site-document.site-document', ['name', 'purpose', 'description', 'migration_identity', 'versions', 'active_version']],
+  ['plugin_content_manager_configuration_content_types::api::site-document-version.site-document-version', ['document', 'version_number', 'sha256', 'storage_key', 'legacy_aliases', 'original_name', 'mime_type', 'file_size']],
+]);
+const ORGANIZATION_PAGE_EDITOR_FIELDS = [
+  ['organization_seed_sha256', 'organization_seed_sha256', '', 6, true, true],
+  ['privacy_seed_sha256', 'privacy_seed_sha256', '', 6, true, true],
+  ['organization_sections', 'Разделы страницы', 'Добавляйте разделы и задавайте порядок. Черновик попадёт на сайт после публикации страницы и отдельного обновления сайта.', 12, false, false],
+  ['organization_anchor_history', 'organization_anchor_history', '', 12, false, false],
+  ['privacy_previous_edition', 'Предыдущая редакция политики', 'Выберите ранее опубликованный документ. Ссылка отображается только при включённом поле ниже.', 6, true, true],
+  ['show_privacy_previous_edition', 'Показывать ссылку на прежнюю редакцию', 'Снимите отметку, чтобы убрать ссылку, не меняя основной текст политики.', 4, true, true],
+  ['seller_name', 'Продавец: имя или наименование', 'Общие реквизиты продавца для страниц книг и сотрудничества.', 6, true, true],
+  ['seller_inn', 'Продавец: ИНН', 'Укажите ИНН без лишнего текста.', 6, true, true],
+  ['seller_ogrnip', 'Продавец: ОГРНИП', 'Укажите ОГРНИП без лишнего текста.', 6, true, true],
+];
 // Тот же набор, что PROGRAM_FIELDS и скрытые поля в forms.ts.
 const PROGRAM_EDITOR_FIELDS = [
   ['name', 'Название', 6, true, ''],
@@ -1173,11 +1214,23 @@ function readEditorCardGrant(permission) {
   return identity;
 }
 
-function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false, occurrenceTransition = false } = {}) {
+export function readOrganizationDocumentGrant(permission) {
+  const identity = permissionIdentity(permission);
+  const fields = ORGANIZATION_DOCUMENT_GRANTS.get(identity);
+  if (!fields || permission.conditions.length !== 0 || json(permission.properties) !== '{}'
+    || permission.metadata.action_parameters !== '{}'
+    || Object.entries(permission.metadata).some(([key, value]) => key !== 'action_parameters'
+      && (!['created_by_id', 'updated_by_id', 'locale'].includes(key) || value !== null))
+    || json(permission.linkMetadata) !== '{}') return null;
+  return json(permission.fields) === json([...fields].sort()) ? identity : null;
+}
+
+function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false, occurrenceTransition = false, organizationSeedTransition = false } = {}) {
   const source = permissionGraph(sourceDb, differences, 'source');
   const candidate = permissionGraph(candidateDb, differences, 'candidate');
   if (!source || !candidate) return;
   const allowedRecreatedFields = new Map(PERMISSION_FIELD_ADDITIONS);
+  const allowedInPlaceFields = new Map(IN_PLACE_PERMISSION_FIELD_ADDITIONS);
   if (studentFormColumnAdded) for (const [identity, fields] of STUDENT_FORM_PERMISSION_FIELD_ADDITIONS) {
     allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...fields])]);
   }
@@ -1187,7 +1240,26 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
       allowedRecreatedFields.set(identity, [...(allowedRecreatedFields.get(identity) ?? []), ...Object.keys(OCCURRENCE_FIELDS)]);
     }
   }
+  if (organizationSeedTransition) {
+    for (const role of ['content-admin', 'strapi-editor', 'strapi-super-admin']) {
+      const actions = role === 'content-admin' ? ['read'] : role === 'strapi-editor' ? ['read', 'update'] : ['create', 'read', 'update'];
+      for (const action of actions) {
+        const identity = `${role}\0plugin::content-manager.explorer.${action}\0api::teacher.teacher`;
+        const fields = [...new Set([...(PERMISSION_FIELD_ADDITIONS.get(identity) ?? []), ...ORGANIZATION_TEACHER_FIELDS])];
+        (role === 'content-admin' ? allowedInPlaceFields : allowedRecreatedFields).set(identity, fields);
+      }
+    }
+    for (const action of ['create', 'read', 'update']) {
+      const identity = `strapi-super-admin\0plugin::content-manager.explorer.${action}\0api::page.page`;
+      allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...ORGANIZATION_PAGE_PERMISSION_FIELDS])]);
+    }
+  }
   const editorCardGrants = scopedEditorCardGrants([...source.values()], seoTransition);
+  if (organizationSeedTransition) for (const [identity, fields] of editorCardGrants) {
+    if (identity === 'strapi-editor\0plugin::content-manager.explorer.read\0api::teacher.teacher') {
+      editorCardGrants.set(identity, [...new Set([...fields, ...ORGANIZATION_TEACHER_FIELDS])].sort());
+    }
+  }
   const sourceValues = [...source.values()];
   const priorCardGrants = new Map(sourceValues.flatMap((permission) => {
     const identity = readEditorCardGrant(permission);
@@ -1200,8 +1272,9 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
   const newCardGrants = new Map(evolution
     ? [...editorCardGrants].filter(([identity]) => !priorCardGrants.has(identity))
     : []);
+  const newOrganizationGrants = new Map(organizationSeedTransition ? [...ORGANIZATION_DOCUMENT_GRANTS] : []);
   const replacedCardIds = new Set();
-  if (candidate.size !== source.size + newCardGrants.size) {
+  if (candidate.size !== source.size + newCardGrants.size + newOrganizationGrants.size) {
     differences.push({ table: 'admin_permissions', kind: 'logical-permission-count-mismatch' });
   }
   const recreated = [];
@@ -1214,7 +1287,7 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     if (!after) { differences.push({ table: 'admin_permissions', kind: 'logical-permission-removed', keySha256: sha(Buffer.from(key)) }); continue; }
     const identity = permissionIdentity(before);
     const recreatedAllowed = allowedRecreatedFields.get(identity) ?? [];
-    const inPlaceAllowed = IN_PLACE_PERMISSION_FIELD_ADDITIONS.get(identity) ?? [];
+    const inPlaceAllowed = allowedInPlaceFields.get(identity) ?? [];
     const allowed = [...recreatedAllowed, ...inPlaceAllowed].filter((field) => seoAdditionAllowed(before, field, sourceValues, seoTransition));
     const cardGrant = evolution && readEditorCardGrant(before);
     const expectedFields = cardGrant ? editorCardGrants.get(cardGrant)
@@ -1238,6 +1311,14 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
   let addedCards = 0;
   for (const [key, permission] of candidate) if (!source.has(key)) {
     const identity = readEditorCardGrant(permission);
+    const organizationIdentity = readOrganizationDocumentGrant(permission);
+    if (organizationIdentity && newOrganizationGrants.has(organizationIdentity)) {
+      newOrganizationGrants.delete(organizationIdentity);
+      addedCards += 1;
+      recreated.push({ role: permission.role, id: permission.id, documentId: permission.documentId,
+        ordinal: permission.permissionOrd, linkId: permission.linkId, timestamps: permission.timestamps });
+      continue;
+    }
     if (!newCardGrants.has(identity) || json(permission.fields) !== json(newCardGrants.get(identity))) {
       differences.push({ table: 'admin_permissions', kind: 'logical-permission-added', keySha256: sha(Buffer.from(key)) });
       continue;
@@ -1253,8 +1334,8 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const identity = readEditorCardGrant(permission);
     return identity ? [identity] : [];
   })) : new Set();
-  if (newCardGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
-    || inPlace.length !== pendingFieldAdditions(IN_PLACE_PERMISSION_FIELD_ADDITIONS, sourceValues, new Set(), seoTransition).length) {
+  if (newCardGrants.size || newOrganizationGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
+    || inPlace.length !== pendingFieldAdditions(allowedInPlaceFields, sourceValues, new Set(), seoTransition).length) {
     differences.push({ table: 'admin_permissions', kind: 'recreated-permission-count-mismatch' });
   }
   const candidateDocumentIds = [...candidate.values()].map(({ documentId }) => documentId).filter((id) => id !== null && id !== undefined);
@@ -1387,10 +1468,58 @@ function allowedUploadMetricsScheduleRefresh(sourceValue, candidateValue, receip
     && lifecycle.windows.some((window) => lastWeeklyUpdateExpiry < window.start
       && scheduleMatchesWindow(candidate.weeklySchedule, window));
 }
-function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTransition = false) {
+function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTransition = false, organizationSeedTransition = false) {
   let expected;
   try { expected = JSON.parse(sourceValue); } catch { return null; }
   if (!expected || typeof expected !== 'object' || Array.isArray(expected)) return null;
+  if (key === PAGE_CONFIG_KEY && organizationSeedTransition) {
+    if (!expected.metadatas || typeof expected.metadatas !== 'object' || Array.isArray(expected.metadatas)
+      || !Array.isArray(expected.layouts?.edit)) return null;
+    for (const [name, label, description, size, searchable, sortable] of ORGANIZATION_PAGE_EDITOR_FIELDS) {
+      if (Object.hasOwn(expected.metadatas, name)) return null;
+      expected.metadatas[name] = {
+        edit: { description, placeholder: '', visible: true, editable: true, label,
+          ...(name === 'privacy_previous_edition' ? { mainField: 'name' } : {}) },
+        list: { label, searchable, sortable },
+      };
+    }
+    const additionRows = [
+      [{ name: 'privacy_seed_sha256', size: 6 }],
+      [{ name: 'organization_sections', size: 12 }],
+      [{ name: 'organization_anchor_history', size: 12 }],
+      [{ name: 'privacy_previous_edition', size: 6 }, { name: 'show_privacy_previous_edition', size: 4 }],
+      [{ name: 'seller_name', size: 6 }, { name: 'seller_inn', size: 6 }],
+      [{ name: 'seller_ogrnip', size: 6 }],
+    ];
+    const last = expected.layouts.edit.at(-1);
+    const used = Array.isArray(last) ? last.reduce((sum, cell) => sum + (Number.isFinite(cell?.size) ? cell.size : 0), 0) : 12;
+    if (!Array.isArray(last) || used + 6 > 12) return null;
+    last.push({ name: 'organization_seed_sha256', size: 6 });
+    expected.layouts.edit.push(...additionRows);
+    return expected;
+  }
+  if (key === TEACHER_CONFIG_KEY && organizationSeedTransition) {
+    if (!expected.metadatas || typeof expected.metadatas !== 'object' || Array.isArray(expected.metadatas)
+      || !expected.layouts || !Array.isArray(expected.layouts.edit)) return null;
+    let approvedMetadata;
+    try { approvedMetadata = JSON.parse(readFileSync(new URL('../src/api/teacher/content-types/teacher/schema.json', import.meta.url), 'utf8')).config.metadatas; }
+    catch { return null; }
+    if (!approvedMetadata || Object.keys(approvedMetadata).length !== 8) return null;
+    for (const [name, descriptor] of Object.entries(approvedMetadata)) {
+      if (!descriptor?.edit || typeof descriptor.edit !== 'object') return null;
+      const current = expected.metadatas[name] ?? {
+        edit: { description: '', placeholder: '', visible: true, editable: true, label: name },
+        list: { label: name, searchable: true, sortable: true },
+      };
+      expected.metadatas[name] = {
+        ...current,
+        edit: { ...current.edit, ...descriptor.edit },
+        list: { ...current.list, label: descriptor.edit.label ?? name },
+      };
+    }
+    expected.layouts.edit.push([{ name: 'hidden_from_listings', size: 4 }]);
+    return expected;
+  }
   if (key === PAGE_CONFIG_KEY) {
     if (!expected.metadatas || !Array.isArray(expected.layouts?.edit)) return null;
     if (Object.hasOwn(expected.metadatas, STUDENT_FORM_FIELD)) return null;
@@ -1628,7 +1757,98 @@ function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTrans
   }
   return null;
 }
-function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false, occurrenceTransition = false } = {}) {
+export function validOrganizationCoreConfiguration(key, rawValue) {
+  const fields = ORGANIZATION_CORE_CONFIGS.get(key);
+  if (!fields) return false;
+  let value;
+  try { value = JSON.parse(rawValue); } catch { return false; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || value.uid !== key.slice(key.indexOf('::') + 2)
+    || !value.layouts || !Array.isArray(value.layouts.edit)
+    || !value.metadatas || typeof value.metadatas !== 'object' || Array.isArray(value.metadatas)
+    || !value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) return false;
+  const layoutFields = value.layouts.edit.flatMap((row) => Array.isArray(row)
+    ? row.map((field) => field?.name).filter((name) => typeof name === 'string') : []);
+  if (json([...layoutFields].sort()) !== json([...fields].sort()) || new Set(layoutFields).size !== fields.length) return false;
+  const systemFields = ['id', 'documentId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+  const metadataFields = Object.keys(value.metadatas);
+  if (metadataFields.some((name) => !fields.includes(name) && !systemFields.includes(name))
+    || fields.some((name) => !Object.hasOwn(value.metadatas, name))) return false;
+  return fields.every((name) => {
+    const metadata = value.metadatas[name];
+    return metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      && metadata.edit && typeof metadata.edit === 'object' && !Array.isArray(metadata.edit)
+      && metadata.list && typeof metadata.list === 'object' && !Array.isArray(metadata.list);
+  });
+}
+function organizationContentTypesSchemaMatches(sourceValue, candidateValue, programSchema, occurrenceTransition) {
+  let source; let candidate; let expected;
+  try {
+    source = JSON.parse(sourceValue); candidate = JSON.parse(candidateValue);
+    expected = expectedCoreStoreValue('strapi_content_types_schema', sourceValue, programSchema, occurrenceTransition);
+  } catch { return false; }
+  if (!source || !candidate || !expected) return false;
+  const definitions = [
+    ['api::page.page', '../src/api/page/content-types/page/schema.json'],
+    ['api::teacher.teacher', '../src/api/teacher/content-types/teacher/schema.json'],
+    ['api::site-document.site-document', '../src/api/site-document/content-types/site-document/schema.json'],
+    ['api::site-document-version.site-document-version', '../src/api/site-document-version/content-types/site-document-version/schema.json'],
+  ];
+  const localByUid = new Map();
+  try { for (const [uid, path] of definitions) localByUid.set(uid, JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))); }
+  catch { return false; }
+  const systemNames = ['createdAt', 'updatedAt', 'publishedAt', 'createdBy', 'updatedBy', 'locale', 'localizations'];
+  const systemAttributes = Object.fromEntries(systemNames.map((name) => [name, source['api::page.page']?.attributes?.[name]]));
+  if (Object.values(systemAttributes).some((value) => !value)) return false;
+  for (const uid of ['api::page.page', 'api::teacher.teacher']) {
+    const local = localByUid.get(uid); const before = expected[uid];
+    if (!local || !before?.attributes || !before.__schema__?.attributes) return false;
+    const additions = uid === 'api::page.page'
+      ? ['organization_seed_sha256', 'privacy_seed_sha256', 'organization_sections', 'organization_anchor_history',
+        'privacy_previous_edition', 'show_privacy_previous_edition', 'seller_name', 'seller_inn', 'seller_ogrnip']
+      : ['hidden_from_listings'];
+    for (const name of additions) {
+      const definition = local.attributes[name];
+      if (!definition) return false;
+      for (const target of [before.attributes, before.__schema__.attributes]) {
+        if (Object.hasOwn(target, name)) return false;
+        target[name] = structuredClone(definition);
+      }
+    }
+    if (local.config?.metadatas) {
+      before.config ??= {};
+      before.config.metadatas ??= {};
+      for (const [name, metadata] of Object.entries(local.config.metadatas)) before.config.metadatas[name] = structuredClone(metadata);
+    }
+  }
+  for (const uid of ['api::site-document.site-document', 'api::site-document-version.site-document-version']) {
+    const local = localByUid.get(uid); const actual = candidate[uid];
+    if (!local || !actual) return false;
+    const generatedAttributes = {
+      ...local.attributes,
+      ...systemAttributes,
+      localizations: {
+        ...systemAttributes.localizations,
+        target: uid,
+        joinColumn: { ...systemAttributes.localizations.joinColumn, referencedTable: local.collectionName },
+      },
+    };
+    const globalId = local.info.singularName.split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join('');
+    const topKeys = ['actions', 'apiName', 'attributes', 'collectionName', 'globalId', 'info', 'kind', 'lifecycles', 'modelName', 'modelType', 'options', 'pluginOptions', 'uid', '__schema__'].sort();
+    if (canonicalJson(actual.attributes) !== canonicalJson(generatedAttributes)
+      || canonicalJson(actual.__schema__) !== canonicalJson({ ...local, attributes: local.attributes })
+      || actual.kind !== local.kind || actual.collectionName !== local.collectionName
+      || canonicalJson(actual.info) !== canonicalJson(local.info) || canonicalJson(actual.options) !== canonicalJson(local.options)
+      || canonicalJson(actual.pluginOptions) !== canonicalJson(local.pluginOptions)
+      || actual.apiName !== local.info.singularName || actual.uid !== uid || actual.modelType !== 'contentType'
+      || actual.modelName !== local.info.singularName || actual.globalId !== globalId
+      || canonicalJson(Object.keys(actual).sort()) !== canonicalJson(topKeys)
+      || Object.keys(actual.actions ?? {}).length !== 0 || Object.keys(actual.lifecycles ?? {}).length !== 0) return false;
+    expected[uid] = actual;
+  }
+  return canonicalJson(expected) === canonicalJson(candidate);
+}
+function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false, occurrenceTransition = false, organizationSeedTransition = false } = {}) {
   let programSchemaNormalized = false;
   const sourceHasTable = tableNames(sourceDb).includes(CORE_STORE_TABLE);
   const candidateHasTable = tableNames(candidateDb).includes(CORE_STORE_TABLE);
@@ -1652,8 +1872,17 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
     return map;
   };
   const before = toMap(sourceRows, 'source'); const after = toMap(candidateRows, 'candidate');
-  if (before.size !== after.size || [...before.keys()].some((key) => !after.has(key))) {
+  const organizationAdditions = new Set(organizationSeedTransition ? [...ORGANIZATION_CORE_CONFIGS.keys()].map((key) => json([key, null, null])) : []);
+  const missingOrExtra = [...before.keys()].some((key) => !after.has(key))
+    || [...after.keys()].some((key) => !before.has(key) && !organizationAdditions.has(key));
+  if (missingOrExtra || after.size !== before.size + organizationAdditions.size) {
     differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-key-set-mismatch' });
+  }
+  for (const identity of organizationAdditions) {
+    const row = after.get(identity);
+    if (!row || !validOrganizationCoreConfiguration(row.key, row.value)) {
+      differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(row?.key ?? 'organization-config')) });
+    }
   }
   for (const [identity, sourceRow] of before) {
     const key = sourceRow.key;
@@ -1667,7 +1896,7 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
     const occurrenceKey = occurrenceTransition && ['strapi_content_types_schema', 'plugin_content_manager_configuration_content_types::api::schedule-entry.schedule-entry'].includes(key);
     if (sourceRow.value === candidateRow.value && !occurrenceKey) {
       if (key === SEO_COMPONENT_CONFIG_KEY && seoTransition) {
-        const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition);
+        const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition, organizationSeedTransition);
         let current;
         try { current = JSON.parse(candidateRow.value); } catch { current = null; }
         if (!expected || !current || canonicalJson(expected) !== canonicalJson(current)) {
@@ -1690,7 +1919,13 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
       }
       continue;
     }
-    const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition);
+    if (key === 'strapi_content_types_schema' && organizationSeedTransition) {
+      if (!organizationContentTypesSchemaMatches(sourceRow.value, candidateRow.value, programSchema, occurrenceTransition)) {
+        differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(key)) });
+      }
+      continue;
+    }
+    const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition, organizationSeedTransition);
     let candidateValue;
     try { candidateValue = JSON.parse(candidateRow.value); } catch { candidateValue = null; }
     let matches = Boolean(expected && candidateValue && canonicalJson(expected) === canonicalJson(candidateValue));
@@ -2094,8 +2329,11 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       && candidatePageColumns.has('student_document_form_url');
     const permissionAudit = comparePermissionGraphs(source, candidate, receipt, differences, {
       seoOrderFallback, seoTransition, studentFormColumnAdded, occurrenceTransition,
+      organizationSeedTransition: Boolean(transforms.organizationSeed),
     });
-    const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, { seoTransition: seoOrderFallback, occurrenceTransition });
+    const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, {
+      seoTransition: seoOrderFallback, occurrenceTransition, organizationSeedTransition: Boolean(transforms.organizationSeed),
+    });
     const sourceCounts = countByTable(source, Object.keys(sourceSchema));
     const candidateCounts = countByTable(candidate, Object.keys(candidateSchema));
     const report = {

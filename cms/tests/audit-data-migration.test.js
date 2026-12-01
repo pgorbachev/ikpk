@@ -5,12 +5,45 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
-import { auditMigration } from '../scripts/audit-data-migration.mjs';
+import { auditMigration, readOrganizationDocumentGrant, validOrganizationCoreConfiguration } from '../scripts/audit-data-migration.mjs';
 
 const require = createRequire(new URL('../package.json', import.meta.url));
 const Database = require('better-sqlite3');
 const directory = mkdtempSync(join(tmpdir(), 'ikpk-migration-audit-'));
 after(() => rmSync(directory, { recursive: true, force: true }));
+
+test('organization document grants accept only the two exact super-admin read descriptors', () => {
+  const document = {
+    role: 'strapi-super-admin', action: 'plugin::content-manager.explorer.read',
+    subject: 'api::site-document.site-document', conditions: [], properties: {},
+    fields: ['active_version', 'description', 'migration_identity', 'name', 'purpose', 'versions'],
+    metadata: { action_parameters: '{}' }, linkMetadata: {},
+  };
+  assert.equal(readOrganizationDocumentGrant(document), 'strapi-super-admin\0plugin::content-manager.explorer.read\0api::site-document.site-document');
+  for (const mutate of [
+    (value) => ({ ...value, role: 'strapi-editor' }),
+    (value) => ({ ...value, action: 'plugin::content-manager.explorer.update' }),
+    (value) => ({ ...value, conditions: [{ name: 'not-empty' }] }),
+    (value) => ({ ...value, properties: { private: true } }),
+    (value) => ({ ...value, metadata: { action_parameters: '{"publish":true}' } }),
+    (value) => ({ ...value, fields: [...value.fields, 'unapproved'] }),
+  ]) assert.equal(readOrganizationDocumentGrant(mutate(document)), null);
+});
+
+test('organization core-store descriptors require the complete approved field set', () => {
+  const key = 'plugin_content_manager_configuration_content_types::api::site-document.site-document';
+  const fields = ['name', 'purpose', 'description', 'migration_identity', 'versions', 'active_version'];
+  const value = JSON.stringify({
+    uid: 'api::site-document.site-document', settings: {},
+    layouts: { edit: fields.map((name) => [{ name, size: 6 }]) },
+    metadatas: Object.fromEntries([...fields, 'id', 'documentId'].map((name) => [name, { edit: {}, list: {} }])),
+  });
+  assert.equal(validOrganizationCoreConfiguration(key, value), true);
+  const unapproved = JSON.parse(value);
+  unapproved.layouts.edit.push([{ name: 'public_url', size: 6 }]);
+  unapproved.metadatas.public_url = { edit: {}, list: {} };
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(unapproved)), false);
+});
 
 function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
 function createFixture(path, linkedTeacherId) {
