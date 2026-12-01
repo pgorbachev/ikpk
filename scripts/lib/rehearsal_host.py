@@ -2558,7 +2558,8 @@ def _static_main_managed_pdf_session(config: dict[str, Any]):
         and config.get("staticMainReleasePolicy") == "ci-only-approved")
     try:
         return _PUBLICATION_REMOTE_MODULE.PublicationSession(
-            str(root), destination, allow_payment_disabled_offer=allow_payment_disabled_offer)
+            str(root), destination, allow_payment_disabled_offer=allow_payment_disabled_offer,
+            managed_upload_locations=True)
     except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
         raise HostFailure(f"shared managed-PDF journal is unavailable: {error}") from error
 

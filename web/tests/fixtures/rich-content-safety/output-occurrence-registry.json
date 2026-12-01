@@ -1,7 +1,7 @@
 {
   "status": "dist-reviewed",
   "generatedFrom": "source AST + built output; CI must not regenerate",
-  "generatedFromSha": "e38215912e51b9c5d81ff3bdd77d7e621df76de0",
+  "generatedFromSha": "b97b152b8aa6260a50dd958a5b5dff674a953b0e",
   "distRoots": [
     "web/dist",
     "web/dist-demo"
@@ -129,7 +129,7 @@
     "src:pages/kontakty.astro:L72:C1:style",
     "src:pages/oplata.astro:L52:C11:svg",
     "src:pages/oplata.astro:L83:C1:style",
-    "src:pages/politika-konfidencialnosti.astro:L240:C1:style",
+    "src:pages/politika-konfidencialnosti.astro:L243:C1:style",
     "src:pages/preview/[variant].astro:L118:C3:script",
     "src:pages/preview/[variant].astro:L133:C1:style",
     "src:pages/preview/[variant]/schedule.astro:L146:C1:style",
@@ -50785,7 +50785,7 @@
       "slotId": "src:components/ArticleCard.astro:L39:C1:style",
       "route": "/politika-konfidencialnosti",
       "placement": "doc-order:6:style",
-      "identity": "style|body:6848293766430a12",
+      "identity": "style|body:22a17fc539ca0226",
       "count": 1,
       "builds": [
         "production",
@@ -50796,7 +50796,7 @@
       "slotId": "src:components/articles/ArticleFilterBar.astro:L34:C1:style",
       "route": "/politika-konfidencialnosti",
       "placement": "doc-order:8:style",
-      "identity": "style|body:b0b0a67a3cff9bcc",
+      "identity": "style|body:0a3fae9e4bb9d9f6",
       "count": 1,
       "builds": [
         "production",

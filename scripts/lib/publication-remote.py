@@ -278,12 +278,13 @@ def tree_digest(root):
 
 
 class PublicationSession:
-    def __init__(self, root, destination, *, allow_payment_disabled_offer=False):
+    def __init__(self, root, destination, *, allow_payment_disabled_offer=False, managed_upload_locations=False):
         require(os.path.isabs(root) and root != "/", "invalid destination root")
         regular_directory(root)
         self.root = os.path.realpath(root)
         self.destination = destination
         self.allow_payment_disabled_offer = allow_payment_disabled_offer
+        self.managed_upload_locations = managed_upload_locations
         self.releases = os.path.join(self.root, "releases")
         if os.path.lexists(self.releases):
             regular_directory(self.releases)
@@ -932,8 +933,20 @@ class PublicationSession:
                 "managed PDF state exceeds its write limit")
         write_json(self.managed_pdf_state, value)
 
+    def check_managed_upload_locations(self, active, retired=()):
+        if self.managed_upload_locations:
+            return
+        routes = [alias for item in active for alias in item["aliases"]]
+        require(not any(route.startswith("/uploads/") for route in [*routes, *retired]),
+                "raw media aliases require the managed PDF host helper")
+
     def reconcile_managed_pdf_state(self):
         state = self.managed_pdf_state_value()
+        if state is not None:
+            current = state["committed"]
+            self.check_managed_upload_locations(current["active"], current["retired"])
+            if state["intent"] is not None:
+                self.check_managed_upload_locations(state["intent"]["nextActive"], state["intent"]["nextRetired"])
         if state is None:
             self.cleanup_orphan_managed_pdf_seals()
             return None
@@ -1140,6 +1153,8 @@ class PublicationSession:
 
     def validate_managed_pdf_admission(self, candidate, *, reconcile=True):
         manifest = self.managed_pdf_manifest(candidate)
+        if manifest is not None:
+            self.check_managed_upload_locations(manifest["active"])
         state = self.reconcile_managed_pdf_state() if reconcile else self.managed_pdf_state_value()
         if manifest is None:
             require(state is None or state["committed"]["generation"] == 0,
