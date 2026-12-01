@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { REPO_ROOT, WEB_ROOT } from './helpers/cms-content-publication-contract';
 import { attr, findAll, textOf, walk } from './helpers/dom';
@@ -13,9 +14,12 @@ const ORG = 'svedeniya-ob-obrazovatelnoy-organizatsii';
 const PRIVACY = 'politika-konfidencialnosti';
 const BOOKS = 'knigi-i-uchebnye-materialy';
 const COOPERATION = 'sotrudnichestvo-s-nami';
-const SIGNED_HREF = '/documents/org-red-signed-offer.pdf';
-const UNSIGNED_HREF = '/documents/org-red-unsigned-offer.pdf';
-const PREVIOUS_PRIVACY_HREF = '/documents/org-red-previous-privacy.pdf';
+const SIGNED_HREF = `/documents/site/${'1'.repeat(64)}.pdf`;
+const UNSIGNED_HREF = `/documents/site/${'2'.repeat(64)}.pdf`;
+const PREVIOUS_PRIVACY_HREF = `/documents/site/${'3'.repeat(64)}.pdf`;
+const SIGNED_LEGACY_HREF = '/documents/publichnaya-oferta-s-pechatyu.pdf';
+const UNSIGNED_LEGACY_HREF = '/documents/publichnaya-oferta.pdf';
+const RETIRED_PRIVACY_HREF = '/terms/Пользовательское_соглашение_и_политика_конфиденциальности.pdf';
 const TEST_CENTER_PHONE = '+7 (800) 555-01-02';
 const TEST_MANAGER_PHONE = '+7 800 555-03-04';
 let scratch: string | undefined;
@@ -31,7 +35,7 @@ function root(): string {
   return scratch;
 }
 
-type TestSnapshot = { content: { types: Record<string, unknown>; site_documents?: unknown } };
+type TestSnapshot = { content: { types: Record<string, unknown>; site_documents?: unknown; managed_legacy_pdf_aliases?: string[] } };
 
 function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: TestSnapshot) => void): string {
   const dir = join(root(), `snapshot-${name}`);
@@ -89,11 +93,18 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
   privacy.show_privacy_previous_edition = previousPrivacy;
   privacy.privacy_previous_edition = { title: 'Предыдущая редакция политики', url: PREVIOUS_PRIVACY_HREF };
 
+  const managedPdfDir = join(dir, 'managed-pdfs');
+  mkdirSync(managedPdfDir);
   snapshot.content.site_documents = [
-    { id: 'signed', title: 'Оферта с печатью', purpose: 'payment_offer_signed', url: SIGNED_HREF },
-    { id: 'unsigned', title: 'Оферта без печати', purpose: 'organization_offer_unsigned', url: UNSIGNED_HREF },
-    { id: 'privacy-old', title: 'Предыдущая редакция политики', purpose: 'general', url: PREVIOUS_PRIVACY_HREF },
-  ];
+    { id: 'signed', title: 'Оферта с печатью', purpose: 'payment_offer_signed', url: SIGNED_HREF, aliases: [SIGNED_LEGACY_HREF] },
+    { id: 'unsigned', title: 'Оферта без печати', purpose: 'organization_offer_unsigned', url: UNSIGNED_HREF, aliases: [UNSIGNED_LEGACY_HREF] },
+    { id: 'privacy-old', title: 'Предыдущая редакция политики', purpose: 'general', url: PREVIOUS_PRIVACY_HREF, aliases: [] },
+  ].map((document) => {
+    const bytes = Buffer.from(`%PDF-1.7\nSynthetic ${document.id}\n%%EOF`);
+    writeFileSync(join(managedPdfDir, document.url.split('/').at(-1)!), bytes);
+    return { ...document, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  snapshot.content.managed_legacy_pdf_aliases = [SIGNED_LEGACY_HREF, UNSIGNED_LEGACY_HREF, RETIRED_PRIVACY_HREF];
 
   const teachers = snapshot.content.types.teachers as Record<string, unknown>[];
   teachers[0].name = 'Видимый тестовый преподаватель';
@@ -319,6 +330,40 @@ describe('публичные страницы из опубликованног�
   it('не выводит оферту с печатью, когда форма оплаты отключена', () => {
     expect(!html(paymentDisabled, 'oplata').includes(SIGNED_HREF), 'при отключённой форме ссылка отсутствует').toBe(true);
   });
+
+  it('exports exact admitted PDF bytes and aliases and removes replaced legacy files', () => {
+    const manifest = JSON.parse(readFileSync(join(enabled, '.ikpk-managed-pdfs.json'), 'utf8'));
+    expect(manifest.offerUrl).toBe(SIGNED_HREF);
+    const unsigned = readFileSync(join(enabled, UNSIGNED_HREF));
+    expect(readFileSync(join(enabled, UNSIGNED_LEGACY_HREF))).toEqual(unsigned);
+    expect(manifest.active.find(({ url }: { url: string }) => url === UNSIGNED_HREF)).toEqual({
+      url: UNSIGNED_HREF, aliases: [UNSIGNED_LEGACY_HREF], sha256: createHash('sha256').update(unsigned).digest('hex'),
+    });
+    expect(existsSync(join(enabled, RETIRED_PRIVACY_HREF))).toBe(false);
+  });
+
+  it('removes both the managed stamped PDF and its aliases from the payment-disabled artifact', () => {
+    const manifest = JSON.parse(readFileSync(join(paymentDisabled, '.ikpk-managed-pdfs.json'), 'utf8'));
+    expect(manifest.offerUrl).toBeNull();
+    expect(manifest.active.some(({ url }: { url: string }) => url === SIGNED_HREF)).toBe(false);
+    expect(existsSync(join(paymentDisabled, SIGNED_HREF))).toBe(false);
+    expect(existsSync(join(paymentDisabled, SIGNED_LEGACY_HREF))).toBe(false);
+    expect(existsSync(join(paymentDisabled, UNSIGNED_HREF))).toBe(true);
+  });
+
+  it('refuses a normal link to a stamped-offer alias outside the payment dialog', () => {
+    expect(() => build('ordinary-stamped-alias', 'preview', true, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      pages.find((item) => item.slug === ORG)!.body_html = `[Неверная ссылка](${SIGNED_LEGACY_HREF}#page=1)`;
+    })).toThrow(/signed offer.*outside.*payment dialog/i);
+  }, 20_000);
+
+  it('refuses a captured PDF with mismatched content hash before publication', () => {
+    expect(() => build('invalid-managed-pdf-digest', 'preview', true, (snapshot) => {
+      const documents = snapshot.content.site_documents as Array<{ sha256: string }>;
+      documents[1].sha256 = 'f'.repeat(64);
+    })).toThrow(/managed PDF.*digest/i);
+  }, 20_000);
 
   it('fails a managed enabled build when the signed offer collection is absent', () => {
     expect(() => build('managed-without-offer', 'preview', true, (snapshot) => {
