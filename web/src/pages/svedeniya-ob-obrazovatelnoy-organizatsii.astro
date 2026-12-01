@@ -6,6 +6,7 @@ import type { OrganizationSection } from '../lib/data';
 import RichContent from '../components/RichContent.astro';
 import { siteContactPhones } from '../lib/site-contact-phones';
 import { legacySectionTargetMap } from '../lib/legacy-section-query';
+import { renderRichText } from '../lib/rich-text-render';
 
 const page = getPage('svedeniya-ob-obrazovatelnoy-organizatsii');
 const title = page?.seo_title || 'Сведения об образовательной организации — ИКПК';
@@ -35,8 +36,8 @@ function sectionDocuments(section: OrganizationSection) {
   });
 }
 
-function safeManagedRichHtml(html: string, id: string) {
-  return cleanBodyHtml(html, {
+function safeManagedRichHtml(body: string, id: string) {
+  return cleanBodyHtml(renderRichText(body), {
     type: 'static_page', id, path: Astro.url.pathname, includeLegacyPanels: false,
   });
 }

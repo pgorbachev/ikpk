@@ -25,13 +25,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
 import RichContent from '../components/RichContent.astro';
 import { cleanBodyHtml, getPage, managedPdfHref } from '../lib/data';
+import { renderRichText } from '../lib/rich-text-render';
 
 const page = getPage('politika-konfidencialnosti');
 const managed = Boolean(page);
 const title = managed ? (page?.seo_title || page?.title || 'Политика конфиденциальности — ИКПК') : 'Пользовательское соглашение и политика конфиденциальности — ИКПК';
 const description = page?.seo_description || 'Условия использования сайта ikpk.su и порядок обработки персональных данных, включая сторонние сервисы на страницах сайта.';
 const managedBody = managed && typeof page?.body_html === 'string'
-  ? cleanBodyHtml(page.body_html, { type: 'static_page', id: 'politika-konfidencialnosti', path: Astro.url.pathname, includeLegacyPanels: false })
+  ? cleanBodyHtml(renderRichText(page.body_html), { type: 'static_page', id: 'politika-konfidencialnosti', path: Astro.url.pathname, includeLegacyPanels: false })
   : undefined;
 if (managed && !managedBody?.html.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/[\s\u00a0]/g, '').trim()) {
   throw new Error('В опубликованной записи политики отсутствует действующий текст.');

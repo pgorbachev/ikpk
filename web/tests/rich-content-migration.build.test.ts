@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, parseFragment } from 'parse5';
-import { renderArticleBody } from '../src/lib/article-body-render.js';
+import { renderRichText } from '../src/lib/rich-text-render.js';
 import { prepareArticleImages } from '../src/lib/article-images.js';
 import { cleanBodyHtml } from '../src/lib/data.js';
 import { localizeAssetUrls } from '../src/lib/media.js';
@@ -97,7 +97,7 @@ describe('rich-content contract: migration classes in production output', () => 
         : [];
       const expectedBody = article && prepared
         ? cleanBodyHtml(
-            renderArticleBody(localizeAssetUrls(prepared.bodyHtml)),
+            renderRichText(localizeAssetUrls(prepared.bodyHtml)),
             { type: 'article', id: article.slug },
           ).html
         : '';
