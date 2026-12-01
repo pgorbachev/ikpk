@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { validPrivacyText } from './fixtures/organization-privacy.mjs';
 
 const require = createRequire(import.meta.url);
 const cmsRoot = path.join(import.meta.dirname, '..');
@@ -72,7 +73,7 @@ before(async () => {
   organizationDocumentId = organization.documentId;
   const privacy = await pages.create({ status: 'published', data: {
     title: 'Политика конфиденциальности', slug: 'politika-konfidencialnosti',
-    legacy_id: 'politika-konfidencialnosti', body: '<h2>Политика</h2><p>Действующий текст и <a href="https://ikpk.su/contact">ссылка</a>.</p>',
+    legacy_id: 'politika-konfidencialnosti', body: validPrivacyText, show_privacy_previous_edition: false,
     seo: { seo_title: 'Политика SEO', seo_description: 'Описание политики' },
   } });
   privacyDocumentId = privacy.documentId;
@@ -320,18 +321,14 @@ test('privacy draft stays separate and publish requires the chat, recipient, and
   assert.equal(misleadingSave.status, 200, misleadingSave.text);
   const misleadingPublish = await call('POST', '/admin/organization-pages/politika-konfidencialnosti/publish', tokens.editor, {}, { 'if-match': `"${misleadingSave.body.page.revision}"` });
   assert.equal(misleadingPublish.status, 400, 'a bare numeric mention cannot satisfy the foreign widget analytics disclosure');
+  await assert.rejects(() => app.documents('api::page.page').publish({ documentId: privacyDocumentId }),
+    /подробности|чат|политик|счётчик/i, 'native publishing must also enforce the public privacy disclosures');
+
 
   const afterMisleading = await call('GET', '/admin/organization-pages', tokens.editor);
   const currentPage = afterMisleading.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
 
-  const bodyText = [
-    '# Политика обработки персональных данных',
-    '1.1.4. Пользователь передаёт в чат имя, номер телефона и текст обращения. Чат работает на платформе «Битрикс24» (сервис «Открытые линии»): переписка проходит через инфраструктуру оператора платформы и поступает Администрации сайта. Если чат подключён, его загрузчик выполняется при открытии страницы, и браузер может обратиться к платформе до действия пользователя. До отправки первого сообщения согласие запрашивается средствами виджета.',
-    '1.2. Ссылки на сторонние сайты.',
-    '1.4.2. Внутри виджета отзывов Яндекс.Карт работает собственный счётчик Яндекс.Метрики сервиса № 57020224. Это не счётчик Администрации сайта; данные обрабатывает ООО «Яндекс».',
-    '1.4.4. Счётчик Яндекс.Метрики Администрации сайта № 39506315 — собственный инструмент статистики сайта. Получатель данных — ООО «Яндекс».',
-    ...Array.from({ length: 100 }, () => 'Правовые условия обработки персональных данных и порядок обращения пользователя к администрации сайта.'),
-  ].join('\n');
+  const bodyText = validPrivacyText;
   const saved = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
     { title: currentPage.title, bodyText, seo: currentPage.seo, privacyPreviousEditionId: null, showPrivacyPreviousEdition: false }, { 'if-match': `"${currentPage.revision}"` });
   assert.equal(saved.status, 200, saved.text);

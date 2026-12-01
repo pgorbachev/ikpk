@@ -7,6 +7,7 @@ import { REPO_ROOT, WEB_ROOT } from './helpers/cms-content-publication-contract'
 import { attr, findAll, textOf, walk } from './helpers/dom';
 import { managedPdfHref, selectSiteDocumentHref, validateSellerRecords, validateSiteDocumentCollection } from '../src/lib/data';
 import { legacySectionTargetMap, translateLegacySectionQuery } from '../src/lib/legacy-section-query';
+import { validPrivacyText } from '../../cms/tests/fixtures/organization-privacy.mjs';
 
 const PINNED = join(REPO_ROOT, 'fixtures', 'content-snapshot');
 const ASTRO = join(WEB_ROOT, 'node_modules', '.bin', 'astro');
@@ -105,7 +106,7 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
     seo_description: 'Политика конфиденциальности ИКПК.', body_html: '', body_text: '',
   };
   if (!pages.includes(privacy)) pages.push(privacy);
-  privacy.body_html = '## Редакция из опубликованного снимка\n\nЧат на сайте передает обращение Администрации сайта через инфраструктуру Битрикс24. В виджете отзывов действует счетчик 57020224, собственный счетчик сайта — 39506315.\n\n**Обращение о персональных данных**';
+  privacy.body_html = `## Редакция из опубликованного снимка\n\n${validPrivacyText}`;
   privacy.show_privacy_previous_edition = previousPrivacy;
   privacy.privacy_previous_edition = { title: 'Предыдущая редакция политики', url: PREVIOUS_PRIVACY_HREF };
 
@@ -185,6 +186,14 @@ describe('публичные страницы из опубликованног�
     });
     legacy = buildLegacy('legacy', 'preview');
   }, 120_000);
+
+  it('fails the ordinary build when a managed policy loses the chat disclosure', () => {
+    expect(() => build('incomplete-policy', 'ci', true, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      const privacy = pages.find((item) => item.slug === PRIVACY)!;
+      privacy.body_html = validPrivacyText.replace(/^1\.1\.4\..*$/m, '1.1.4. Текст текущей редакции.');
+    })).toThrow(/сведения о данных и потоке обращений/);
+  }, 30_000);
 
   it('публикует видимые разделы в заданном порядке', () => {
     const page = html(enabled, ORG);

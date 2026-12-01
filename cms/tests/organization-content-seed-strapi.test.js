@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyOrganizationContentSeedFromModule, applyOrganizationContentSeedToStrapi } from '../scripts/organization-content-seed-strapi.mjs';
+import { validPrivacyText } from './fixtures/organization-privacy.mjs';
 
 const require = createRequire(import.meta.url);
 const cmsRoot = path.join(import.meta.dirname, '..');
@@ -63,7 +64,7 @@ function syntheticSeed() {
       title: 'Синтетическая политика',
       seo_title: 'Политика: тест',
       seo_description: 'Тестовое описание политики',
-      body_html: '<h2>Синтетический текст политики</h2>',
+      body_html: validPrivacyText,
       previousDocument: 'previous-privacy',
     },
   };
