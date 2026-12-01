@@ -404,6 +404,7 @@ export function refreshReady(env) {
     'scripts/lib/seal-staging193-capture.mjs',
     'scripts/lib/staging193-capture-bundle.mjs',
     'scripts/lib/server-capture-sqlite.mjs',
+    'scripts/lib/private_document_files.py',
   ].every((path) => existsSync(join(env.IKPK_BUILD_WORKSPACE, path)));
 
 }

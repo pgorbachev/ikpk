@@ -2655,6 +2655,8 @@ def _assert_staging194_workspace_ready(config: dict[str, Any], workspace: str | 
         "cms/scripts/capture-staging194.py", "scripts/lib/seal-staging193-capture.mjs",
         "scripts/lib/staging193-capture-bundle.mjs", "scripts/lib/server-capture-sqlite.mjs",
     )
+    if b"from private_document_files import" in (workspace_path / "cms/scripts/capture-staging194.py").read_bytes():
+        required += ("scripts/lib/private_document_files.py",)
     code = ("import os,sys; root=sys.argv[1]; files=sys.argv[2:]; "
             "sys.exit(0 if all(os.path.isfile(os.path.join(root,p)) and "
             "os.access(os.path.join(root,p), os.R_OK) for p in files) else 1)")

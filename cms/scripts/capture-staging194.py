@@ -12,6 +12,9 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/lib"))
+from private_document_files import LIVE_DIRECTORY, copy_private_pdfs
+
 
 CAPTURE_LIMIT_SECONDS = 20 * 60
 SAFE_OPERATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -136,6 +139,10 @@ def main():
         copied.close()
     for suffix in ("-wal", "-shm"):
         Path(str(bundle / "database.sqlite") + suffix).unlink(missing_ok=True)
+    # Versions are immutable files and older bytes remain available after the
+    # SQLite barrier ends. Pick them from the already normalized copy.
+    copy_private_pdfs(bundle / "database.sqlite", database.parent / LIVE_DIRECTORY, bundle,
+                      expected_uid=os.geteuid(), active_only=True)
     with (bundle / "media-manifest.json").open("x", encoding="utf-8") as output:
         json.dump({"media": rows}, output, ensure_ascii=False, separators=(",", ":"))
         output.write("\n")

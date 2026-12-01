@@ -33,6 +33,7 @@ describe('архив дерева сборки', () => {
         'scripts/lib/seal-staging193-capture.mjs',
         'scripts/lib/staging193-capture-bundle.mjs',
         'scripts/lib/server-capture-sqlite.mjs',
+        'scripts/lib/private_document_files.py',
       ];
       for (const file of captureFiles) {
         mkdirSync(dirname(join(repo, file)), { recursive: true });

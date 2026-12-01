@@ -78,6 +78,7 @@ test('194 не запускает обновление без компонент
       'scripts/lib/seal-staging193-capture.mjs',
       'scripts/lib/staging193-capture-bundle.mjs',
       'scripts/lib/server-capture-sqlite.mjs',
+      'scripts/lib/private_document_files.py',
     ];
     for (const file of required) put(join(root, file), '# fixture');
     assert.equal(refreshReady(env), true, 'полный тестовый комплект должен пройти проверку');
