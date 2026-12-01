@@ -257,16 +257,25 @@ test('real Strapi SQLite capture preserves both page versions, order, trust, rep
     .run(unrelatedSeo, organizationPublished.id);
   ownershipCandidateWrite.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=? WHERE id=?')
     .run(seed.organization.seo_title, seed.organization.seo_description, unrelatedSeo);
+  ownershipCandidateWrite.prepare('UPDATE pages SET organization_seed_sha_256=? WHERE id=?')
+    .run(applied.seedSha256, privacyDraft.id);
   ownershipCandidateWrite.close();
   const ownershipSource = new Database(ownershipSourcePath, { readonly: true, fileMustExist: true });
   const ownershipCandidate = new Database(ownershipCandidatePath, { readonly: true, fileMustExist: true });
+  const emptySource = new Database(':memory:');
   try {
     const differences = [];
     auditOrganizationSeedPostimage(ownershipSource, ownershipCandidate, { seed },
       { writerSeedSha256: applied.seedSha256 }, privateDirectory, differences);
     assert.ok(differences.some(({ kind }) => kind === 'organization-seed-candidate-seo-ownership-mismatch'),
       'rejects reusing and rewriting another page’s SEO component');
+    const newPageDifferences = [];
+    auditOrganizationSeedPostimage(emptySource, ownershipCandidate, { seed },
+      { writerSeedSha256: applied.seedSha256 }, privateDirectory, newPageDifferences);
+    assert.ok(newPageDifferences.some(({ kind }) => kind === 'organization-seed-page-created-field-mismatch'),
+      'rejects an organization seed marker on a newly created privacy page');
   } finally {
+    emptySource.close();
     ownershipCandidate.close();
     ownershipSource.close();
   }
@@ -286,9 +295,9 @@ test('real Strapi SQLite capture preserves both page versions, order, trust, rep
   const draftSeoId = pageSeoId(organizationDraft.id);
   const publishedSeoId = pageSeoId(organizationPublished.id);
   paritySourceSetup.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=?,noindex=0,og_title=NULL,og_description=NULL WHERE id=?')
-    .run('Previous SEO title', 'Previous SEO description', publishedSeoId);
+    .run(null, 'Previous SEO description', publishedSeoId);
   paritySourceSetup.prepare('UPDATE components_shared_seos SET seo_title=?,seo_description=?,noindex=1,og_title=?,og_description=NULL WHERE id=?')
-    .run('Previous SEO title', 'Previous SEO description', 'Draft Open Graph', draftSeoId);
+    .run(null, 'Previous SEO description', 'Draft Open Graph', draftSeoId);
   paritySourceSetup.close();
   fs.copyFileSync(draftParitySourcePath, draftParityCandidatePath);
   const parityCandidateWrite = new Database(draftParityCandidatePath);

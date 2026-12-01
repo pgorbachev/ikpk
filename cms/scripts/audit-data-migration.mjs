@@ -506,10 +506,11 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
     if (state !== 'draft') return seeded;
     const priorDraft = oldPages.find(row => row.published_at === null);
     const priorPublished = oldPages.find(row => row.published_at !== null);
-    if (!priorDraft || !priorPublished) return seeded;
-    const draftSeo = sourceSeo(priorDraft.id), publishedSeo = sourceSeo(priorPublished.id);
-    return draftSeo && publishedSeo && !safeEqual(draftSeo, publishedSeo)
-      ? { title: draftSeo.seo_title ?? '', description: draftSeo.seo_description ?? '',
+    if (!priorDraft) return seeded;
+    const draftSeo = sourceSeo(priorDraft.id);
+    const publishedSeo = priorPublished ? sourceSeo(priorPublished.id) : null;
+    return draftSeo && !safeEqual(draftSeo, publishedSeo)
+      ? { title: draftSeo.seo_title, description: draftSeo.seo_description,
         noindex: Number(draftSeo.noindex ?? 0), ogTitle: draftSeo.og_title ?? null, ogDescription: draftSeo.og_description ?? null }
       : seeded;
   };
@@ -578,8 +579,11 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
         }
       } else {
         const expectedNullFields = ['legacy_id', 'created_by_id', 'updated_by_id', 'locale', 'center_phone', 'manager_phone',
-          'student_document_form_url', 'seller_name', 'seller_inn', 'seller_ogrnip'];
+          'student_document_form_url', 'seller_name', 'seller_inn', 'seller_ogrnip',
+          ...(page.slug === expectedPages[0].slug ? ['privacy_seed_sha_256'] : ['organization_seed_sha_256', 'organization_anchor_history'])];
         if (expectedNullFields.some(field => row[field] != null)) add('pages', 'organization-seed-page-created-field-mismatch');
+        if (page.slug === expectedPages[0].slug && row.show_privacy_previous_edition != null
+            && Number(row.show_privacy_previous_edition) !== 1) add('pages', 'organization-seed-page-created-field-mismatch');
         if (!isValidTimestamp(row.created_at) || !isValidTimestamp(row.updated_at)) add('pages', 'organization-seed-page-created-timestamp-mismatch');
       }
       if (page.slug === expectedPages[0].slug
@@ -1110,7 +1114,8 @@ function compareExpectedRows(sourceDb, candidateDb, table, sourceColumns, candid
 export function organizationSeedRowChangeAllowed(table, key, before, after, changedFields, transform) {
   const postimage = transform?.postimage;
   if (!postimage) return false;
-  const id = String(key?.[0]?.integer ?? key?.[0] ?? '');
+  const rowId = value => String(value?.integer ?? value ?? '');
+  const id = rowId(key?.[0]);
   if (table === 'pages') {
     if (!before && postimage.pageIds.has(id)) return true;
     if (!after && postimage.sourcePageIds.has(id)) return true;
@@ -1138,8 +1143,8 @@ export function organizationSeedRowChangeAllowed(table, key, before, after, chan
     }
     const binding = postimage.pageLinkChangeBindings?.get(id);
     if (binding && before && after) {
-      return String(before.entity_id) === binding.sourcePageId && String(after.entity_id) === binding.candidatePageId
-        && String(before.cmp_id) === binding.sourceCmpId && String(after.cmp_id) === binding.candidateCmpId
+      return rowId(before.entity_id) === binding.sourcePageId && rowId(after.entity_id) === binding.candidatePageId
+        && rowId(before.cmp_id) === binding.sourceCmpId && rowId(after.cmp_id) === binding.candidateCmpId
         && before.component_type === 'shared.seo' && after.component_type === 'shared.seo'
         && before.field === 'seo' && after.field === 'seo'
         && changedFields.every(field => ['entity_id', 'cmp_id'].includes(field));

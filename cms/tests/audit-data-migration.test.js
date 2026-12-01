@@ -281,8 +281,8 @@ test('organization seed row allowances bind both owners and each slug’s exact 
   missingSourceOwner.postimage.sourceSeoOwners = new Map();
   assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), { id: 17 }, { id: 17 }, ['og_title'], missingSourceOwner), false);
 
-  const before = { id: 27, entity_id: 6, cmp_id: 17, component_type: 'shared.seo', field: 'seo', order: 1 };
-  const after = { ...before, entity_id: 7 };
+  const before = { id: 27, entity_id: { integer: '6' }, cmp_id: { integer: '17' }, component_type: 'shared.seo', field: 'seo', order: 1 };
+  const after = { ...before, entity_id: { integer: '7' } };
   assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), before, after, ['entity_id'], transform), true);
   assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), { ...before, entity_id: 99 }, after, ['entity_id'], transform), false);
   assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), before, { ...after, entity_id: 99 }, ['entity_id'], transform), false);
