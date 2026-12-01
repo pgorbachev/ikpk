@@ -245,6 +245,21 @@ test('ordinary signed-offer URLs and the hidden privacy relation are rejected on
     body: `<p><a href=${signedUrl}>Оферта с печатью</a></p>`,
   } }), /подписанн|оферт/i, 'HTML with an unquoted canonical URL must obey the same restriction');
 
+  const nativeDraft = await app.documents('api::page.page').findOne({
+    documentId: organizationDocumentId, status: 'draft', populate: { organization_sections: { populate: ['documents'] } },
+  });
+  const firstSection = nativeDraft.organization_sections[0];
+  const nativeSections = nativeDraft.organization_sections.map((section) => section.id === firstSection.id
+    ? { id: section.id, title: section.title, anchor: section.anchor, kind: section.kind, visible: section.visible, documents: { connect: [signedOfferId] } }
+    : { id: section.id, title: section.title, anchor: section.anchor, kind: section.kind, visible: section.visible });
+  await assert.rejects(() => app.documents('api::page.page').update({
+    documentId: organizationDocumentId, status: 'draft', data: { organization_sections: nativeSections },
+  }), /оферт/i, 'native section relations cannot place the signed offer');
+  nativeSections[0].documents.connect = [inactiveGeneralId];
+  await assert.rejects(() => app.documents('api::page.page').update({
+    documentId: organizationDocumentId, status: 'draft', data: { organization_sections: nativeSections },
+  }), /действующ/i, 'native section relations require an active PDF');
+
   const privacy = read.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
   const hiddenSigned = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
     { privacyPreviousEditionId: signedOfferId, showPrivacyPreviousEdition: false }, { 'if-match': `"${privacy.revision}"` });
