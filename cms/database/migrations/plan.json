@@ -727,7 +727,7 @@
       },
       {
         "path": "scripts/organization-content-seed-strapi.mjs",
-        "sha256": "6af9c19f05a8efbbb25462908e69b1f511ab7a32b41a05665e36ecf1abe6e5ef"
+        "sha256": "bf60ddb9c74bf63bb1c6726933e6e76d428db9a42050ae98ec31aabaef96d59f"
       },
       {
         "path": "scripts/organization-content-seed-writer.mjs",
@@ -735,7 +735,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "e1c41e8240bed6a47d70e142c5b00c58dff87d6b54b6812d88d14a2f0adaf92d"
+        "sha256": "5b3bbb0b991c167cf0216736e19db8a1d13867f086b85277ee81f2f2e75c7c61"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",

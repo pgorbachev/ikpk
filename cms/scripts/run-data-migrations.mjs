@@ -13,7 +13,11 @@ import { auditMigration } from './audit-data-migration.mjs';
 import { captureSeminarStageSnapshot, snapshotFingerprint } from './seminar-migration-snapshot.mjs';
 import { auditSeminarMigrationComposition } from './audit-seminar-migration-composition.mjs';
 import { readOrganizationSeedManifest } from './organization-content-seed-manifest.mjs';
-import { applyOrganizationContentSeedWithTemporaryToken } from './organization-content-seed-strapi.mjs';
+import { organizationContentSeedFingerprint } from './organization-content-seed-writer.mjs';
+import {
+  applyOrganizationContentSeedWithTemporaryToken, cleanupOrganizationSeedTemporaryToken,
+  organizationSeedTemporaryTokenIdentity,
+} from './organization-content-seed-strapi.mjs';
 
 const MODULE_PATH = fileURLToPath(import.meta.url);
 const CMS_ROOT = resolve(dirname(MODULE_PATH), '..');
@@ -736,14 +740,21 @@ export function productionLifecycle(artifactDir, closedLoadSecrets) {
       defaultLifecycleQueue = task.then(() => lifecycleHeld, () => undefined);
       return task;
     },
-    async runOrganizationSeed({ candidateDbPath, operationId, seed, privateDirectory, recordCompletion, onCheckpoint }) {
+    async runOrganizationSeed({ candidateDbPath, operationId, seed, privateDirectory, manifestSha256,
+      seedSha256, onTokenIntent, onTokenCreated, recordCompletion, onCheckpoint }) {
       const instance = await this.loadClosed({ candidateDbPath, onCheckpoint });
       try {
         return await applyOrganizationContentSeedWithTemporaryToken(seed, {
           strapi: instance.strapi, operationId, privateDirectory,
+          seedManifestSha256: manifestSha256, seedSha256, onTokenIntent, onTokenCreated,
           onApplied: recordCompletion,
         });
       } finally { await this.destroy(instance); }
+    },
+    async cleanupOrganizationSeedToken({ candidateDbPath, reservation, onCheckpoint }) {
+      const instance = await this.loadClosed({ candidateDbPath, onCheckpoint });
+      try { return await cleanupOrganizationSeedTemporaryToken(instance.strapi, reservation); }
+      finally { await this.destroy(instance); }
     },
     destroy(instance) { return instance.destroy(); },
   };
@@ -855,6 +866,76 @@ async function recordStepInKnex(trx, { operationId, lineageId, step, result }) {
   const row = { lineage_id: lineageId, operation_id: operationId, step_id: step.id, payload_sha256: step.sha256, result_json: JSON.stringify(result ?? {}), completed_at: new Date().toISOString() };
   await trx(LEDGER_TABLE).insert(row);
   return row;
+}
+
+function organizationSeedTokenReservation(receipt, receiptPath, organizationSeed, operationId, tokenId) {
+  const identity = organizationSeedTemporaryTokenIdentity({
+    operationId, seedManifestSha256: organizationSeed.seedSha256,
+    seedSha256: organizationContentSeedFingerprint(organizationSeed.seed),
+  });
+  const current = receipt.organizationSeed?.tokenReservation;
+  if (current) {
+    for (const [key, value] of Object.entries(identity)) {
+      if (current[key] !== value) fail('temporary token reservation differs from the admitted organization seed');
+    }
+    if (current.version !== 1 || (current.tokenId !== null && current.tokenId !== undefined
+        && (!Number.isInteger(current.tokenId) || current.tokenId < 1))) {
+      fail('temporary token reservation is malformed');
+    }
+    if (tokenId !== undefined && current.tokenId != null && current.tokenId !== tokenId) {
+      fail('temporary token ID differs from its durable operation reservation');
+    }
+    if (tokenId !== undefined && current.tokenId !== tokenId) {
+      current.tokenId = tokenId;
+      atomicJson(receiptPath, receipt);
+    }
+    return current;
+  }
+  if (tokenId !== undefined) fail('temporary token was created without its durable operation reservation');
+  const reservation = { version: 1, ...identity, tokenId: null };
+  receipt.organizationSeed.tokenReservation = reservation;
+  atomicJson(receiptPath, receipt);
+  return reservation;
+}
+
+function organizationSeedEffectsFromLedger(row, { operationId, step, organizationSeed, reservation }) {
+  if (!row || row.operation_id !== operationId || row.payload_sha256 !== step.sha256) {
+    fail('organization seed ledger row differs from the admitted operation and step');
+  }
+  let recorded;
+  try { recorded = JSON.parse(row.result_json); }
+  catch { fail('organization seed ledger result is not valid JSON'); }
+  const seedSha256 = organizationContentSeedFingerprint(organizationSeed.seed);
+  const expectedDocumentDigests = organizationSeed.seed.documents.map(({ key, sha256 }) => ({ key, sha256 }));
+  const temporaryTokenId = recorded?.temporaryTokenId;
+  if (!['applied', 'already-applied'].includes(recorded?.status)
+      || recorded.operationId !== operationId
+      || recorded.seedManifestSha256 !== organizationSeed.seedSha256
+      || recorded.seedSha256 !== seedSha256
+      || JSON.stringify(recorded.evidence) !== JSON.stringify(organizationSeed.evidence)
+      || JSON.stringify(recorded.documents) !== JSON.stringify(organizationSeed.documentDigests)
+      || recorded.documentCount !== expectedDocumentDigests.length
+      || JSON.stringify(recorded.documentDigests) !== JSON.stringify(expectedDocumentDigests)
+      || !Number.isInteger(recorded.initializedTeachers) || recorded.initializedTeachers < 0
+      || !Number.isInteger(temporaryTokenId) || temporaryTokenId < 1
+      || reservation?.version !== 1 || reservation.operationId !== operationId
+      || reservation.manifestSha256 !== organizationSeed.seedSha256
+      || reservation.seedSha256 !== seedSha256 || reservation.tokenId !== temporaryTokenId) {
+    fail('organization seed ledger effects do not match the admitted manifest, fingerprint, token and operation');
+  }
+  return {
+    status: recorded.status, seedSha256, documentCount: recorded.documentCount,
+    documentDigests: expectedDocumentDigests, initializedTeachers: recorded.initializedTeachers,
+    temporaryTokenId,
+  };
+}
+
+async function cleanupOrganizationSeedToken(adapter, candidateDbPath, reservation, onCheckpoint) {
+  if (!reservation) return;
+  if (typeof adapter.cleanupOrganizationSeedToken !== 'function') {
+    fail('resuming an organization seed requires the trusted closed Strapi token cleanup adapter');
+  }
+  await adapter.cleanupOrganizationSeedToken({ candidateDbPath, reservation, onCheckpoint });
 }
 
 // Only a root-sealed, operation-bound CI artifact may authorize this narrow
@@ -978,6 +1059,22 @@ function selectOccurrenceStep(release, sourceDbPath, inheritedAdmission) {
     if(!selected)fail('eligible source has no packaged v2 occurrence step');
   }
   return {...release,steps:release.steps.filter(step=>step.handler!=='reviewed-schedule'||step.id===selected.id)};
+}
+
+/** Select the exact already-admitted occurrence variant recorded in an immutable receipt. */
+export function selectOccurrenceStepFromReceipt(release, receipt) {
+  const candidates = release.steps.filter(step => step.handler === 'reviewed-schedule');
+  if (candidates.length <= 1) return release;
+  if (candidates.length !== 2) fail('release must contain the known v1 and v2 occurrence choices');
+  const knownIds = new Set(['seminar-occurrence-model-v1', OCCURRENCE_V2_STEP]);
+  const recorded = (receipt.steps ?? []).filter(step => step.handler === 'reviewed-schedule');
+  if (recorded.length !== 1 || !knownIds.has(recorded[0]?.id)) {
+    fail('prepared receipt must identify exactly one known occurrence version');
+  }
+  const selected = candidates.find(step => step.id === recorded[0].id
+    && step.sha256 === recorded[0].sha256 && step.handler === recorded[0].handler);
+  if (!selected) fail('prepared receipt occurrence step is not an exact packaged version');
+  return { ...release, steps: release.steps.filter(step => step.handler !== 'reviewed-schedule' || step.id === selected.id) };
 }
 
 export function verifyRegistryBinding({ binding, receipt, candidateDbPath, contract }) {
@@ -1298,6 +1395,10 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         ensureLedger(candidate);
         existing = completedStep(candidate, lineageId, step, operationId);
       } finally { candidate.close(); }
+      const stepCheckpoint = async (name) => {
+        receipt.lifecycle.push({ event: name, stepId: step.id, at: new Date().toISOString() });
+        atomicJson(receiptPath, receipt);
+      };
       if (!inherited && existing && existing.operation_id !== operationId && SEMINAR_HANDLERS.has(step.handler)) fail('existing seminar steps require a sealed inherited cohort; refusing replay');
       if (inherited && SEMINAR_HANDLERS.has(step.handler) && (!existing || existing.payload_sha256 !== step.sha256)) fail('inherited seminar step is missing; refusing replay');
       let binding;
@@ -1330,6 +1431,18 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         await snapshotStage(step.id, { allowCapture: receipt.pendingSnapshotStep === step.id });
         if (receipt.pendingSnapshotStep === step.id) { receipt.pendingSnapshotStep = null; atomicJson(receiptPath, receipt); }
         if (stopAfterStage === step.id) return { ...publicStatus(receipt, readCandidateState(candidateDbPath, receipt)), pausedAfterStage: step.id };
+        if (step.handler === 'organization-content-seed') {
+          if (!organizationSeed || existing.operation_id !== operationId) fail('organization seed ledger row is not bound to this admitted operation');
+          const reservation = receipt.organizationSeed?.tokenReservation;
+          const effects = organizationSeedEffectsFromLedger(existing, { operationId, step, organizationSeed, reservation });
+          await cleanupOrganizationSeedToken(adapter, candidateDbPath, reservation, stepCheckpoint);
+          if (receipt.organizationSeed.effects
+              && JSON.stringify(receipt.organizationSeed.effects) !== JSON.stringify(effects)) {
+            fail('organization seed receipt effects differ from the committed ledger result');
+          }
+          receipt.organizationSeed.effects = effects;
+          atomicJson(receiptPath, receipt);
+        }
         continue;
       }
       if (step.handler === 'content-admin-permissions') {
@@ -1343,20 +1456,48 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         } finally { if (instance !== undefined) await adapter.destroy(instance); }
         receipt.phase = 'data-steps-in-progress';atomicJson(receiptPath, receipt);
       } else {
-        const stepCheckpoint = async (name) => {
-          receipt.lifecycle.push({ event: name, stepId: step.id, at: new Date().toISOString() });
-          atomicJson(receiptPath, receipt);
-        };
         const beforeAttempt = binding && step.handler !== 'organization-content-seed'
           ? logicalDatabaseFingerprint(candidateDbPath) : null;
         try {
           if (step.handler === 'organization-content-seed') {
             if (!organizationSeed || typeof adapter.runOrganizationSeed !== 'function') fail('organization seed requires its trusted closed Strapi lifecycle adapter');
+            const seedSha256 = organizationContentSeedFingerprint(organizationSeed.seed);
+            const priorReservation = receipt.organizationSeed?.tokenReservation;
+            if (priorReservation) {
+              organizationSeedTokenReservation(receipt, receiptPath, organizationSeed, operationId);
+              await cleanupOrganizationSeedToken(adapter, candidateDbPath, priorReservation, stepCheckpoint);
+              if (priorReservation.tokenId != null) {
+                priorReservation.tokenId = null;
+                atomicJson(receiptPath, receipt);
+              }
+            }
             let initializedTeachers = 0;
             const result = await adapter.runOrganizationSeed({
               candidateDbPath, operationId, seed: organizationSeed.seed, privateDirectory: privateDocumentsDirectory,
+              manifestSha256: organizationSeed.seedSha256, seedSha256,
+              onTokenIntent: async (identity) => {
+                const reservation = organizationSeedTokenReservation(receipt, receiptPath, organizationSeed, operationId);
+                if (Object.entries(identity).some(([key, value]) => reservation[key] !== value)) {
+                  fail('temporary token identity differs from the admitted organization seed');
+                }
+              },
+              onTokenCreated: async (identity) => {
+                const reservation = organizationSeedTokenReservation(receipt, receiptPath, organizationSeed, operationId, identity.tokenId);
+                if (Object.entries(identity).some(([key, value]) => reservation[key] !== value)) {
+                  fail('created temporary token differs from its durable operation reservation');
+                }
+              },
               onCheckpoint: stepCheckpoint,
               recordCompletion: async (trx, applied) => {
+                const reservation = receipt.organizationSeed?.tokenReservation;
+                if (applied?.operationId !== operationId
+                    || applied?.seedManifestSha256 !== organizationSeed.seedSha256
+                    || applied?.seedSha256 !== seedSha256
+                    || applied?.temporaryTokenId !== reservation?.tokenId
+                    || JSON.stringify(applied?.evidence) !== JSON.stringify(organizationSeed.evidence)
+                    || JSON.stringify(applied?.documents) !== JSON.stringify(organizationSeed.documentDigests)) {
+                  fail('organization seed completion differs from its admitted manifest, fingerprint, token and operation');
+                }
                 const nullTeacherRows = await trx('teachers').whereNull('hidden_from_listings').count({ count: '*' });
                 initializedTeachers = Number(nullTeacherRows[0]?.count ?? 0);
                 await trx('teachers').whereNull('hidden_from_listings').update({ hidden_from_listings: false });
@@ -1554,7 +1695,7 @@ export function verifyPreparedOrganizationSeed({ candidateDbPath: rawCandidateDb
       || existsSync(`${candidateDbPath}-wal`) || existsSync(`${candidateDbPath}-shm`)) {
     fail('candidate SQLite database must be a regular single-link closed file without WAL or SHM sidecars');
   }
-  const plan = resolvePlan(artifactDir);
+  const plan = selectOccurrenceStepFromReceipt(resolvePlan(artifactDir), receipt);
   const release = receipt.organizationSeed.binding ? plan : { ...plan, steps: plan.steps.filter(step => step.handler !== 'organization-content-seed') };
   verifyPlanAndReceipt(release, receipt);
   const privateRoot = privateDirectory(abs(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, 'IKPK_PRIVATE_DOCUMENTS_ROOT'), 'private documents directory');
@@ -1614,7 +1755,7 @@ function atomicSymlink(target, linkPath) {
   }
 }
 function verifyCandidatePlan(receipt, codeRelease) {
-  let release = resolvePlan(codeRelease);
+  let release = selectOccurrenceStepFromReceipt(resolvePlan(codeRelease), receipt);
   if (!receipt.organizationSeed?.binding) {
     release = { ...release, steps: release.steps.filter(step => !['organization-content-seed', 'book-seller-normalize'].includes(step.handler)) };
   }

@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TARGET_PEOPLE } from '../scripts/institute-method-author-classification.mjs';
+import { organizationContentSeedFingerprint } from '../scripts/organization-content-seed-writer.mjs';
+import { organizationSeedTemporaryTokenIdentity } from '../scripts/organization-content-seed-strapi.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const runnerPath = join(repoRoot, 'cms/scripts/run-data-migrations.mjs');
@@ -240,7 +242,7 @@ function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) 
   cpSync(sourceMigrations, join(artifactDir, 'database/migrations'), { recursive: true });
   mkdirSync(join(artifactDir, 'scripts'), { recursive: true });
   mkdirSync(join(artifactDir, 'database/migrations/data-steps'), { recursive: true });
-  const packagedScripts = ['run-data-migrations.mjs', 'seminar-migration-snapshot.mjs', 'audit-seminar-migration-composition.mjs', 'audit-migration-stage-ledger.mjs', 'audit-seminar-schema-sync.mjs', 'audit-schedule-business-rules.mjs', 'audit-schedule-migration.mjs', 'migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs', 'audit-documents-migration.mjs', 'audit-content-migration.mjs', 'verify-seminar-proof-artifact.py', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs'];
+  const packagedScripts = ['run-data-migrations.mjs', 'seminar-migration-snapshot.mjs', 'audit-seminar-migration-composition.mjs', 'audit-migration-stage-ledger.mjs', 'audit-seminar-schema-sync.mjs', 'audit-schedule-business-rules.mjs', 'audit-schedule-migration.mjs', 'migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs', 'audit-documents-migration.mjs', 'audit-content-migration.mjs', 'verify-seminar-proof-artifact.py', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs', 'organization-content-seed-manifest.mjs', 'organization-content-seed-strapi.mjs', 'organization-content-seed-writer.mjs'];
   for (const name of packagedScripts) {
     const source = join(repoRoot, 'cms/scripts', name);
     const destination = join(artifactScripts, name);
@@ -249,9 +251,12 @@ function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) 
   for (const name of ['classification.mjs', 'normalize-documents-state.mjs']) copyFileSync(join(sourceMigrations, 'data-steps', name), join(artifactDir, 'database/migrations/data-steps', name));
   writeFileSync(join(artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.51.2' } }));
   const plan = JSON.parse(readFileSync(join(sourceMigrations, 'plan.json'), 'utf8'));
+  const allPlanSteps = plan.steps;
   plan.steps = plan.steps.filter(({ kind, handler }) => kind === 'strapi-native' || handler === 'classification');
   plan.integrity.files = packagedScripts.map((name) => ({ path: `scripts/${name}`, sha256: hash(readFileSync(join(artifactScripts, name))) }));
   plan.integrity.files.push({ path: 'database/migrations/target-schema/seminar.json', sha256: hash(readFileSync(targetSchemaPath)) });
+  plan.integrity.files.push({ path: 'database/migrations/target-schema/organization-content-seed.json', sha256: hash(readFileSync(join(artifactDir, 'database/migrations/target-schema/organization-content-seed.json'))) });
+  plan.integrity.files.push({ path: 'database/migrations/data-steps/organization-content-seed.json', sha256: hash(readFileSync(join(artifactDir, 'database/migrations/data-steps/organization-content-seed.json'))) });
   plan.integrity.files.push({ path: 'src/lib/demo193-source-empty-fields.json', sha256: hash(readFileSync(sourceEmptyFieldsPath)) });
   const payloadPath = join(artifactDir, 'database/migrations/data-steps/classification.mjs');
   writeFileSync(join(artifactDir, 'database', 'migrations', 'plan.json'), JSON.stringify(plan, null, 2));
@@ -288,7 +293,7 @@ function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) 
       await onCheckpoint?.('data-step-committed');
     },
   };
-  return { root, operationId, sourceDbPath, candidateDbPath, sourceCmsRoot, artifactDir, receiptPath, lifecycleAdapter, payloadPath, plan };
+  return { root, operationId, sourceDbPath, candidateDbPath, sourceCmsRoot, artifactDir, receiptPath, lifecycleAdapter, payloadPath, plan, allPlanSteps };
 }
 
 async function loadRunner() {
@@ -319,12 +324,241 @@ function prepareArgs(f) {
   };
 }
 
+function addOrganizationSeedToFixture(f) {
+  const allowed = new Set(['classification', 'organization-content-seed', 'book-seller-normalize']);
+  f.plan.steps = f.allPlanSteps.filter(({ kind, handler }) => kind === 'strapi-native' || allowed.has(handler));
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  const sourceDb = new Database(f.sourceDbPath);
+  try { sourceDb.exec('CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, title TEXT, slug TEXT, body TEXT, legacy_id TEXT, published_at TEXT)'); }
+  finally { sourceDb.close(); }
+  const seedDirectory = join(f.root, 'organization-seed');
+  const pdfDirectory = join(seedDirectory, 'pdfs');
+  mkdirSync(pdfDirectory, { recursive: true, mode: 0o700 }); chmodSync(seedDirectory, 0o700); chmodSync(pdfDirectory, 0o700);
+  const signedBytes = Buffer.from('%PDF-signed-fixture');
+  const unsignedBytes = Buffer.from('%PDF-unsigned-fixture');
+  const signedSha256 = hash(signedBytes), unsignedSha256 = hash(unsignedBytes);
+  writeFileSync(join(pdfDirectory, `${signedSha256}.pdf`), signedBytes, { mode: 0o600 });
+  writeFileSync(join(pdfDirectory, `${unsignedSha256}.pdf`), unsignedBytes, { mode: 0o600 });
+  const seed = {
+    schemaVersion: 1, operationId: f.operationId,
+    evidence: { stageSha256: 'c'.repeat(64) },
+    source: { signedSha256, unsignedSha256 },
+    documents: [
+      { key: 'signed', name: 'Signed.pdf', purpose: 'payment_offer_signed', sourceSha256: signedSha256,
+        sha256: signedSha256, originalName: 'Signed.pdf', file: `pdfs/${signedSha256}.pdf`, aliases: [] },
+      { key: 'unsigned', name: 'Unsigned.pdf', purpose: 'organization_offer_unsigned', sourceSha256: unsignedSha256,
+        sha256: unsignedSha256, originalName: 'Unsigned.pdf', file: `pdfs/${unsignedSha256}.pdf`, aliases: [] },
+    ],
+    organization: { title: 'Fixture', intro: 'Fixture', renderedHtml: '<p>Fixture</p>',
+      sections: [{ anchor: 'fixture', title: 'Fixture', kind: 'basic', documents: ['unsigned'], details: [], programs: [] }] },
+    privacy: { title: 'Fixture privacy', body_html: '<p>Fixture</p>' },
+  };
+  const manifestPath = join(seedDirectory, 'seed.json');
+  writeFileSync(manifestPath, JSON.stringify(seed), { mode: 0o600 });
+  const privateDocumentsDirectory = join(f.root, 'private-documents');
+  mkdirSync(privateDocumentsDirectory, { mode: 0o700 });
+  return { organizationSeedDirectory: realpathSync(seedDirectory),
+    organizationSeedSha256: hash(readFileSync(manifestPath)),
+    privateDocumentsDirectory: realpathSync(privateDocumentsDirectory), seed };
+}
+
+function organizationLedgerTransaction(db) {
+  return (table) => {
+    if (table === 'teachers') return {
+      whereNull() { return { count: async () => [{ count: 0 }], update: async () => 0 }; },
+    };
+    if (table !== 'ikpk_data_migration_history') throw new Error(`unexpected Knex table ${table}`);
+    return {
+      where(criteria) {
+        return { first: async () => db.prepare(`SELECT * FROM ${table} WHERE lineage_id=? AND step_id=?`)
+          .get(criteria.lineage_id, criteria.step_id) };
+      },
+      insert: async (row) => db.prepare(`INSERT INTO ${table} (lineage_id,operation_id,step_id,payload_sha256,result_json,completed_at) VALUES (?,?,?,?,?,?)`)
+        .run(row.lineage_id, row.operation_id, row.step_id, row.payload_sha256, row.result_json, row.completed_at),
+    };
+  };
+}
+
+async function commitOrganizationLedger(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    await operation(organizationLedgerTransaction(db));
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 async function makePrepared(t, opts) {
   const f = fixture(t, opts);
   const runner = await loadRunner();
   await runner.prepareMigration(prepareArgs(f));
   return { ...f, runner };
 }
+
+test('organization seed ledger commit resumes with bound effects and operation-only token cleanup', async (t) => {
+  const f = fixture(t, { operationId: 'op-org-seed-ledger-gap' });
+  const seedInput = addOrganizationSeedToFixture(f);
+  const stageSnapshotDir = join(f.root, 'org-stage-snapshots');
+  mkdirSync(stageSnapshotDir, { mode: 0o700 }); chmodSync(stageSnapshotDir, 0o700);
+  const args = { ...prepareArgs(f), ...seedInput, stageSnapshotDir: realpathSync(stageSnapshotDir),
+    stopAfterStage: 'book-seller-normalize-v1' };
+  const runner = await loadRunner();
+  const seedSha256 = organizationContentSeedFingerprint(seedInput.seed);
+  const tokenIdentity = organizationSeedTemporaryTokenIdentity({ operationId: f.operationId,
+    seedManifestSha256: seedInput.organizationSeedSha256, seedSha256 });
+  const tokens = new Map([[99, { id: 99, name: 'unrelated-admin-token', type: 'full-access', kind: 'content-api' }]]);
+  const counters = { runOrganizationSeed: 0, cleanup: [], admitted: null };
+  const adapter = {
+    ...f.lifecycleAdapter,
+    async cleanupOrganizationSeedToken({ reservation }) {
+      counters.cleanup.push(reservation.tokenId);
+      const token = tokens.get(reservation.tokenId);
+      if (!token) return { removed: false };
+      assert.equal(token.name, tokenIdentity.tokenName);
+      assert.equal(token.description, tokenIdentity.tokenDescription);
+      assert.equal(token.type, 'full-access');
+      tokens.delete(token.id);
+      return { removed: true };
+    },
+    async runOrganizationSeed(input) {
+      counters.runOrganizationSeed += 1;
+      await input.onTokenIntent(tokenIdentity);
+      tokens.set(77, { id: 77, name: tokenIdentity.tokenName, description: tokenIdentity.tokenDescription,
+        type: 'full-access', kind: 'content-api', lifespan: null });
+      await input.onTokenCreated({ ...tokenIdentity, tokenId: 77 });
+      const db = new Database(f.candidateDbPath);
+      try {
+        const applied = { status: 'applied', seedSha256, documentCount: 2,
+          documentDigests: seedInput.seed.documents.map(({ key, sha256 }) => ({ key, sha256 })),
+          operationId: f.operationId, seedManifestSha256: seedInput.organizationSeedSha256,
+          evidence: seedInput.seed.evidence,
+          documents: seedInput.seed.documents.map(({ file, sha256 }) => ({ file, sha256 })),
+          initializedTeachers: 0, temporaryTokenId: 77 };
+        await commitOrganizationLedger(db, (trx) => input.recordCompletion(trx, applied));
+      } finally { db.close(); }
+      throw new Error('injected crash after seed ledger commit before receipt effects and token deletion');
+    },
+    async runDataStep({ step, candidateDbPath, recordCompletion, admittedOrganizationSeed }) {
+      if (step.handler === 'classification') {
+        return f.lifecycleAdapter.runDataStep({ step, candidateDbPath, recordCompletion });
+      }
+      assert.equal(step.handler, 'book-seller-normalize');
+      counters.admitted = admittedOrganizationSeed;
+      const db = new Database(candidateDbPath);
+      try { db.transaction(() => recordCompletion(db, { organizationSeed: admittedOrganizationSeed }))(); }
+      finally { db.close(); }
+    },
+  };
+  await assert.rejects(() => runner.prepareMigration({ ...args, lifecycleAdapter: adapter }), /injected crash after seed ledger commit/);
+  const interrupted = JSON.parse(readFileSync(f.receiptPath, 'utf8'));
+  assert.equal(interrupted.organizationSeed.effects, undefined);
+  assert.equal(interrupted.organizationSeed.tokenReservation.tokenId, 77);
+  assert.ok(tokens.has(77), 'simulated process death leaves its temporary token in candidate storage');
+
+  const result = await runner.prepareMigration({ ...args, lifecycleAdapter: adapter });
+  assert.equal(result.pausedAfterStage, 'book-seller-normalize-v1');
+  assert.equal(counters.runOrganizationSeed, 1, 'a committed seed must not replay');
+  assert.deepEqual(counters.cleanup, [77]);
+  assert.deepEqual(counters.admitted, { operationId: f.operationId,
+    manifestSha256: seedInput.organizationSeedSha256, seedSha256 });
+  assert.equal(tokens.has(77), false, 'the committed operation token is removed');
+  assert.equal(tokens.has(99), true, 'an unrelated token remains untouched');
+  const receipt = JSON.parse(readFileSync(f.receiptPath, 'utf8'));
+  assert.equal(receipt.organizationSeed.effects.temporaryTokenId, 77);
+  assert.equal(receipt.organizationSeed.effects.seedSha256, seedSha256);
+});
+
+test('organization seed retry removes its reserved uncommitted token before applying again', async (t) => {
+  const f = fixture(t, { operationId: 'op-org-seed-token-retry' });
+  const seedInput = addOrganizationSeedToFixture(f);
+  const stageSnapshotDir = join(f.root, 'org-stage-snapshots');
+  mkdirSync(stageSnapshotDir, { mode: 0o700 }); chmodSync(stageSnapshotDir, 0o700);
+  const args = { ...prepareArgs(f), ...seedInput, stageSnapshotDir: realpathSync(stageSnapshotDir),
+    stopAfterStage: 'book-seller-normalize-v1' };
+  const runner = await loadRunner();
+  const seedSha256 = organizationContentSeedFingerprint(seedInput.seed);
+  const identity = organizationSeedTemporaryTokenIdentity({ operationId: f.operationId,
+    seedManifestSha256: seedInput.organizationSeedSha256, seedSha256 });
+  const tokens = new Map([[99, { id: 99, name: 'unrelated-admin-token' }]]);
+  const cleanupIds = [];
+  let attempts = 0;
+  const adapter = {
+    ...f.lifecycleAdapter,
+    async cleanupOrganizationSeedToken({ reservation }) {
+      cleanupIds.push(reservation.tokenId);
+      const token = tokens.get(reservation.tokenId);
+      if (!token) return { removed: false };
+      assert.equal(token.name, identity.tokenName);
+      assert.equal(token.description, identity.tokenDescription);
+      tokens.delete(token.id);
+      return { removed: true };
+    },
+    async runOrganizationSeed(input) {
+      attempts += 1;
+      await input.onTokenIntent(identity);
+      const tokenId = attempts === 1 ? 77 : 78;
+      tokens.set(tokenId, { id: tokenId, name: identity.tokenName,
+        description: identity.tokenDescription, type: 'full-access', kind: 'content-api', lifespan: null });
+      await input.onTokenCreated({ ...identity, tokenId });
+      if (attempts === 1) throw new Error('injected stop before seed ledger commit');
+      const db = new Database(f.candidateDbPath);
+      try {
+        await commitOrganizationLedger(db, (trx) => input.recordCompletion(trx, {
+          status: 'applied', seedSha256, documentCount: 2,
+          documentDigests: seedInput.seed.documents.map(({ key, sha256 }) => ({ key, sha256 })),
+          operationId: f.operationId, seedManifestSha256: seedInput.organizationSeedSha256,
+          evidence: seedInput.seed.evidence,
+          documents: seedInput.seed.documents.map(({ file, sha256 }) => ({ file, sha256 })),
+          initializedTeachers: 0, temporaryTokenId: tokenId,
+        }));
+      } finally { db.close(); }
+      tokens.delete(tokenId);
+      return { status: 'applied', seedSha256, documentCount: 2,
+        documentDigests: seedInput.seed.documents.map(({ key, sha256 }) => ({ key, sha256 })),
+        temporaryTokenId: tokenId };
+    },
+    async runDataStep({ step, candidateDbPath, recordCompletion, admittedOrganizationSeed }) {
+      if (step.handler === 'classification') return f.lifecycleAdapter.runDataStep({ step, candidateDbPath, recordCompletion });
+      const db = new Database(candidateDbPath);
+      try { db.transaction(() => recordCompletion(db, { organizationSeed: admittedOrganizationSeed }))(); }
+      finally { db.close(); }
+    },
+  };
+  await assert.rejects(() => runner.prepareMigration({ ...args, lifecycleAdapter: adapter }), /injected stop before seed ledger commit/);
+  assert.ok(tokens.has(77));
+  const result = await runner.prepareMigration({ ...args, lifecycleAdapter: adapter });
+  assert.equal(result.pausedAfterStage, 'book-seller-normalize-v1');
+  assert.equal(attempts, 2);
+  assert.deepEqual(cleanupIds, [77]);
+  assert.equal(tokens.has(77), false);
+  assert.equal(tokens.has(99), true);
+});
+
+test('prepared-plan verification pins exactly the occurrence step identity from the receipt', async (t) => {
+  const f = fixture(t, { operationId: 'op-occurrence-receipt-selection' });
+  const runner = await loadRunner();
+  const candidates = f.allPlanSteps.filter(step => step.handler === 'reviewed-schedule');
+  assert.equal(candidates.length, 2);
+  const baseSteps = f.allPlanSteps.filter(step => step.handler !== 'reviewed-schedule');
+  const release = { steps: [...baseSteps, ...candidates] };
+  for (const candidate of candidates) {
+    const receipt = { steps: [...baseSteps, candidate] };
+    assert.deepEqual(runner.selectOccurrenceStepFromReceipt(release, receipt).steps,
+      [...baseSteps, candidate]);
+  }
+  const first = candidates[0], second = candidates[1];
+  for (const receipt of [
+    { steps: baseSteps },
+    { steps: [...baseSteps, first, first] },
+    { steps: [...baseSteps, { ...first, sha256: 'f'.repeat(64) }] },
+    { steps: [...baseSteps, { ...first, id: 'unknown-occurrence-v9' }] },
+    { steps: [...baseSteps, { ...first, id: first.id, sha256: second.sha256 }] },
+  ]) {
+    assert.throws(() => runner.selectOccurrenceStepFromReceipt(release, receipt), /receipt.*occurrence|occurrence.*receipt/i);
+  }
+});
 
 test('runner refuses a packaged course-group schema without a plan integrity entry', async (t) => {
   const f = fixture(t, { operationId: 'op-course-group-schema-unbound' });

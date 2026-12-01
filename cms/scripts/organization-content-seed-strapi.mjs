@@ -166,15 +166,22 @@ export async function applyOrganizationContentSeedToStrapi(seed, {
 
 /** Use and remove a full-access key that exists only in the fenced candidate database. */
 export async function applyOrganizationContentSeedWithTemporaryToken(seed, {
-  strapi, privateDirectory, privateFiles, maxBytes, operationId, onApplied,
+  strapi, privateDirectory, privateFiles, maxBytes, operationId, seedManifestSha256,
+  seedSha256, onTokenIntent, onTokenCreated, onApplied,
 } = {}) {
   if (!strapi || typeof operationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(operationId)) {
     fail('a loaded candidate and stable operationId are required');
   }
+  const reservation = organizationSeedTemporaryTokenIdentity({ operationId, seedManifestSha256, seedSha256 });
+  const tokenQuery = strapi.db.query('admin::api-token');
+  const collisions = await tokenQuery.findMany({ where: { name: reservation.tokenName } });
+  if (!Array.isArray(collisions)) fail('candidate Strapi returned invalid token collision results');
+  if (collisions.length) fail('operation-bound temporary token name already exists; refusing to replace or reuse it');
+  await onTokenIntent?.(reservation);
   const tokens = strapi.service('admin::api-token');
   const token = await tokens.create({
-    name: `ikpk-org-seed-${operationId}`,
-    description: 'Short-lived key for one fenced organization seed migration',
+    name: reservation.tokenName,
+    description: reservation.tokenDescription,
     type: 'full-access',
     kind: 'content-api',
     lifespan: null,
@@ -186,10 +193,13 @@ export async function applyOrganizationContentSeedWithTemporaryToken(seed, {
     await strapi.db.query('admin::api-token').delete({ where: { id: token.id } });
     fail('candidate Strapi did not return the temporary full-access key');
   }
+  await onTokenCreated?.({ ...reservation, tokenId: token.id });
   let result, applyError;
   try {
     result = await applyOrganizationContentSeedToStrapi(seed, {
-      strapi, fullAccessToken: token.accessKey, privateDirectory, privateFiles, maxBytes, onApplied,
+      strapi, fullAccessToken: token.accessKey, privateDirectory, privateFiles, maxBytes,
+      onApplied: typeof onApplied === 'function'
+        ? (trx, applied) => onApplied(trx, { ...applied, temporaryTokenId: token.id }) : undefined,
     });
   } catch (error) {
     applyError = error;
@@ -202,7 +212,55 @@ export async function applyOrganizationContentSeedWithTemporaryToken(seed, {
     throw failure;
   }
   if (applyError) throw applyError;
-  return result;
+  return { ...result, temporaryTokenId: token.id };
+}
+
+export function organizationSeedTemporaryTokenIdentity({ operationId, seedManifestSha256, seedSha256 } = {}) {
+  if (typeof operationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(operationId)
+      || !/^[a-f0-9]{64}$/.test(seedManifestSha256 ?? '') || !/^[a-f0-9]{64}$/.test(seedSha256 ?? '')) {
+    fail('temporary token identity requires exact operation, manifest and seed fingerprints');
+  }
+  return {
+    operationId,
+    manifestSha256: seedManifestSha256,
+    seedSha256,
+    tokenName: `ikpk-org-seed-${operationId}`,
+    tokenDescription: `Fenced organization seed ${operationId}; manifest ${seedManifestSha256}; seed ${seedSha256}`,
+  };
+}
+
+/** Remove only a token admitted by this operation's durable reservation. */
+export async function cleanupOrganizationSeedTemporaryToken(strapi, reservation) {
+  if (!strapi) fail('a loaded candidate is required for temporary token cleanup');
+  const expected = organizationSeedTemporaryTokenIdentity({
+    operationId: reservation.operationId,
+    seedManifestSha256: reservation.manifestSha256,
+    seedSha256: reservation.seedSha256,
+  });
+  if (reservation.tokenName !== expected.tokenName || reservation.tokenDescription !== expected.tokenDescription
+      || (reservation.tokenId !== null && reservation.tokenId !== undefined
+        && (!Number.isInteger(reservation.tokenId) || reservation.tokenId < 1))) {
+    fail('temporary token reservation differs from its operation and seed binding');
+  }
+  const query = strapi.db.query('admin::api-token');
+  const rows = await query.findMany({ where: reservation.tokenId == null
+    ? { name: expected.tokenName } : { id: reservation.tokenId } });
+  if (!Array.isArray(rows)) fail('candidate Strapi returned invalid token cleanup results');
+  const token = reservation.tokenId == null
+    ? (rows.length === 0 ? null : rows.length === 1 ? rows[0] : null)
+    : (rows.length === 0 ? null : rows.length === 1 ? rows[0] : null);
+  if (!token) {
+    if (reservation.tokenId == null && rows.length > 1) fail('multiple candidate tokens match the reserved operation name; cleanup refused');
+    if (reservation.tokenId != null && rows.length > 1) fail('reserved temporary token ID is ambiguous; cleanup refused');
+    return { removed: false };
+  }
+  if ((reservation.tokenId != null && token.id !== reservation.tokenId)
+      || token.name !== expected.tokenName || token.description !== expected.tokenDescription
+      || token.type !== 'full-access' || token.kind !== 'content-api' || token.lifespan != null) {
+    fail('candidate token does not match the reserved operation identity; cleanup refused');
+  }
+  await query.delete({ where: { id: token.id } });
+  return { removed: true };
 }
 
 /** Resolve the requested module, then apply only its explicit default seed. */
