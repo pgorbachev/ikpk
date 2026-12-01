@@ -7,6 +7,7 @@ import { REPO_ROOT, WEB_ROOT } from './helpers/cms-content-publication-contract'
 import { attr, findAll, textOf, walk } from './helpers/dom';
 import { managedPdfHref, selectSiteDocumentHref, validateSellerRecords, validateSiteDocumentCollection } from '../src/lib/data';
 import { legacySectionTargetMap, translateLegacySectionQuery } from '../src/lib/legacy-section-query';
+import { publishManagedPdfRelease } from '../scripts/lib/managed-pdf-release';
 import { validPrivacyText } from '../../cms/tests/fixtures/organization-privacy.mjs';
 
 const PINNED = join(REPO_ROOT, 'fixtures', 'content-snapshot');
@@ -404,6 +405,18 @@ describe('публичные страницы из опубликованног�
 });
 
 describe('совместимость старого номера раздела и безопасные managed PDF', () => {
+  it('refuses disabling payment while a signed offer still has a raw media route', () => {
+    const snapshot = snapshotDir('disabled-raw-signed-offer', true, ({ content }) => {
+      const documents = content.site_documents as Array<{ url: string; aliases: string[] }>;
+      documents.find(({ url }) => url === SIGNED_HREF)!.aliases.push('/uploads/legacy-signed-offer.pdf');
+    });
+    const dist = join(root(), 'disabled-raw-signed-offer');
+    mkdirSync(dist);
+    expect(() => publishManagedPdfRelease({
+      snapshotPath: join(snapshot, 'snapshot.json'), dist, paymentEnabled: false, siteUrl: new URL('https://ikpk.su'),
+    })).toThrow(/signed offer raw upload alias/);
+  });
+
   const canonicalSections = Array.from({ length: 17 }, (_, index) => ({
     anchor: `section-${index + 1}`, legacy_anchor: String(index + 1), visible: true,
   }));

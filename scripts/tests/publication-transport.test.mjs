@@ -45,11 +45,11 @@ function completeJsonLines(contents) {
 
 function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, nonPdf = false,
   duplicateManifestKey = false, body = `${name} charter`, path = 'docs/charter.pdf',
-  alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf',
+  alias = '/media/charter-legacy.pdf', signedRoute = '/documents/signed-offer.pdf', offerUrl = signedRoute,
   offerBody = 'shared signed offer' } = {}) {
   const sourceDir = join(root, `managed-${name}`);
   mkdirSync(sourceDir, { recursive: true });
-  writeFileSync(join(sourceDir, 'index.html'), `<a href="/uploads/signed-offer.pdf">Offer</a>`);
+  writeFileSync(join(sourceDir, 'index.html'), `<a href="${signedRoute}">Offer</a>`);
   const pdfBytes = nonPdf ? Buffer.from(`${body} is not a PDF\n`) : Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`);
   const offerBytes = Buffer.from(`%PDF-1.7\n${offerBody}\n%%EOF\n`);
   if (pdf) {
@@ -57,12 +57,13 @@ function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = 
     writeFileSync(join(sourceDir, path), pdfBytes);
   }
   if (offer) {
-    mkdirSync(join(sourceDir, 'uploads'), { recursive: true });
-    writeFileSync(join(sourceDir, 'uploads/signed-offer.pdf'), offerBytes);
+    const offerPath = join(sourceDir, signedRoute);
+    mkdirSync(dirname(offerPath), { recursive: true });
+    writeFileSync(offerPath, offerBytes);
   }
   const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
   const active = [{ url: `/${path}`, sha256: wrongPdfDigest ? sha256(Buffer.from('different PDF bytes')) : sha256(pdfBytes), aliases: [alias] },
-    { url: '/uploads/signed-offer.pdf', sha256: sha256(offerBytes), aliases: [] }];
+    { url: signedRoute, sha256: sha256(offerBytes), aliases: [] }];
   const manifest = {
     version: 1,
     active,
@@ -149,9 +150,12 @@ for (const [caseName, optionsForCandidate] of [
   assert.match(admissionError?.message ?? '', /PDF|offer|manifest|document|digest|route|duplicate|JSON/i);
 });
 
-test('standalone transport refuses a raw media alias before switching without host routing', options, async (t) => {
+for (const rawRoute of [
+  { alias: '/uploads/charter-legacy.pdf' },
+  { signedRoute: '/uploads/signed-offer.pdf' },
+]) test(`standalone transport refuses a raw PDF route without host routing: ${Object.values(rawRoute)[0]}`, options, async (t) => {
   const f = setup(t);
-  const sourceDir = managedSource(f.root, 'raw-alias', { alias: '/uploads/charter-legacy.pdf' });
+  const sourceDir = managedSource(f.root, 'raw-alias', rawRoute);
   const operation = managedOperation(f, sourceDir, 'raw-alias', 'managed-raw-alias');
   await f.transport.withLock(async (session) => {
     await session.stage({ releaseId: operation.releaseId, sourceDir, expectedDigest: operation.treeDigest });
