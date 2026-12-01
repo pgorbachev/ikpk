@@ -168,17 +168,41 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         finally:
             os.close(original_fd)
 
+    def test_protected_cms_handoff_accepts_the_exact_staging_disabled_payment_profile(self):
+        candidate, _, _ = self.candidate(118)
+        self.root.chmod(0o2775)
+        self.release_root.chmod(0o2775)
+        config = {**self.config, 'profile': 'staging194',
+                  'siteBaseUrl': 'https://194.226.99.10', 'staticMainReleasePolicy': 'ci-only-approved'}
+        manifest_path = candidate / '.ikpk-managed-pdfs.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest['offerUrl'] = None
+        manifest_path.write_text(json.dumps(manifest))
+        (candidate / 'oplata/index.html').write_text('<p>Payment disabled on staging</p>')
+        rehearsal_host._static_main_managed_pdf_session(config)
+        digest = rehearsal_host._PUBLICATION_REMOTE_MODULE.tree_digest(str(candidate))
+        with patch.object(rehearsal_host, '_verify_managed_pdf_serving'):
+            result = rehearsal_host._activate_cms_pdf_release(config, {
+                'releaseId': candidate.name, 'expectedCurrent': 'releases/legacy-static', 'treeDigest': digest,
+            })
+        self.assertEqual(result['releaseId'], candidate.name)
+        self.assertEqual((self.root / '.managed-pdf-sealed').stat().st_mode & 0o7777, 0o700)
+        self.assertEqual((self.root / '.managed-pdf-quarantine').stat().st_mode & 0o7777, 0o700)
+
     def test_only_known_raw_upload_pdf_urls_use_the_active_static_pointer(self):
         committed = {
             'active': [{'url': '/documents/site/version.pdf', 'aliases': ['/uploads/legacy.pdf', '/media/uploads/legacy.pdf']}],
             'retired': ['/uploads/removed.pdf', '/media/uploads/removed.pdf', '/documents/site/removed.pdf'],
         }
-        config = {'currentStatic': '/var/www/ikpk/current'}
+        config = {'currentStatic': '/var/www/ikpk/current',
+                  'mediaRoots': [{'path': '/opt/ikpk-cms/shared/uploads', 'prefix': '/uploads/'}]}
         snippet = rehearsal_host._managed_upload_locations(config, committed).decode()
         self.assertIn('location = "/uploads/legacy.pdf" {', snippet)
         self.assertIn('location = "/uploads/removed.pdf" {', snippet)
-        self.assertEqual(snippet.count('try_files $uri =404;'), 2)
-        self.assertEqual(snippet.count('root /var/www/ikpk/current;'), 2)
+        self.assertEqual(snippet.count('if (!-f /var/www/ikpk/current/.ikpk-managed-pdfs.json)'), 2)
+        self.assertEqual(snippet.count('set $ikpk_managed_pdf_base /opt/ikpk-cms/shared/uploads;'), 2)
+        self.assertEqual(snippet.count('set $ikpk_managed_pdf_base /var/www/ikpk/current/uploads;'), 2)
+        self.assertIn('alias "$ikpk_managed_pdf_base/removed.pdf";', snippet)
         self.assertNotIn('location = "/media/', snippet)
         self.assertNotIn('location ^~ /uploads/', snippet)
 
