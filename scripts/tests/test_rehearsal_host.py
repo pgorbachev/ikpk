@@ -3675,7 +3675,8 @@ class StaticMainAdmissionTests(unittest.TestCase):
             build_static.assert_called_once_with(
                 config, candidate.resolve(), capture, read_only_paths=[root],
                 chat_loader_src="https://cdn-ru.bitrix24.ru/b35315886/crm/site_button/loader_2_siutnh.js",
-                operation_id="main-op", reused_capture=None, reuse_snapshot=False)
+                operation_id="main-op", reused_capture=None, reuse_snapshot=False,
+                media_evidence_out={})
 
     def test_static_main_cms_fingerprint_does_not_follow_current_static_media_symlink(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-static-main-fingerprint-") as temporary:
@@ -3972,7 +3973,9 @@ class StaticMainAdmissionTests(unittest.TestCase):
         encoded_media_url = "https://site.test/uploads/%D0%BF%D1%80%D0%BE%D0%B1%D0%B0%20media.jpg"
         self.assertIn(encoded_media_url, [argv[-1] for argv in curl_commands])
 
-    def _static_main_commit_with_media_statuses(self, media_urls, status_by_url):
+    def _static_main_commit_with_media_statuses(self, media_urls, status_by_url, tamper_evidence=False,
+                                                missing_evidence=False, protect_source=None, media_policy=True,
+                                                profileless=False):
         temporary = tempfile.TemporaryDirectory(prefix="ikpk-static-main-media-status-")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -3994,10 +3997,28 @@ class StaticMainAdmissionTests(unittest.TestCase):
         capture.mkdir(parents=True)
         (capture / "media-manifest.json").write_text(
             json.dumps({"media": [{"url": url} for url in media_urls]}), encoding="utf-8")
-        source_roots = [root / "raw-cms/uploads", root / "sealed/content.media",
-                        root / "repo/media-originals/uploads"]
+        source_root = capture.parents[2]
+        web = source_root / "web"
+        (web / ".snapshot").mkdir(parents=True)
+        (web / "src/lib").mkdir(parents=True)
+        (web / ".snapshot/snapshot.json").write_text(json.dumps({
+            "content": {"media": [{"ref": url, "contentId": "fixture"} for url in media_urls
+                                     if protect_source in (None, "snapshot") and url.startswith("/media/uploads/")
+                                     and "removed-cms" not in url]}}),
+            encoding="utf-8")
+        (web / "src/lib/media-manifest.json").write_text(json.dumps({"prebuild": True}), encoding="utf-8")
+        source_roots = [source_root / "media-originals", web / "public/media",
+                        web / ".snapshot/media-originals"]
         for path in source_roots:
             path.mkdir(parents=True)
+        if protect_source == "repo":
+            (source_roots[0] / "uploads").mkdir()
+            (source_roots[0] / "uploads/protected.png").write_bytes(b"pinned original")
+        if protect_source == "raw":
+            with (capture / "media-manifest.json").open(encoding="utf-8") as handle:
+                raw_manifest = json.load(handle)
+            raw_manifest["media"].append({"url": "/uploads/protected.png"})
+            (capture / "media-manifest.json").write_text(json.dumps(raw_manifest), encoding="utf-8")
 
         state_dir = root / "state"
         state_dir.mkdir()
@@ -4020,15 +4041,27 @@ class StaticMainAdmissionTests(unittest.TestCase):
                   "releaseRoot": str(root / "source"), "siteHealthUrl": "https://site.test/health",
                   "siteBaseUrl": "https://site.test", "siteReleaseUrl": "https://site.test/release.json",
                   "siteProbeUrls": ["https://site.test/"]}
+        if profileless:
+            config.pop("profile")
         fingerprint = {"cms": "unchanged"}
-        state._append({"version": 1, "record": "static-main-start", "operationKind": "static-main",
-                       "operationId": "main-op", "sourceSha": source_sha, "provenance": provenance,
-                       "oldStaticPath": str(old.resolve()),
-                       "oldStaticTreeSha256": rehearsal_host._tree_sha256(old),
-                       "configSha256": rehearsal_host._config_sha256(config), "cmsFingerprint": fingerprint})
+        start = {"version": 1, "record": "static-main-start", "operationKind": "static-main",
+                 "operationId": "main-op", "sourceSha": source_sha, "provenance": provenance,
+                 "oldStaticPath": str(old.resolve()),
+                 "oldStaticTreeSha256": rehearsal_host._tree_sha256(old),
+                 "configSha256": rehearsal_host._config_sha256(config), "cmsFingerprint": fingerprint}
+        if media_policy:
+            start["mediaProbePolicy"] = "orphaned-cms-raster-v1"
+        state._append(start)
+        evidence = rehearsal_host._static_main_media_evidence(config, source_root, capture)
+        # Simulate the generator rewriting its derived manifest after the prebuild route plan.
+        (web / "src/lib/media-manifest.json").write_text(json.dumps({"postbuild": True}), encoding="utf-8")
+        if tamper_evidence:
+            evidence["orphanedCmsMedia"] = ["/media/uploads/tampered.png"]
+        if missing_evidence:
+            evidence = {}
         state._append({"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
                        "operationId": "main-op", "sourceSha": source_sha,
-                       "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"})
+                       "staticTreeSha256": candidate_digest, "snapshotId": "snap:main", **evidence})
         curl_commands = []
         media_responses = {}
 
@@ -4038,10 +4071,11 @@ class StaticMainAdmissionTests(unittest.TestCase):
                 release = {"commit": source_sha, "operationId": "main-op",
                            "staticTreeSha256": candidate_digest, "snapshotId": "snap:main"}
                 return subprocess.CompletedProcess(argv, 0, json.dumps(release), "")
-            if "--write-out" in argv:
-                return subprocess.CompletedProcess(argv, 0, "200", "")
             status = status_by_url.get(argv[-1].removeprefix("https://site.test"), 200)
-            media_responses[argv[-1].removeprefix("https://site.test")] = status
+            if argv[-1].removeprefix("https://site.test") in media_urls:
+                media_responses[argv[-1].removeprefix("https://site.test")] = status
+            if "--write-out" in argv:
+                return subprocess.CompletedProcess(argv, 0, str(status), "")
             return subprocess.CompletedProcess(argv, 0 if status == 200 else 22, "", "")
 
         failure = None
@@ -4068,7 +4102,9 @@ class StaticMainAdmissionTests(unittest.TestCase):
         self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
         self.assertTrue(any(row.get("record") == "static-main-committed"
                             for row in state._operation_rows("main-op")))
-        probed_urls = [argv[-1] for argv in curl_commands if "--fail" in argv]
+        probed_urls = [argv[-1] for argv in curl_commands if argv[-1].startswith("https://site.test/")
+                       and argv[-1] not in ("https://site.test/", "https://site.test/health",
+                                            "https://site.test/release.json")]
         self.assertCountEqual(probed_urls, ["https://site.test" + url for url in
                                             [stale_base, stale_variant, *required_urls]])
         self.assertEqual(json.loads((capture / "media-manifest.json").read_text(encoding="utf-8"))["media"],
@@ -4077,6 +4113,35 @@ class StaticMainAdmissionTests(unittest.TestCase):
                                            **{url: 200 for url in required_urls}})
         for path in source_roots:
             self.assertFalse((path / asset).exists())
+
+    def test_static_main_profileless_staging_config_keeps_orphan_classification(self):
+        stale = "/media/_w/1/uploads/removed-cms-raster.png"
+        (_result, pointer, _old, candidate, _state, _commands, _capture, failure,
+         _responses, _sources) = self._static_main_commit_with_media_statuses(
+            [stale], {stale: 410}, profileless=True)
+        self.assertIsNone(failure)
+        self.assertEqual(pointer.resolve(strict=True), candidate.resolve(strict=True))
+
+    def test_static_main_media_source_evidence_missing_or_tampered_refuses_before_switch(self):
+        url = "/media/uploads/removed-cms-raster.png"
+        for option in ({"tamper_evidence": True}, {"missing_evidence": True}):
+            with self.subTest(option=option):
+                (_result, pointer, old, _candidate, _state, _commands, _capture, failure,
+                 _responses, _sources) = self._static_main_commit_with_media_statuses([url], {url: 404}, **option)
+                self.assertIsInstance(failure, rehearsal_host.HostFailure)
+                self.assertIn("media source evidence is missing or changed", str(failure))
+                self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
+
+    def test_static_main_orphan_allowlist_respects_raw_snapshot_and_repo_sources(self):
+        url = "/media/uploads/protected.png"
+        for authority in ("raw", "snapshot", "repo"):
+            with self.subTest(authority=authority):
+                (_result, pointer, old, _candidate, _state, _commands, _capture, failure,
+                 _responses, _sources) = self._static_main_commit_with_media_statuses(
+                    [url], {url: 404}, protect_source=authority)
+                self.assertIsInstance(failure, rehearsal_host.HostFailure)
+                self.assertIn("old static tree was restored", str(failure))
+                self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
 
     def test_static_main_current_media_404_rolls_back_old_pointer(self):
         current = "/media/uploads/current-cms-image.webp"
@@ -4087,6 +4152,25 @@ class StaticMainAdmissionTests(unittest.TestCase):
         self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
         self.assertTrue(any(row.get("record") == "static-main-rolled-back"
                             for row in state._operation_rows("main-op")))
+
+    def test_static_main_legacy_prepared_operation_keeps_positive_media_gate(self):
+        current = "/media/uploads/current-cms-image.webp"
+        (_result, pointer, old, _candidate, _state, _commands, _capture, failure,
+         _responses, _sources) = self._static_main_commit_with_media_statuses(
+            [current], {current: 404}, media_policy=False)
+        self.assertIsInstance(failure, rehearsal_host.HostFailure)
+        self.assertIn("old static tree was restored", str(failure))
+        self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
+
+    def test_static_main_legacy_pdf_original_and_unknown_404s_remain_fatal(self):
+        for url in ("/media/legacy-existing.jpg", "/uploads/information.pdf",
+                    "/uploads/current-original.webp", "/media/uploads/%63urrent.webp"):
+            with self.subTest(url=url):
+                (_result, pointer, old, _candidate, _state, _commands, _capture, failure,
+                 _responses, _sources) = self._static_main_commit_with_media_statuses([url], {url: 404})
+                self.assertIsInstance(failure, rehearsal_host.HostFailure)
+                self.assertIn("old static tree was restored", str(failure))
+                self.assertEqual(pointer.resolve(strict=True), old.resolve(strict=True))
 
     def test_generic_recovery_refuses_static_main_operation_kind(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-static-main-kind-") as temporary:

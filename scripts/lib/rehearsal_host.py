@@ -6635,7 +6635,8 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
                   operation_id: Optional[str] = None,
                   reused_capture: Optional[dict[str, str]] = None,
                   reuse_snapshot: bool = False,
-                  staging194_registration_links: bool = False) -> tuple[Path, str]:
+                  staging194_registration_links: bool = False,
+                  media_evidence_out: Optional[dict[str, Any]] = None) -> tuple[Path, str]:
     if staging194_registration_links and (config.get("profile", "staging194") != "staging194"
             or config.get("siteBaseUrl") != "https://194.226.99.10" or chat_loader_src is not None):
         raise HostFailure("original registration links are restricted to paired staging194 publication")
@@ -6676,6 +6677,8 @@ def _build_static(config: dict[str, Any], source_root: Path, capture: Path,
         _run_as_cms(config, web, [str(web / "node_modules/.bin/tsx"),
             str(web / "scripts/capture-content-snapshot.ts"), *capture_args], timeout=1800,
             environment=capture_environment, read_only_path=read_only_paths)
+    if media_evidence_out is not None:
+        media_evidence_out.update(_static_main_media_evidence(config, source_root, capture))
     build_environment = dict(capture_environment, MAINTENANCE_BANNER=maintenance_banner)
     if chat_loader_src is not None and config.get("profile", "staging194") == "staging194":
         build_environment["CHAT_LOADER_PROFILE"] = "staging194-static-main"
@@ -7301,6 +7304,77 @@ def _static_main_prepared(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return next((row for row in rows if row.get("record") == "static-main-prepared"), {})
 
 
+_STATIC_CMS_RASTER_RE = re.compile(r"/media/(?:_w/[1-9][0-9]*/)?uploads/(.+\.(?i:png|jpe?g|webp))\Z")
+
+
+def _static_main_sealed_media_digests(source_root: Path, capture_root: Path) -> dict[str, str]:
+    try:
+        source_root = source_root.resolve(strict=True)
+        capture_root = capture_root.resolve(strict=True)
+        snapshot_path = source_root / "web/.snapshot/snapshot.json"
+        return {"rawInventorySha256": sha256_file(capture_root / "media-manifest.json"),
+                "snapshotSha256": sha256_file(snapshot_path)}
+    except OSError as error:
+        raise HostFailure(f"static-main sealed media inputs are unavailable: {error}") from error
+
+
+def _static_main_media_evidence(config: dict[str, Any], source_root: Path,
+                                capture_root: Path) -> dict[str, Any]:
+    """Classify old captured CMS raster routes before the build generator runs."""
+    if config.get("profile", "staging194") != "staging194":
+        return {"orphanedCmsMedia": [], "mediaSourcesSha256": "not-applicable"}
+    try:
+        source_root = source_root.resolve(strict=True)
+        capture_root = capture_root.resolve(strict=True)
+        raw_doc = json.loads((capture_root / "media-manifest.json").read_text(encoding="utf-8"))
+        raw_items = raw_doc.get("media") if isinstance(raw_doc, dict) else None
+        snapshot_path = source_root / "web/.snapshot/snapshot.json"
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        content = snapshot.get("content") if isinstance(snapshot, dict) else None
+        snapshot_media = content.get("media") if isinstance(content, dict) else None
+        if not isinstance(raw_items, list) or not isinstance(snapshot_media, list):
+            raise ValueError("invalid media inventory")
+        raw_uploads = {item["url"] for item in raw_items if isinstance(item, dict)
+                       and isinstance(item.get("url"), str) and item["url"].startswith("/uploads/")}
+        snapshot_refs = {item["ref"] for item in snapshot_media if isinstance(item, dict)
+                         and isinstance(item.get("ref"), str)}
+        source_roots = (source_root / "media-originals/uploads", source_root / "web/public/media/uploads",
+                        source_root / "web/.snapshot/media-originals/uploads")
+        for root in source_roots:
+            if root.is_symlink():
+                raise ValueError("media source root is a symlink")
+        candidates = sorted({item["url"] for item in raw_items if isinstance(item, dict)
+                             and isinstance(item.get("url"), str)})
+        orphaned = []
+        for url in candidates:
+            # Percent encodings and query/fragment forms are intentionally ineligible.
+            if "%" in url or "?" in url or "#" in url:
+                continue
+            match = _STATIC_CMS_RASTER_RE.fullmatch(url)
+            if not match:
+                continue
+            relative = match.group(1)
+            parts = Path(relative).parts
+            if (Path(relative).is_absolute() or Path(relative).as_posix() != relative
+                    or "\\" in relative or "//" in relative
+                    or any(part in ("", ".", "..") for part in parts)):
+                continue
+            raw_url = "/uploads/" + relative
+            base_url = "/media/uploads/" + relative
+            if raw_url in raw_uploads or base_url in snapshot_refs:
+                continue
+            if any((root / relative).is_file() for root in source_roots):
+                continue
+            orphaned.append(url)
+        evidence = {"orphanedCmsMedia": orphaned,
+                    **_static_main_sealed_media_digests(source_root, capture_root)}
+        evidence["mediaSourcesSha256"] = hashlib.sha256(
+            json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return evidence
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise HostFailure(f"static-main media source evidence is unavailable: {error}") from error
+
+
 def _static_main_capture_root(config: dict[str, Any], rows: list[dict[str, Any]],
                               source_sha: str, operation_id: str) -> Path:
     start = _static_main_start(rows)
@@ -7613,6 +7687,8 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
              "operationId": operation_id, "sourceSha": source_sha, "provenance": provenance,
              "oldStaticPath": str(old_static), "oldStaticTreeSha256": old_tree,
              "cmsFingerprint": cms_fingerprint, "configSha256": _config_sha256(config)}
+    if config.get("profile", "staging194") == "staging194" and reusable is None:
+        start["mediaProbePolicy"] = "orphaned-cms-raster-v1"
     if reusable is not None:
         start.update({"reusedCapture": reusable["reusedCapture"],
                       "captureMappingSha256": reusable["mappingDigest"],
@@ -7678,10 +7754,14 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
                 or snapshot_proof.get("bundleDigest") != reusable["reusedCapture"]["bundleDigest"]):
             raise HostFailure("reused snapshot verifier disagrees with durable capture evidence")
     chat_loader = INITIAL_PROD_CHAT_LOADER_SRC if config.get("profile") == "production-static" else STAGING194_CHAT_LOADER_SRC
+    media_evidence: dict[str, Any] = {}
+    if start.get("mediaProbePolicy") != "orphaned-cms-raster-v1":
+        media_evidence = {"orphanedCmsMedia": [], "mediaSourcesSha256": "not-applicable"}
     built, digest = _build_static(config, source_root, capture, read_only_paths=protected_paths,
                                   chat_loader_src=chat_loader, operation_id=operation_id,
                                   reused_capture=reusable["reusedCapture"] if reusable else None,
-                                  reuse_snapshot=reusable is not None)
+                                  reuse_snapshot=reusable is not None,
+                                  media_evidence_out=(media_evidence if start.get("mediaProbePolicy") else None))
     if (reusable is not None
             and _static_main_snapshot_inputs_sha256(source_root / "web/.snapshot")
             != reusable["snapshotInputsSha256"]):
@@ -7697,6 +7777,7 @@ def _static_main_prepare(config: dict[str, Any], state: RehearsalState, operatio
     prepared_record = {"version": 1, "record": "static-main-prepared", "operationKind": "static-main",
                        "operationId": operation_id, "sourceSha": source_sha, "staticTreeSha256": digest,
                        "snapshotId": release_info.get("snapshotId"), "cmsFingerprint": cms_fingerprint}
+    prepared_record.update(media_evidence)
     if reusable is not None:
         if release_info.get("snapshotId") != reusable["snapshotId"]:
             raise HostFailure("static-main reused snapshot ID changed during build")
@@ -7928,6 +8009,20 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
     digest = _tree_sha256(candidate)
     if browser_digest != digest or prepared.get("staticTreeSha256") != digest:
         raise HostFailure("static-main browser digest differs from the durable candidate")
+    media_evidence = {"orphanedCmsMedia": []}
+    if start.get("mediaProbePolicy") == "orphaned-cms-raster-v1":
+        capture_root = _static_main_capture_root(config, rows, source_sha, operation_id)
+        source_root = _candidate_root(config, source_sha, operation_id)
+        digests = _static_main_sealed_media_digests(source_root, capture_root)
+        orphaned = prepared.get("orphanedCmsMedia")
+        expected_evidence = {"orphanedCmsMedia": orphaned, **digests}
+        expected_digest = hashlib.sha256(
+            json.dumps(expected_evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (not isinstance(orphaned, list) or not all(isinstance(url, str) for url in orphaned)
+                or prepared.get("mediaSourcesSha256") != expected_digest
+                or any(prepared.get(key) != value for key, value in digests.items())):
+            raise HostFailure("static-main media source evidence is missing or changed after preparation")
+        media_evidence = expected_evidence
     if _config_sha256(config) != start.get("configSha256"):
         raise HostFailure("staging configuration changed during static-main acceptance")
     if _static_main_cms_fingerprint(config) != start.get("cmsFingerprint"):
@@ -7961,12 +8056,22 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
         media_inventory = media_doc.get("media") if isinstance(media_doc, dict) else None
         if not isinstance(media_inventory, list) or not media_inventory:
             raise HostFailure("static-main sealed capture has no media inventory for serving probes")
+        allowed_missing = set(media_evidence.get("orphanedCmsMedia", []))
         for item in media_inventory:
             media_url = item.get("url") if isinstance(item, dict) else None
             if not isinstance(media_url, str) or not media_url.startswith(("/uploads/", "/media/")):
                 raise HostFailure("static-main sealed media inventory has an invalid public URL")
+            probe_url = config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")
+            if media_url in allowed_missing:
+                response = run(["/usr/bin/curl", "--silent", "--show-error", "--output", "/dev/null",
+                                "--write-out", "%{http_code}", "--max-time", "15", probe_url],
+                               timeout=20, check=False)
+                status = response.stdout.strip()
+                if response.returncode == 0 and status in ("404", "410"):
+                    continue
+                raise HostFailure(f"static-main orphan-media probe expected 404/410, got {status or 'no status'}: {media_url}")
             response = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--output", "/dev/null",
-                            "--max-time", "15", config["siteBaseUrl"].rstrip("/") + quote(media_url, safe="/%")], timeout=20)
+                            "--max-time", "15", probe_url], timeout=20)
             if response.returncode:
                 raise HostFailure(f"static-main captured media is not served after activation: {media_url}")
         if _static_main_cms_fingerprint(config) != start.get("cmsFingerprint"):
