@@ -2864,45 +2864,6 @@ def _paired_managed_pdf_admission(config: dict[str, Any], candidate: Path, *, re
         raise HostFailure(str(error)) from error
 
 
-def _validate_managed_payment_tree(session, release: Path) -> None:
-    manifest = session.managed_pdf_manifest(str(release))
-    if manifest is None:
-        raise HostFailure("managed PDF activation requires an admitted release manifest")
-    for entry in manifest["active"]:
-        for alias in entry["aliases"]:
-            file = release / alias.removeprefix("/")
-            if not file.is_file() or file.is_symlink() or sha256_file(file) != entry["sha256"]:
-                raise HostFailure(f"managed PDF alias differs from the admitted bytes: {alias}")
-    payment = release / "oplata/index.html"
-    if not payment.is_file() or payment.is_symlink():
-        raise HostFailure("managed PDF release is missing the payment dialog page")
-    signed_route = manifest["offerUrl"]
-    if session.allow_payment_disabled_offer and signed_route is not None:
-        raise HostFailure("payment-disabled staging release unexpectedly contains a signed offer")
-
-    class PaymentConsent(HTMLParser):
-        def __init__(self):
-            super().__init__(convert_charrefs=True)
-            self.consent = False
-            self.links = []
-
-        def handle_starttag(self, tag, attrs):
-            fields = dict(attrs)
-            if tag == "label":
-                self.consent = fields.get("for") == "payment-offer"
-            if tag == "a" and self.consent:
-                self.links.append(fields.get("href"))
-
-        def handle_endtag(self, tag):
-            if tag == "label":
-                self.consent = False
-
-    parser = PaymentConsent()
-    parser.feed(payment.read_text(encoding="utf-8"))
-    if parser.links != ([signed_route] if signed_route else []):
-        raise HostFailure("managed PDF link in the payment dialog differs from the admitted offer")
-
-
 def _admit_paired_managed_pdf_candidate(config: dict[str, Any], candidate: Path, digest: str, *, reconcile: bool = True):
     if config.get("profile") not in ("staging194", "production-paired"):
         return None, None
