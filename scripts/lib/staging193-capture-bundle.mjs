@@ -97,7 +97,9 @@ function verifyBundle(directory, schemaRoot, expectedProfile) {
     mediaManifestDigest: manifest.mediaManifestSha256,
     bundleDigest: hash(manifestBytes),
   };
-  return { manifest, readback: { collections: projected.collections, schemaDigest: projected.schemaDigest }, media, managedPdfs: projected.managedPdfs, proof, directory: root };
+  return { manifest, readback: { collections: projected.collections, schemaDigest: projected.schemaDigest }, media,
+    managedPdfs: projected.managedPdfs, managedLegacyAliases: projected.managedLegacyAliases,
+    managedSignedOfferAliases: projected.managedSignedOfferAliases, proof, directory: root };
 }
 
 export function verifyStaging193Bundle(directory, schemaRoot) {

@@ -60,7 +60,9 @@ interface Staging193Capture {
   schemaRoot: string;
   profile: 'staging194' | 'initial-prod' | 'production-static';
   media: SealedCaptureMedia[];
-  managedPdfs: { title: string; purpose: string; url: string; sha256: string; bytes: Uint8Array }[];
+  managedPdfs: { title: string; purpose: string; url: string; sha256: string; aliases?: string[]; bytes: Uint8Array }[];
+  managedLegacyAliases: string[];
+  managedSignedOfferAliases: string[];
   readback: { collections: Record<string, unknown[]>; schemaDigest: string };
   manifest: { capturedAt: string };
   proof: DemoCaptureProof | InitialProductionCaptureProof | ProductionStaticCaptureProof;
@@ -839,7 +841,9 @@ async function liveCapture(): Promise<void> {
   const history = historicalExceptionsFromEnvironment();
   const content: SnapshotContent = { types, media };
   if (serverCapture?.managedPdfs.length) {
-    content.site_documents = serverCapture.managedPdfs.map(({ title, purpose, url, sha256 }) => ({ title, purpose, url, sha256 }));
+    content.site_documents = serverCapture.managedPdfs.map(({ bytes: _bytes, ...document }) => document);
+    if (serverCapture.managedLegacyAliases.length) content.managed_legacy_pdf_aliases = serverCapture.managedLegacyAliases;
+    if (serverCapture.managedSignedOfferAliases.length) content.managed_signed_offer_aliases = serverCapture.managedSignedOfferAliases;
   }
   if (historyAuditOutput) {
     if (!serverCapture) throw new Error('history audit needs a verified server capture');

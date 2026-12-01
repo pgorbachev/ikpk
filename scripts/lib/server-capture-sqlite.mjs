@@ -11,7 +11,8 @@ const MIGRATION_COMPONENTS = ['seminar.registry-fact', 'seminar.nmo-fact'];
 const ORGANIZATION_COMPONENTS = ['organization.section', 'organization.detail', 'organization.program'];
 const COMPONENTS = [...BASE_COMPONENTS, ...MIGRATION_COMPONENTS, ...ORGANIZATION_COMPONENTS];
 const scalarTypes = new Set(['string', 'text', 'richtext', 'uid', 'enumeration', 'integer', 'biginteger', 'decimal', 'boolean', 'json', 'date', 'datetime']);
-const snake = (s) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).replaceAll('-', '_');
+const snake = (s) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).replaceAll('-', '_')
+  .replace(/([a-z])([0-9])/g, '$1_$2');
 const quote = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error(`unsupported SQL identifier: ${s}`); return `"${s}"`; };
 
 export function loadCaptureSchemas(schemaRoot) {
@@ -99,6 +100,8 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
     const published = (uid, row) => row && (!uid.startsWith('api::') || row.published_at !== null);
     const managedDocuments = new Map();
     const managedPdfs = [];
+    const managedLegacyAliases = new Set();
+    const managedSignedOfferAliases = new Set();
     const documentUid = 'api::site-document.site-document';
     const versionUid = 'api::site-document-version.site-document-version';
     if (rows.has(documentUid) && rows.has(versionUid)) {
@@ -112,6 +115,26 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
         const owners = ownersByVersion.get(link.source) ?? [];
         owners.push(link.target);
         ownersByVersion.set(link.source, owners);
+      }
+      const aliasesByVersion = new Map();
+      for (const version of rows.get(versionUid).values()) {
+        if (version.legacy_aliases == null) continue;
+        const aliases = JSON.parse(version.legacy_aliases);
+        if (!Array.isArray(aliases)) throw new Error('managed PDF legacy aliases are not a list');
+        if (aliases.length === 0) continue;
+        const owners = ownersByVersion.get(version.id) ?? [];
+        const document = owners.length === 1 ? rows.get(documentUid).get(owners[0]) : undefined;
+        if (!document) throw new Error('managed PDF legacy aliases have no unique document');
+        for (const alias of aliases) {
+          if (typeof alias !== 'string' || alias !== alias.normalize('NFC') || managedLegacyAliases.has(alias)
+              || !/^\/(?:[\p{L}\p{N}._~-]+\/)*[\p{L}\p{N}._~-]+\.pdf$/iu.test(alias)
+              || alias.split('/').some((part) => part === '.' || part === '..') || alias.startsWith('/documents/site/')) {
+            throw new Error('managed PDF legacy alias is malformed or duplicated');
+          }
+          managedLegacyAliases.add(alias);
+          if (document.purpose === 'payment_offer_signed') managedSignedOfferAliases.add(alias);
+        }
+        aliasesByVersion.set(version.id, aliases);
       }
       const activeByDocument = new Map();
       for (const link of activeLinks) {
@@ -152,12 +175,12 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
         }
         if (usedStorageKeys.has(storageKey)) throw new Error('active document versions share a private file key');
         usedStorageKeys.add(storageKey);
-        if (typeof version.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(version.sha256)) {
+        if (typeof version.sha_256 !== 'string' || !/^[a-f0-9]{64}$/.test(version.sha_256)) {
           throw new Error(`active version has invalid sha256 digest for ${String(document.name ?? 'document')}`);
         }
         const fileSize = typeof version.file_size === 'string' && /^[1-9][0-9]*(?:\.0+)?$/.test(version.file_size)
           ? Number(version.file_size) : version.file_size;
-        if (version.mime_type !== 'application/pdf' || !Number.isSafeInteger(fileSize) || fileSize <= 0) {
+        if (version.mime_type !== 'application/pdf' || !Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > 10 * 1024 * 1024) {
           throw new Error(`active version has invalid PDF file metadata for ${String(document.name ?? 'document')} (${String(version.mime_type)}, ${String(version.file_size)} ${typeof version.file_size})`);
         }
         if (typeof document.name !== 'string' || !document.name.trim() ||
@@ -176,15 +199,17 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
         const digest = createHash('sha256').update(bytes).digest('hex');
         if (bytes.length !== fileSize) throw new Error(`active PDF file size mismatch for ${String(document.name)}`);
         if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`active PDF signature invalid for ${String(document.name)}`);
-        if (digest !== version.sha256) throw new Error(`active PDF sha256 digest mismatch for ${String(document.name)}`);
+        if (digest !== version.sha_256) throw new Error(`active PDF sha256 digest mismatch for ${String(document.name)}`);
         const identity = createHash('sha256').update(storageKey).digest('hex');
         const publicDocument = { title: document.name.trim(), purpose: document.purpose, url: `/documents/site/${identity}.pdf`, sha256: digest };
         managedDocuments.set(document.id, publicDocument);
-        managedPdfs.push({ ...publicDocument, bytes });
+        const aliases = aliasesByVersion.get(version.id);
+        managedPdfs.push({ ...publicDocument, ...(aliases ? { aliases } : {}), bytes });
       }
       const signed = managedPdfs.find((item) => item.purpose === 'payment_offer_signed');
-      const unsigned = managedPdfs.find((item) => item.purpose === 'organization_offer_unsigned');
-      if (signed && unsigned && signed.sha256 === unsigned.sha256) throw new Error('signed and unsigned offer PDF sha256 digests must differ');
+      if (signed && managedPdfs.some((item) => item !== signed && item.sha256 === signed.sha256)) {
+        throw new Error('signed offer PDF sha256 digest matches a document outside payment');
+      }
     }
     const publishedTeachersByDocument = new Map();
     for (const row of rows.get('api::teacher.teacher').values()) {
@@ -226,8 +251,11 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
             const relatedDocuments = links.map((link) => {
               const document = managedDocuments.get(link.target);
               if (!document) throw new Error(`managed document has no verified active version: ${uid}.${name}`);
-              if (uid === 'organization.section' && document.purpose === 'payment_offer_signed') {
+              if (document.purpose === 'payment_offer_signed') {
                 throw new Error('signed payment offer cannot be placed outside the payment form');
+              }
+              if (uid === 'api::page.page' && document.purpose !== 'general') {
+                throw new Error('previous privacy edition requires a general-purpose document');
               }
               return { title: document.title, url: document.url };
             });
@@ -296,7 +324,8 @@ export function readPublishedSqlite(database, schemaRoot, { privatePdfRoot, requ
     // Includes actual SQLite DDL as well as the expected CMS contract.
     const ddl = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name").all();
     const schemaDigest = createHash('sha256').update(JSON.stringify({ schemas, ddl })).digest('hex');
-    return { collections, schemaDigest, managedPdfs };
+    return { collections, schemaDigest, managedPdfs, managedLegacyAliases: [...managedLegacyAliases].sort(),
+      managedSignedOfferAliases: [...managedSignedOfferAliases].sort() };
   } finally { db.close(); }
 }
 function cardinality(rows, multiple, where) {

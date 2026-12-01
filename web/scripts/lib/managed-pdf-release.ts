@@ -51,8 +51,8 @@ function* htmlFiles(dir: string): Generator<string> {
   }
 }
 
-function assertPaymentPlacement(dist: string, siteUrl: URL, stamped: Entry, paymentEnabled: boolean) {
-  const paths = new Set([stamped.url, PUBLIC_OFFER_STAMPED_HREF, ...stamped.aliases]);
+function assertPaymentPlacement(dist: string, siteUrl: URL, stamped: Entry, signedAliases: string[], paymentEnabled: boolean) {
+  const paths = new Set([stamped.url, PUBLIC_OFFER_STAMPED_HREF, ...stamped.aliases, ...signedAliases]);
   const hosts = new Set([siteUrl.hostname, 'ikpk.su', 'www.ikpk.su']);
   let requiredLinks = 0;
   for (const file of htmlFiles(dist)) {
@@ -102,7 +102,7 @@ export function publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, s
   snapshotPath: string; dist: string; paymentEnabled: boolean; siteUrl: URL;
 }): boolean {
   const { content } = JSON.parse(readFileSync(snapshotPath, 'utf8')) as {
-    content?: { site_documents?: unknown; managed_legacy_pdf_aliases?: unknown };
+    content?: { site_documents?: unknown; managed_legacy_pdf_aliases?: unknown; managed_signed_offer_aliases?: unknown };
   };
   const input = join(dirname(snapshotPath), 'managed-pdfs');
   if (content?.site_documents === undefined) {
@@ -117,7 +117,7 @@ export function publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, s
     throw new Error('A document outside payment contains the same bytes as the signed offer');
   }
   if (!lstatSync(input).isDirectory()) throw new Error('Managed PDF snapshot directory is invalid');
-  assertPaymentPlacement(dist, siteUrl, stamped, paymentEnabled);
+  assertPaymentPlacement(dist, siteUrl, stamped, aliasesOf(content.managed_signed_offer_aliases), paymentEnabled);
 
   const stale = new Set([PUBLIC_OFFER_STAMPED_HREF, ...aliasesOf(content.managed_legacy_pdf_aliases)]);
   for (const entry of entries) for (const alias of entry.aliases) stale.add(alias);

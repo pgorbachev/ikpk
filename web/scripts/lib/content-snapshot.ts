@@ -23,7 +23,9 @@ export interface SnapshotOrigin {
 export interface SnapshotContent {
   types: Record<string, Record<string, unknown>[]>;
   media: SnapshotMedia[];
-  site_documents?: { title: string; purpose: string; url: string; sha256: string }[];
+  site_documents?: { title: string; purpose: string; url: string; sha256: string; aliases?: string[] }[];
+  managed_legacy_pdf_aliases?: string[];
+  managed_signed_offer_aliases?: string[];
   historicalExceptions?: HistoricalException[];
 }
 
@@ -157,7 +159,10 @@ function canonicalContent(content: SnapshotContent): unknown {
       const right = JSON.stringify(b);
       return left < right ? -1 : left > right ? 1 : 0;
     });
-  return { types, media, ...(siteDocuments === undefined ? {} : { site_documents: siteDocuments }), ...(content.historicalExceptions === undefined ? {} : {
+  return { types, media, ...(siteDocuments === undefined ? {} : { site_documents: siteDocuments }),
+    ...(content.managed_legacy_pdf_aliases === undefined ? {} : { managed_legacy_pdf_aliases: [...content.managed_legacy_pdf_aliases].sort() }),
+    ...(content.managed_signed_offer_aliases === undefined ? {} : { managed_signed_offer_aliases: [...content.managed_signed_offer_aliases].sort() }),
+    ...(content.historicalExceptions === undefined ? {} : {
     historicalExceptions: [...content.historicalExceptions].map(sortValue)
       .sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0),
   }) };

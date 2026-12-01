@@ -23,7 +23,7 @@ def private_pdf_versions(database: Path, *, active_only: bool = False) -> list[d
         with closing(sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True)) as db:
             if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='site_document_versions'").fetchone():
                 return []
-            query = "SELECT storage_key, sha256, file_size FROM site_document_versions"
+            query = "SELECT storage_key, sha_256, file_size FROM site_document_versions"
             if active_only:
                 query += " WHERE id IN (SELECT site_document_version_id FROM site_documents_active_version_lnk)"
             rows = db.execute(query + " ORDER BY storage_key").fetchall()
