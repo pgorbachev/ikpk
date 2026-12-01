@@ -141,6 +141,34 @@ test('real Strapi exposes only the two page records and keeps reads side-effect 
   assert.deepEqual(after, before, 'opening the editor must not create or alter Page records');
 });
 
+test('invalid organization image input is rejected before draft or revision changes', async () => {
+  const read = await call('GET', '/admin/organization-pages', tokens.editor);
+  const organization = read.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  const before = await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'draft' });
+  const refused = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
+    { bodyText: '![Внешнее изображение](https://example.org/not-a-ministry-image.png)' }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(refused.status, 400, refused.text);
+  assert.match(refused.text, /вводн|изображ/i);
+
+  const signedImageLink = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
+    { bodyText: `[![Оферта](/media/legacy/educationMinistryIcon.png)](https://ikpk.su/documents/publichnaya-oferta-s-pechatyu.pdf)` }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(signedImageLink.status, 400, signedImageLink.text);
+  assert.match(signedImageLink.text, /оферт/i);
+  const after = await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'draft' });
+  const afterRead = await call('GET', '/admin/organization-pages', tokens.editor);
+  const organizationAfter = afterRead.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  assert.equal(after.body, before.body);
+  assert.equal(organizationAfter.revision, organization.revision);
+
+  const privacy = read.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
+  const privacyBefore = await app.documents('api::page.page').findOne({ documentId: privacyDocumentId, status: 'draft' });
+  const standardSave = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
+    { bodyText: privacy.bodyText }, { 'if-match': `"${privacy.revision}"` });
+  assert.equal(standardSave.status, 200, standardSave.text);
+  const privacyDraft = await app.documents('api::page.page').findOne({ documentId: privacyDocumentId, status: 'draft' });
+  assert.equal(privacyDraft.body, privacyBefore.body);
+});
+
 test('dedicated editor writes only draft allowlisted fields, rejects stale revisions, and publishes explicitly', async () => {
   const read = await call('GET', '/admin/organization-pages', tokens.editor);
   assert.equal(read.status, 200, read.text);

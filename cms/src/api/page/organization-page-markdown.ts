@@ -67,12 +67,12 @@ function renderImageMarkdown(alt: string, rawSrc: string, href?: string): string
   const src = safeImageSrc(rawSrc);
   if (!src) return null;
   const safeAlt = alt.split('[').join('').split(']').join('').split('\\').join('');
-  const image = `<img src="${src}" alt="${safeAlt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">`;
+  const image = `<img src="${src}" alt="${safeAlt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" loading="lazy" decoding="async">`;
   if (!href) return image;
   const safe = safeHref(href);
   if (!safe || !/^https:\/\//i.test(safe)) return null;
   const escapedHref = safe.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return `<a href="${escapedHref}" rel="noopener noreferrer">${image}</a>`;
+  return `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer">${image}</a>`;
 }
 
 export function textToHtml(value: unknown, options: { preserveOrganizationImages?: boolean } = {}): string | null {
@@ -82,50 +82,36 @@ export function textToHtml(value: unknown, options: { preserveOrganizationImages
     return code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f;
   })) return null;
   const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const baselineInline = (text: string) => escape(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, escapedHref) => {
+      const hrefText = escapedHref.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+      const href = safeHref(hrefText);
+      if (!href) return match;
+      const external = /^https?:/i.test(href);
+      return `<a href="${escape(href)}"${external ? ' rel="noopener noreferrer"' : ''}>${label}</a>`;
+    });
   const inline = (text: string) => {
-    if (!options.preserveOrganizationImages) {
-      return escape(text)
-        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>')
-        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, escapedHref) => {
-          const hrefText = escapedHref.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-          const href = safeHref(hrefText);
-          if (!href) return match;
-          const external = /^https?:/i.test(href);
-          return `<a href="${escape(href)}"${external ? ' rel="noopener noreferrer"' : ''}>${label}</a>`;
-        });
-    }
-    const inlineFormatting = (plain: string) => escape(plain)
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
-    const tokenPattern = /\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)|!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)|\*\*(.+?)\*\*|(?<!\*)\*([^*]+)\*(?!\*)/g;
+    if (!options.preserveOrganizationImages) return baselineInline(text);
+    const tokenPattern = /\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)|!\[([^\]]*)\]\(([^)]+)\)/g;
     const output: string[] = [];
     let cursor = 0;
     for (const match of text.matchAll(tokenPattern)) {
-      const token = match[0];
       const index = match.index ?? 0;
-      output.push(escape(text.slice(cursor, index)));
+      output.push(baselineInline(text.slice(cursor, index)));
       if (match[1] !== undefined) {
         const image = renderImageMarkdown(match[1], match[2], match[3]);
         if (!image) return null;
         output.push(image);
-      } else if (match[4] !== undefined) {
+      } else {
         const image = renderImageMarkdown(match[4], match[5]);
         if (!image) return null;
         output.push(image);
-      } else if (match[6] !== undefined) {
-        const hrefText = match[7].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-        const href = safeHref(hrefText);
-        if (!href) output.push(escape(token));
-        else {
-          const external = /^https?:/i.test(href);
-          output.push(`<a href="${escape(href)}"${external ? ' rel="noopener noreferrer"' : ''}>${inlineFormatting(match[6])}</a>`);
-        }
-      } else if (match[8] !== undefined) output.push(`<strong>${escape(match[8])}</strong>`);
-      else output.push(`<em>${escape(match[9])}</em>`);
-      cursor = index + token.length;
+      }
+      cursor = index + match[0].length;
     }
-    output.push(escape(text.slice(cursor)));
+    output.push(baselineInline(text.slice(cursor)));
     return output.join('');
   };
   const lines = value.replace(/\r\n?/g, '\n').split('\n');

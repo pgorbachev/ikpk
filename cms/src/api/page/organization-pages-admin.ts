@@ -205,9 +205,13 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           if (!pair) { ctx.conflict('Не найдены черновик и опубликованная версия выбранной страницы.'); return; }
           const revision = revisionOf(pair.draft, pair.published);
           if (!expectedRevision(ctx, revision)) { ctx.conflict('Страница уже изменилась. Загрузите актуальные значения и повторите правку.'); return; }
+          const bodyHtml = owns(body, 'bodyText')
+            ? htmlForEditorValue(body.bodyText, pair.draft.body, { preserveOrganizationImages: slug === ORGANIZATION_SLUG })
+            : pair.draft.body;
+          if (owns(body, 'bodyText') && bodyHtml === null) { ctx.badRequest('Проверьте вводный текст и ссылки на изображения.'); return; }
           const validationError = await organizationPageValidationError(strapi, {
             slug,
-            body: owns(body, 'bodyText') ? body.bodyText : pair.draft.body,
+            body: bodyHtml,
             sections: slug === ORGANIZATION_SLUG
               ? (owns(body, 'sections') ? body.sections : pair.draft.organization_sections)
               : undefined,
@@ -218,8 +222,7 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           if (validationError) { ctx.badRequest(validationError); return; }
           const data: Row = {};
           if (owns(body, 'title')) data.title = body.title.trim();
-          if (owns(body, 'bodyText')) data.body = htmlForEditorValue(body.bodyText, pair.draft.body,
-            { preserveOrganizationImages: slug === ORGANIZATION_SLUG });
+          if (owns(body, 'bodyText')) data.body = bodyHtml;
           if (owns(body, 'seo')) data.seo = {
             ...(pair.draft.seo?.id ? { id: pair.draft.seo.id } : {}),
             seo_title: body.seo.title ?? pair.draft.seo?.seo_title ?? '',

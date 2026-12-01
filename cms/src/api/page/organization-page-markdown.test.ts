@@ -12,8 +12,8 @@ test('editing organization introduction preserves safe linked ministry images', 
   const rebuilt = htmlForEditorValue(edited, intro, imageOptions);
   assert.ok(rebuilt);
   assert.equal((rebuilt.match(/<img\b/g) ?? []).length, 2);
-  assert.match(rebuilt, /<a href="https:\/\/edu\.gov\.ru\/"[^>]*><img src="\/media\/legacy\/educationMinistryIcon\.png" alt="Министерство просвещения"><\/a>/);
-  assert.match(rebuilt, /<a href="https:\/\/minobrnauki\.gov\.ru\/"[^>]*><img src="\/media\/legacy\/scienceEducationMinistryIcon\.png" alt="Минобрнауки"><\/a>/);
+  assert.match(rebuilt, /<a href="https:\/\/edu\.gov\.ru\/"[^>]*><img src="\/media\/legacy\/educationMinistryIcon\.png" alt="Министерство просвещения" loading="lazy" decoding="async"><\/a>/);
+  assert.match(rebuilt, /<a href="https:\/\/minobrnauki\.gov\.ru\/"[^>]*><img src="\/media\/legacy\/scienceEducationMinistryIcon\.png" alt="Минобрнауки" loading="lazy" decoding="async"><\/a>/);
 });
 
 test('organization editor admits only local image paths with image suffixes', () => {
@@ -33,11 +33,14 @@ test('image rendering cannot inject HTML through Markdown text, links, or encode
 
   const imageOptions = { preserveOrganizationImages: true };
   const mixedLine = textToHtml('Текст [ссылка](https://example.org) ![значок](/media/legacy/educationMinistryIcon.png)', imageOptions);
-  assert.equal(mixedLine, '<p>Текст <a href="https://example.org" rel="noopener noreferrer">ссылка</a> <img src="/media/legacy/educationMinistryIcon.png" alt="значок"></p>');
+  assert.equal(mixedLine, '<p>Текст <a href="https://example.org" rel="noopener noreferrer">ссылка</a> <img src="/media/legacy/educationMinistryIcon.png" alt="значок" loading="lazy" decoding="async"></p>');
+
+  const formattedText = textToHtml('**важная [ссылка](https://example.org)** ![значок](/media/legacy/educationMinistryIcon.png)', imageOptions);
+  assert.match(formattedText ?? '', /<strong>важная <a href="https:\/\/example\.org" rel="noopener noreferrer">ссылка<\/a><\/strong>/);
 
   const legacyImage = '<img src="/media/legacy/educationMinistryIcon.png" alt="A &amp;lt;script&amp;gt;">';
   assert.equal(htmlToText(legacyImage), '', 'other editor fields keep their existing plain-text projection');
   const editedImage = textToHtml(htmlToText(legacyImage, imageOptions), imageOptions);
-  assert.equal(editedImage, '<p><img src="/media/legacy/educationMinistryIcon.png" alt="A &lt;script&gt;"></p>');
+  assert.equal(editedImage, '<p><img src="/media/legacy/educationMinistryIcon.png" alt="A &lt;script&gt;" loading="lazy" decoding="async"></p>');
   assert.doesNotMatch(editedImage ?? '', /<script\b/i);
 });
