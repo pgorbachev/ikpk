@@ -135,6 +135,15 @@ test('real Strapi narrow form publishes draft seller values and keeps unrelated 
     name: 'ИП Тестовый продавец', inn: '123456789012', ogrnip: '123456789012345',
   });
 
+  const invalidSeller = { seller_name: 'ИП Тестовый продавец', seller_inn: 'ИНН 123456789012', seller_ogrnip: '123456789012345' };
+  const publishInvalidSeller = await call('POST', '/admin/site-books/publish', editorJwt, invalidSeller,
+    { 'if-match': `"${sellerDraft.body.revision}"` });
+  assert.equal(publishInvalidSeller.status, 400, publishInvalidSeller.text);
+  assert.match(publishInvalidSeller.text, /ИНН/);
+  await assert.rejects(() => app.documents('api::page.page').update({
+    documentId: pageDocumentId, status: 'draft', data: invalidSeller,
+  }), /ИНН/);
+
   const conflict = await call('POST', '/admin/site-books/publish', editorJwt, { body: 'Устаревшая запись' }, {
     'if-match': `"${read.body.revision}"`,
   });
