@@ -906,7 +906,7 @@ class PublicationSession:
             require(tree_digest(temporary) == expected, "sealed release digest mismatch")
             require(not os.path.lexists(target), "managed PDF seal path already exists")
             os.rename(temporary, target)
-            sync_dir(self.managed_pdf_seals)
+            sync_dir(os.path.dirname(target))
         except BaseException:
             if os.path.lexists(temporary):
                 shutil.rmtree(temporary)

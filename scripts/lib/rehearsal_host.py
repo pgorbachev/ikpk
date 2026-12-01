@@ -30,6 +30,7 @@ import sys
 import tarfile
 import tempfile
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 import time
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -2518,20 +2519,32 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
             if os.path.lexists(target):
                 raise HostFailure("CMS managed PDF staged release already exists")
             digest = publisher.valid_digest(request["treeDigest"])
-            # Only the trusted helper can change the pointer or admitted release directories.
-            for path in (root, release_root):
-                info = path.lstat()
-                if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
-                    raise HostFailure("CMS managed PDF serving directory is not protected")
-                path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
-            session.ensure_managed_pdf_directory()
-            session.copy_sealed_tree(str(source), str(target), digest)
-            publisher.sync_dir(session.releases)
-            session.mark_candidate(release_id)
+            # Validate an independent protected copy before changing the serving policy.
+            scratch_parent = Path(config["sitePublicationMarker"]).parent if config.get("sitePublicationMarker") else None
+            with tempfile.TemporaryDirectory(prefix="ikpk-cms-activation-", dir=scratch_parent) as scratch:
+                sealed = Path(scratch) / release_id
+                session.copy_sealed_tree(str(source), str(sealed), digest)
+                _validate_managed_payment_tree(session, sealed)
+                meta = publisher.read_json(str(sealed / "release.json"))
+                if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
+                        or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
+                    raise HostFailure("CMS managed PDF release identity is invalid")
+                for path in (root, release_root):
+                    info = path.lstat()
+                    if path.resolve(strict=True) != path or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+                        raise HostFailure("CMS managed PDF serving directory is not protected")
+                    path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
+                try:
+                    os.rename(sealed, target)
+                except OSError as error:
+                    if error.errno != errno.EXDEV:
+                        raise
+                    session.copy_sealed_tree(str(sealed), str(target), digest)
+                publisher.sync_dir(session.releases)
+                session.mark_candidate(release_id)
         else:
             digest = publisher.tree_digest(str(target))
-        if not (target / ".ikpk-managed-pdfs.json").is_file():
-            raise HostFailure("CMS managed PDF activation requires an admitted release manifest")
+            _validate_managed_payment_tree(session, target)
         meta = publisher.read_json(str(target / "release.json"))
         operation = session.operation({
             "publicationId": "cms-pdf-" + uuid.uuid4().hex,
@@ -2552,6 +2565,45 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
         raise HostFailure(f"CMS managed PDF activation refused: {error}") from error
 
 
+def _validate_managed_payment_tree(session, release: Path) -> None:
+    manifest = session.managed_pdf_manifest(str(release))
+    if manifest is None:
+        raise HostFailure("managed PDF activation requires an admitted release manifest")
+    for entry in manifest["active"]:
+        for alias in entry["aliases"]:
+            file = release / alias.removeprefix("/")
+            if not file.is_file() or file.is_symlink() or sha256_file(file) != entry["sha256"]:
+                raise HostFailure(f"managed PDF alias differs from the admitted bytes: {alias}")
+    payment = release / "oplata/index.html"
+    if not payment.is_file() or payment.is_symlink():
+        raise HostFailure("managed PDF release is missing the payment dialog page")
+    signed_route = manifest["offerUrl"]
+    if session.allow_payment_disabled_offer and signed_route is not None:
+        raise HostFailure("payment-disabled staging release unexpectedly contains a signed offer")
+
+    class PaymentConsent(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.consent = False
+            self.links = []
+
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == "label":
+                self.consent = fields.get("for") == "payment-offer"
+            if tag == "a" and self.consent:
+                self.links.append(fields.get("href"))
+
+        def handle_endtag(self, tag):
+            if tag == "label":
+                self.consent = False
+
+    parser = PaymentConsent()
+    parser.feed(payment.read_text(encoding="utf-8"))
+    if parser.links != ([signed_route] if signed_route else []):
+        raise HostFailure("managed PDF link in the payment dialog differs from the admitted offer")
+
+
 def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict[str, Any]:
     try:
         if not os.path.lexists(session.pending):
@@ -2563,7 +2615,11 @@ def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict
             raise HostFailure("pending publication is not a CMS managed PDF activation")
         preparation = session.read_preparation(operation)
         operation_data = {"operation": operation}
-        if preparation and session.current_identity() == preparation["previousCurrent"]:
+        state = session.managed_pdf_state_value()
+        intent = state["intent"] if state else None
+        old_pointer = preparation and session.current_identity() == preparation["previousCurrent"]
+        old_intent_pointer = intent and intent["op"] == operation and session.current_release_proof() == intent["old"]
+        if old_pointer or old_intent_pointer:
             session.cancel_recovery(operation_data)
             return {"status": "cancelled", "releaseId": operation["releaseId"]}
         session.complete_recovery(operation_data)
@@ -8273,6 +8329,8 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
             or _tree_sha256(old_static) != start.get("oldStaticTreeSha256")):
         raise HostFailure("static-main old-pointer compare-and-swap failed")
     _pdf_session, managed_admission = _static_main_managed_pdf_admission(config, candidate)
+    if managed_admission and config.get("sitePublicationMarker"):
+        _validate_managed_payment_tree(_pdf_session, candidate)
     state._append({"version": 1, "record": "static-main-switch-intent", "operationKind": "static-main",
                    "operationId": operation_id, "sourceSha": source_sha,
                    "oldStaticPath": start["oldStaticPath"], "candidateStaticPath": str(candidate),

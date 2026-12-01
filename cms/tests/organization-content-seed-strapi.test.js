@@ -56,7 +56,7 @@ function syntheticSeed() {
           { name: 'Первая программа', duration: '1 год', format: 'очная' },
           { name: 'Вторая программа', duration: '2 года', format: 'заочная' },
         ],
-        documents: ['unsigned-offer', 'signed-offer'],
+        documents: ['unsigned-offer', 'previous-privacy'],
       }],
     },
     privacy: {
@@ -199,7 +199,7 @@ test('real Strapi SQLite capture preserves both page versions, order, trust, rep
   const section = organizationPublished.organization_sections[0];
   assert.deepEqual(section.details.map(({ label }) => label), ['Первая строка', 'Вторая строка']);
   assert.deepEqual(section.programs.map(({ name }) => name), ['Первая программа', 'Вторая программа']);
-  assert.deepEqual(section.documents.map(({ name }) => name), ['Оферта для теста', 'Подписанная оферта для теста']);
+  assert.deepEqual(section.documents.map(({ name }) => name), ['Оферта для теста', 'Старая политика для теста']);
   assert.equal(privacyDraft.privacy_seed_sha256, applied.seedSha256);
   assert.equal(privacyPublished.privacy_seed_sha256, applied.seedSha256);
   assert.equal(privacyPublished.privacy_previous_edition.name, 'Старая политика для теста');
