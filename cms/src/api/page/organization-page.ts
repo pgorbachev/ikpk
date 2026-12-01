@@ -1,5 +1,6 @@
 import { errors } from '@strapi/utils';
 import { isTrustedImport } from '../../seminar-management/rules.js';
+import { organizationPageValidationError } from './organization-page-validation';
 
 const PAGE_UID = 'api::page.page';
 const ORGANIZATION_SLUG = 'svedeniya-ob-obrazovatelnoy-organizatsii';
@@ -72,7 +73,7 @@ export function organizationAnchorHistory(pageValue: {
 async function pageVersion(strapi, documentId: string, published: boolean) {
   return strapi.db.query(PAGE_UID).findOne({
     where: { documentId, publishedAt: published ? { $notNull: true } : { $null: true } },
-    populate: ['organization_sections'],
+    populate: { organization_sections: { populate: ['details'] }, privacy_previous_edition: true },
   });
 }
 
@@ -89,8 +90,22 @@ export function registerOrganizationPageDocuments(strapi) {
       if (Object.prototype.hasOwnProperty.call(data, ANCHOR_HISTORY)) {
         throw new ValidationError('Историю адресов разделов меняет только сервер.');
       }
-      return next();
+      if (slug !== 'politika-konfidencialnosti') return next();
     }
+
+    const validationError = await organizationPageValidationError(strapi, {
+      slug,
+      body: Object.prototype.hasOwnProperty.call(data, 'body') ? data.body : current?.body,
+      sections: slug === ORGANIZATION_SLUG
+        ? (Object.prototype.hasOwnProperty.call(data, 'organization_sections') ? data.organization_sections : current?.organization_sections)
+        : undefined,
+      privacyPreviousEdition: slug === 'politika-konfidencialnosti'
+        ? (Object.prototype.hasOwnProperty.call(data, 'privacy_previous_edition') ? data.privacy_previous_edition : current?.privacy_previous_edition)
+        : undefined,
+    });
+    if (validationError) throw new ValidationError(validationError);
+
+    if (slug !== ORGANIZATION_SLUG) return next();
 
     const hasSections = Object.prototype.hasOwnProperty.call(data, 'organization_sections');
     const currentSections = draft?.organization_sections ?? published?.organization_sections ?? [];

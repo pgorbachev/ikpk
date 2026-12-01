@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Strapi's dynamically registered admin routes are not typed. */
 import { createHash } from 'node:crypto';
+import { htmlForEditorValue, htmlToText, MAX_BODY_LENGTH, textToHtml } from './organization-page-markdown';
+import { organizationPageValidationError } from './organization-page-validation';
 
 const PAGE_UID = 'api::page.page';
 const DOCUMENT_UID = 'api::site-document.site-document';
@@ -12,7 +14,6 @@ const PAGE_LABELS = new Map([
   [PRIVACY_SLUG, 'Политика конфиденциальности'],
 ]);
 const ALLOWED_KINDS = new Set(['content', 'basic', 'education', 'pedagogical_staff']);
-const MAX_BODY_LENGTH = 250_000;
 
 type Row = Record<string, any>;
 const owns = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
@@ -21,74 +22,6 @@ async function actorMayEdit(strapi: any, user: Row | undefined): Promise<boolean
   if (!user?.id) return false;
   const stored = await strapi.db.query('admin::user').findOne({ where: { id: user.id }, populate: ['roles'] });
   return (stored?.roles ?? []).some((role: Row) => EDITOR_ROLES.has(role.code));
-}
-
-function htmlToText(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  const entities: Record<string, string> = {
-    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»',
-    mdash: '—', ndash: '–', hellip: '…', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', copy: '©',
-  };
-  return value
-    .replace(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_all, double, single, label) => `[${label.replace(/<[^>]*>/g, '')}](${double ?? single})`)
-    .replace(/<h2\b[^>]*>/gi, '\n# ').replace(/<h3\b[^>]*>/gi, '\n## ')
-    .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**')
-    .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*')
-    .replace(/<li\b[^>]*>/gi, '\n- ').replace(/<\/(?:p|h[2-6]|li|div|blockquote|ul|ol)>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '')
-    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
-      if (entity.startsWith('#x') || entity.startsWith('#')) {
-        const point = Number.parseInt(entity.startsWith('#x') ? entity.slice(2) : entity.slice(1), entity.startsWith('#x') ? 16 : 10);
-        return Number.isInteger(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
-      }
-      return entities[entity.toLowerCase()] ?? match;
-    })
-    .replace(/[\t\r ]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
-function safeHref(raw: string): string | null {
-  const href = raw.trim();
-  if (!href || href.startsWith('//') || [...href].some((character) => character.charCodeAt(0) <= 0x20 || character.charCodeAt(0) === 0x7f)) return null;
-  if (href.startsWith('/') || /^(?:https?:|mailto:|tel:)/i.test(href)) return href;
-  return null;
-}
-
-function textToHtml(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > MAX_BODY_LENGTH) return null;
-  if ([...value].some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f;
-  })) return null;
-  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  const inline = (text: string) => escape(text)
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, escapedHref) => {
-    const hrefText = escapedHref.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-    const href = safeHref(hrefText);
-    if (!href) return match;
-    const external = /^https?:/i.test(href);
-    return `<a href="${escape(href)}"${external ? ' rel="noopener noreferrer"' : ''}>${label}</a>`;
-  });
-  const lines = value.replace(/\r\n?/g, '\n').split('\n');
-  const output: string[] = [];
-  let list: string[] = [];
-  const flushList = () => {
-    if (list.length) output.push(`<ul>${list.map((item) => `<li>${inline(item)}</li>`).join('')}</ul>`);
-    list = [];
-  };
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    const bullet = line.match(/^[-*]\s+(.+)$/);
-    if (bullet) { list.push(bullet[1]); continue; }
-    flushList();
-    if (!line) continue;
-    if (line.startsWith('## ')) output.push(`<h3>${inline(line.slice(3))}</h3>`);
-    else if (line.startsWith('# ')) output.push(`<h2>${inline(line.slice(2))}</h2>`);
-    else output.push(`<p>${inline(line)}</p>`);
-  }
-  flushList();
-  return output.join('\n');
 }
 
 function relationId(value: unknown): number | null {
@@ -125,7 +58,7 @@ function sectionPayload(section: Row) {
     kind: section.kind ?? 'content',
     bodyText: htmlToText(section.body),
     details: (section.details ?? []).map((detail: Row) => ({
-      label: detail.label ?? '', valueText: htmlToText(detail.value), phoneSource: detail.phone_source ?? '',
+      id: detail.id, label: detail.label ?? '', valueText: htmlToText(detail.value), phoneSource: detail.phone_source ?? '',
     })),
     programs: (section.programs ?? []).map((program: Row) => ({
       name: program.name ?? '', duration: program.duration ?? '', format: program.format ?? '',
@@ -148,6 +81,7 @@ function pagePayload(page: Row, published: Row, revision: string) {
     publishedBodyText: htmlToText(published.body),
     publishedSeo: { title: publishedSeo.seo_title ?? '', description: publishedSeo.seo_description ?? '' },
     sections: page.slug === ORGANIZATION_SLUG ? (page.organization_sections ?? []).map(sectionPayload) : [],
+    reservedAnchors: page.slug === ORGANIZATION_SLUG ? (page.organization_anchor_history ?? []) : [],
     privacyPreviousEditionId: relationId(page.privacy_previous_edition),
     showPrivacyPreviousEdition: page.show_privacy_previous_edition !== false,
     revision,
@@ -226,7 +160,7 @@ function badPageBody(body: Row, slug: string): string | null {
           || typeof section.bodyText !== 'string' || section.bodyText.length > MAX_BODY_LENGTH || textToHtml(section.bodyText) === null) return `Проверьте заголовок, ключ, видимость и текст раздела №${index + 1}.`;
       if (section.id != null && !Number.isInteger(Number(section.id))) return `Некорректный идентификатор раздела №${index + 1}.`;
       if (!Array.isArray(section.details) || !Array.isArray(section.programs) || !Array.isArray(section.documentIds)) return `Таблицы и документы раздела №${index + 1} должны быть списками.`;
-      if (section.details.some((detail: Row) => !detail || typeof detail.label !== 'string' || typeof detail.valueText !== 'string' || textToHtml(detail.valueText) === null || !['', 'center', 'center_and_manager'].includes(detail.phoneSource ?? ''))) return `Проверьте строки основных сведений раздела №${index + 1}.`;
+      if (section.details.some((detail: Row) => !detail || (detail.id != null && !Number.isInteger(Number(detail.id))) || typeof detail.label !== 'string' || typeof detail.valueText !== 'string' || textToHtml(detail.valueText) === null || !['', 'center', 'center_and_manager'].includes(detail.phoneSource ?? ''))) return `Проверьте строки основных сведений раздела №${index + 1}.`;
       if (section.programs.some((program: Row) => !program || typeof program.name !== 'string' || !program.name.trim() || typeof program.duration !== 'string' || typeof program.format !== 'string')) return `Проверьте строки программ раздела №${index + 1}.`;
       if (section.documentIds.some((id: unknown) => !Number.isInteger(Number(id)))) return `Выберите действующие документы раздела №${index + 1}.`;
     }
@@ -235,15 +169,34 @@ function badPageBody(body: Row, slug: string): string | null {
 }
 
 function policyPublishError(bodyText: string, page: Row): string | null {
-  const text = bodyText.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/\s+/g, ' ');
+  const text = htmlToText(bodyText).replace(/\s+/g, ' ');
   if (text.replace(/\s/g, '').length < 2000 || !/персональн/i.test(text)) return 'Добавьте полный текст действующей политики и сведения о персональных данных.';
-  const start = text.indexOf('1.1.4.');
-  const end = text.indexOf('1.2.', start);
-  const chat = start >= 0 && end > start ? text.slice(start, end) : '';
-  if (!/(?<![а-яёa-z])чат/iu.test(text) || !/bitrix|битрикс/i.test(text)
-      || !/(?:чат|платформа)[\s\S]{0,160}(?:при открытии страницы|при загрузке страницы)/i.test(chat)
-      || !/метрик/i.test(text) || !/виджет|отзыв/i.test(text)
-      || !text.includes('57020224') || !text.includes('39506315')) return 'Политика должна сохранять сведения о чате, получателе данных и обоих счётчиках. Проверьте разделы 1.1.4 и 1.4.';
+  const section = (startMarker: string, endMarkers: string[]) => {
+    const start = text.toLocaleLowerCase('ru').indexOf(startMarker);
+    const ends = endMarkers.map((marker) => text.toLocaleLowerCase('ru').indexOf(marker, start + startMarker.length)).filter((index) => index > start);
+    const end = ends.length ? Math.min(...ends) : -1;
+    return start >= 0 ? text.slice(start, end > start ? end : undefined).toLocaleLowerCase('ru') : '';
+  };
+  const chat = section('1.1.4.', ['1.2.']);
+  const foreignCounter = section('1.4.2.', ['1.4.3.', '1.4.4.']);
+  const ownCounter = section('1.4.4.', ['1.4.5.']);
+  const chatData = /(?:^|[^а-яё])имя(?:$|[^а-яё])/i.test(chat) && /телефон|способ связи/i.test(chat) && /текст обращени/i.test(chat);
+  const chatRecipients = /битрикс|bitrix/i.test(chat)
+    && /(?:переписк|обращени|данн)[\s\S]{0,240}(?:через|по канал|поступ|переда)[\s\S]{0,180}(?:инфраструктур|оператор|платформ)/i.test(chat)
+    && /(?:инфраструктур|оператор|платформ)[\s\S]{0,240}(?:администрац|владельц сайта)/i.test(chat);
+  const chatTiming = /(?:загрузчик|платформ|чат)[\s\S]{0,160}(?:при открытии страницы|при загрузке страницы)/i.test(chat)
+    && /браузер[\s\S]{0,180}(?:платформ|чат)[\s\S]{0,120}до (?:действия|взаимодействия) пользователя/i.test(chat)
+    && (/(?:до отправки первого сообщени[яе])[\s\S]{0,120}согласие[\s\S]{0,100}виджет/i.test(chat)
+      || /согласие[\s\S]{0,120}до отправки первого сообщени[яе][\s\S]{0,100}виджет/i.test(chat));
+  const foreignCounterDisclosure = foreignCounter.includes('57020224')
+    && /метрик/i.test(foreignCounter) && /виджет/i.test(foreignCounter) && /отзыв/i.test(foreignCounter)
+    && /(?:получател|обработ|обрабат|переда|поступа)[\s\S]{0,100}яндекс/i.test(foreignCounter)
+    && /не (?:счётчик|счетчик)[\s\S]{0,100}(?:администрац|сайт)/i.test(foreignCounter);
+  const ownCounterDisclosure = ownCounter.includes('39506315') && /метрик/i.test(ownCounter)
+    && /администрац/i.test(ownCounter) && /получател[ья][\s\S]{0,100}яндекс/i.test(ownCounter);
+  if (!chatData || !chatRecipients || !chatTiming || !foreignCounterDisclosure || !ownCounterDisclosure) {
+    return 'Политика должна сохранять сведения о данных и потоке обращений через чат, его получателях и назначении обоих счётчиков. Проверьте разделы 1.1.4 и 1.4.';
+  }
   if (page.show_privacy_previous_edition !== false && !relationId(page.privacy_previous_edition)) return 'Выберите действующий PDF предыдущей редакции или отключите его показ.';
   return null;
 }
@@ -282,9 +235,20 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           if (!pair) { ctx.conflict('Не найдены черновик и опубликованная версия выбранной страницы.'); return; }
           const revision = revisionOf(pair.draft, pair.published);
           if (!expectedRevision(ctx, revision)) { ctx.conflict('Страница уже изменилась. Загрузите актуальные значения и повторите правку.'); return; }
+          const validationError = await organizationPageValidationError(strapi, {
+            slug,
+            body: owns(body, 'bodyText') ? body.bodyText : pair.draft.body,
+            sections: slug === ORGANIZATION_SLUG
+              ? (owns(body, 'sections') ? body.sections : pair.draft.organization_sections)
+              : undefined,
+            privacyPreviousEdition: slug === PRIVACY_SLUG
+              ? (owns(body, 'privacyPreviousEditionId') ? body.privacyPreviousEditionId : pair.draft.privacy_previous_edition)
+              : undefined,
+          });
+          if (validationError) { ctx.badRequest(validationError); return; }
           const data: Row = {};
           if (owns(body, 'title')) data.title = body.title.trim();
-          if (owns(body, 'bodyText')) data.body = textToHtml(body.bodyText);
+          if (owns(body, 'bodyText')) data.body = htmlForEditorValue(body.bodyText, pair.draft.body);
           if (owns(body, 'seo')) data.seo = {
             ...(pair.draft.seo?.id ? { id: pair.draft.seo.id } : {}),
             seo_title: body.seo.title ?? pair.draft.seo?.seo_title ?? '',
@@ -302,12 +266,21 @@ export function registerOrganizationPagesAdmin(strapi: any) {
               if (old && (old.anchor !== section.anchor || (old.legacy_anchor ?? '') !== (section.legacyAnchor ?? ''))) {
                 throw new Error('Стабильный адрес существующего раздела нельзя менять. Переименуйте раздел, сохранив его адрес.');
               }
+              const seenDetailIds = new Set<number>();
+              const details = section.details.map((detail: Row) => {
+                const oldDetail = detail.id == null ? null : old?.details?.find((item: Row) => Number(item.id) === Number(detail.id));
+                if (detail.id != null && !oldDetail) throw new Error('Строка основных сведений не принадлежит этому разделу.');
+                if (oldDetail && seenDetailIds.has(Number(oldDetail.id))) throw new Error('Строка основных сведений повторяется в разделе.');
+                if (oldDetail) seenDetailIds.add(Number(oldDetail.id));
+                return {
+                  ...(oldDetail ? { id: oldDetail.id } : {}), label: detail.label.trim(),
+                  value: htmlForEditorValue(detail.valueText, oldDetail?.value), phone_source: detail.phoneSource || null,
+                };
+              });
               return {
                 ...(old ? { id: old.id } : {}), anchor: section.anchor, legacy_anchor: section.legacyAnchor || null,
-                title: section.title.trim(), visible: section.visible, kind: section.kind, body: textToHtml(section.bodyText),
-                details: section.details.map((detail: Row) => ({
-                  ...(detail.id ? { id: detail.id } : {}), label: detail.label.trim(), value: textToHtml(detail.valueText), phone_source: detail.phoneSource || null,
-                })),
+                title: section.title.trim(), visible: section.visible, kind: section.kind, body: htmlForEditorValue(section.bodyText, old?.body),
+                details,
                 programs: section.programs.map((program: Row) => ({
                   ...(program.id ? { id: program.id } : {}), name: program.name.trim(), duration: program.duration.trim(), format: program.format.trim(),
                 })),
@@ -344,7 +317,7 @@ export function registerOrganizationPagesAdmin(strapi: any) {
         ctx.body = response;
       } catch (error) {
         if (String((error as Row)?.code).startsWith('SQLITE_BUSY')) return ctx.conflict('Страница сейчас меняется. Загрузите актуальные значения и повторите правку.');
-        if (error instanceof Error && /Стабильный адрес|не принадлежит этой странице|исторической ссылк|повторяется/.test(error.message)) return ctx.badRequest(error.message);
+        if (error instanceof Error && /Стабильный адрес|не принадлежит (?:этой странице|этому разделу)|исторической ссылк|повторяется/.test(error.message)) return ctx.badRequest(error.message);
         throw error;
       }
     });
@@ -366,6 +339,12 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           if (!draftRow || !publishedRow || JSON.stringify(protectedDraftProjection(draftRow)) !== JSON.stringify(protectedDraftProjection(publishedRow))) {
             ctx.conflict('У черновика есть другие изменения страницы. Сначала согласуйте их в обычной записи CMS; редактор разделов их не опубликует.'); return;
           }
+          const linkError = await organizationPageValidationError(strapi, {
+            slug, body: pair.draft.body,
+            sections: slug === ORGANIZATION_SLUG ? pair.draft.organization_sections : undefined,
+            privacyPreviousEdition: slug === PRIVACY_SLUG ? pair.draft.privacy_previous_edition : undefined,
+          });
+          if (linkError) { ctx.badRequest(linkError); return; }
           if (slug === PRIVACY_SLUG) {
             const error = policyPublishError(pair.draft.body ?? '', pair.draft);
             if (error) { ctx.badRequest(error); return; }

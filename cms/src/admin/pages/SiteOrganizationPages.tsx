@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Button, Flex, TextInput, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
+import { nextOrganizationSectionAnchor } from './organization-section-key';
 
-type Detail = { label: string; valueText: string; phoneSource: string };
+type Detail = { id?: number; label: string; valueText: string; phoneSource: string };
 type Program = { name: string; duration: string; format: string };
 type Section = {
   id?: number; anchor: string; legacyAnchor: string; title: string; visible: boolean; kind: string;
@@ -12,7 +13,7 @@ type Section = {
 type Page = {
   slug: string; label: string; title: string; bodyText: string; seo: { title: string; description: string };
   publishedTitle: string; publishedBodyText: string; publishedSeo: { title: string; description: string };
-  sections: Section[]; privacyPreviousEditionId: number | null; showPrivacyPreviousEdition: boolean; revision: string;
+  sections: Section[]; reservedAnchors: string[]; privacyPreviousEditionId: number | null; showPrivacyPreviousEdition: boolean; revision: string;
 };
 type DocumentChoice = { id: number; name: string; purpose: string; activeVersionId: number };
 type ApiError = { response?: { status?: number; data?: { error?: { message?: string } } } };
@@ -31,10 +32,8 @@ function clonePage(page: Page): Page {
   return structuredClone(page);
 }
 
-function newSection(sections: Section[]): Section {
-  let index = 1;
-  while (sections.some((section) => section.anchor === `new-section-${index}`)) index += 1;
-  return { anchor: `new-section-${index}`, legacyAnchor: '', title: 'Новый раздел', visible: true, kind: 'content', bodyText: '', details: [], programs: [], documentIds: [] };
+function newSection(sections: Section[], reservedAnchors: string[]): Section {
+  return { anchor: nextOrganizationSectionAnchor(sections.map((section) => section.anchor), reservedAnchors), legacyAnchor: '', title: 'Новый раздел', visible: true, kind: 'content', bodyText: '', details: [], programs: [], documentIds: [] };
 }
 
 function knownLinkedSection(section: Section) {
@@ -226,7 +225,7 @@ export default function SiteOrganizationPages() {
             </Flex>
           </Box>)}
         </Flex>
-        <Button variant="secondary" disabled={busy} onClick={() => update({ sections: [...draft.sections, newSection(draft.sections)] })}>Добавить раздел</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => update({ sections: [...draft.sections, newSection(draft.sections, draft.reservedAnchors)] })}>Добавить раздел</Button>
       </>}
     </Flex></Box>
 
