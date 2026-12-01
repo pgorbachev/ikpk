@@ -1181,6 +1181,9 @@ class PublicationSession:
         committed = state["committed"]
         old_routes = self.managed_pdf_route_set(committed["active"])
         next_routes = self.managed_pdf_route_set(manifest["active"])
+        new_raw_routes = sorted(route for route in next_routes - old_routes if route.startswith("/uploads/"))
+        require(committed["generation"] == 0 or not new_raw_routes,
+                "new raw PDF routes cannot be taken over after managed publication: " + ", ".join(new_raw_routes))
         old_digests = self.managed_pdf_route_digests(committed["active"])
         next_digests = self.managed_pdf_route_digests(manifest["active"])
         retargeted = sorted(route for route in old_routes & next_routes
