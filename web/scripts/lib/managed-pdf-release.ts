@@ -117,7 +117,12 @@ export function publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, s
     throw new Error('A document outside payment contains the same bytes as the signed offer');
   }
   if (!lstatSync(input).isDirectory()) throw new Error('Managed PDF snapshot directory is invalid');
-  assertPaymentPlacement(dist, siteUrl, stamped, aliasesOf(content.managed_signed_offer_aliases), paymentEnabled);
+  const signedAliases = aliasesOf(content.managed_signed_offer_aliases);
+  const rawSignedAlias = [...stamped.aliases, ...signedAliases].find((path) => path.startsWith('/uploads/'));
+  if (!paymentEnabled && rawSignedAlias) {
+    throw new Error(`The payment-disabled profile cannot publish a signed offer raw upload alias: ${rawSignedAlias}`);
+  }
+  assertPaymentPlacement(dist, siteUrl, stamped, signedAliases, paymentEnabled);
 
   const stale = new Set([PUBLIC_OFFER_STAMPED_HREF, ...aliasesOf(content.managed_legacy_pdf_aliases)]);
   for (const entry of entries) for (const alias of entry.aliases) stale.add(alias);

@@ -936,7 +936,7 @@ class PublicationSession:
     def check_managed_upload_locations(self, active, retired=()):
         if self.managed_upload_locations:
             return
-        routes = [alias for item in active for alias in item["aliases"]]
+        routes = self.managed_pdf_route_set(active)
         require(not any(route.startswith("/uploads/") for route in [*routes, *retired]),
                 "raw media aliases require the managed PDF host helper")
 
