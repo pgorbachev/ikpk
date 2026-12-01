@@ -2,7 +2,7 @@
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
 import { UPLOAD_SIZE_LIMIT_BYTES } from '../../../config/plugins';
-import { removePrivatePdf, storePrivatePdf } from './private-files';
+import { PrivatePdfInputError, removePrivatePdf, storePrivatePdf } from './private-files';
 
 const DOCUMENT_UID = 'api::site-document.site-document';
 const VERSION_UID = 'api::site-document-version.site-document-version';
@@ -11,6 +11,22 @@ const PURPOSES = new Set(['payment_offer_signed', 'organization_offer_unsigned',
 const ROOT = () => process.env.IKPK_PRIVATE_DOCUMENTS_ROOT ?? '';
 
 type Row = Record<string, any>;
+
+const mutationTails = new Map<string, Promise<void>>();
+
+async function withMutationLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = mutationTails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  mutationTails.set(key, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (mutationTails.get(key) === current) mutationTails.delete(key);
+  }
+}
 
 async function actorMayEdit(strapi: any, user: Row | undefined): Promise<boolean> {
   if (!user?.id) return false;
@@ -98,7 +114,7 @@ export function registerSiteDocumentsAdmin(strapi: any) {
     const fileName = typeof upload?.originalFilename === 'string' ? basename(upload.originalFilename) : '';
     if (!upload || typeof upload.filepath !== 'string' || !fileName || fileName.length > 255
         || !fileName.toLocaleLowerCase('en-US').endsWith('.pdf')
-        || upload.mimetype !== 'application/pdf'
+        || upload.mimetype !== 'application/pdf' || Number(upload.size) < 5
         || Number(upload.size) > UPLOAD_SIZE_LIMIT_BYTES) {
       return ctx.badRequest('Загрузите один PDF-файл допустимого размера.');
     }
@@ -108,18 +124,25 @@ export function registerSiteDocumentsAdmin(strapi: any) {
     let stored: Awaited<ReturnType<typeof storePrivatePdf>> | undefined;
     try {
       stored = await storePrivatePdf({ directory: privateRoot, source: createReadStream(upload.filepath), maxBytes: UPLOAD_SIZE_LIMIT_BYTES });
-      const existing = await strapi.db.query(VERSION_UID).findMany({
-        where: { document: { id: document.id } }, select: ['version_number'], orderBy: { version_number: 'desc' }, limit: 1,
-      });
-      const version = await strapi.db.query(VERSION_UID).create({ data: {
-        document: document.id,
-        version_number: (existing[0]?.version_number ?? 0) + 1,
-        sha256: stored.sha256,
-        storage_key: stored.storageKey,
-        original_name: fileName,
-        mime_type: 'application/pdf',
-        file_size: stored.fileSize,
-      } });
+    } catch (error) {
+      if (error instanceof PrivatePdfInputError) return ctx.badRequest('Файл должен быть непустым PDF допустимого размера.');
+      throw error;
+    }
+    try {
+      const version = await withMutationLock(`versions:${document.id}`, () => strapi.db.transaction(async () => {
+        const existing = await strapi.db.query(VERSION_UID).findMany({
+          where: { document: { id: document.id } }, select: ['version_number'], orderBy: { version_number: 'desc' }, limit: 1,
+        });
+        return strapi.db.query(VERSION_UID).create({ data: {
+          document: document.id,
+          version_number: (existing[0]?.version_number ?? 0) + 1,
+          sha256: stored!.sha256,
+          storage_key: stored!.storageKey,
+          original_name: fileName,
+          mime_type: 'application/pdf',
+          file_size: stored!.fileSize,
+        } });
+      }));
       ctx.status = 201;
       ctx.body = { version: versionPayload(version) };
     } catch (error) {
@@ -140,23 +163,34 @@ export function registerSiteDocumentsAdmin(strapi: any) {
     }
     const body = ctx.request.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) || rejectUnknown(body, ['confirmPurpose'])) return ctx.badRequest('Некорректное подтверждение публикации.');
-    const document = await strapi.db.query(DOCUMENT_UID).findOne({ where: { id: Number(ctx.params.documentId) }, populate: ['active_version'] });
-    if (!document) return ctx.notFound('Документ не найден.');
-    if (document.purpose !== 'general' && body.confirmPurpose !== true) return ctx.badRequest('Подтвердите назначение версии перед публикацией.');
-    const version = await strapi.db.query(VERSION_UID).findOne({ where: { id: Number(ctx.params.versionId) }, populate: ['document'] });
-    const versionDocumentId = typeof version?.document === 'object' ? version.document?.id : version?.document;
-    if (!version || versionDocumentId !== document.id) return ctx.notFound('Версия этого документа не найдена.');
-
-    if (document.purpose === 'payment_offer_signed' || document.purpose === 'organization_offer_unsigned') {
-      const otherPurpose = document.purpose === 'payment_offer_signed' ? 'organization_offer_unsigned' : 'payment_offer_signed';
-      const counterparts = await strapi.db.query(DOCUMENT_UID).findMany({
-        where: { purpose: otherPurpose }, populate: ['active_version'],
-      });
-      if (counterparts.some((other: Row) => other.active_version?.sha256 === version.sha256)) {
-        return ctx.badRequest('Подписанная и неподписанная версии не могут содержать одинаковые файлы.');
+    const result: Row = await withMutationLock('site-document-publication', () => strapi.db.transaction(async () => {
+      const document = await strapi.db.query(DOCUMENT_UID).findOne({ where: { id: Number(ctx.params.documentId) }, populate: ['active_version'] });
+      if (!document) return { ok: false as const, status: 'notFound' as const, message: 'Документ не найден.' };
+      if (document.purpose !== 'general' && body.confirmPurpose !== true) {
+        return { ok: false as const, status: 'badRequest' as const, message: 'Подтвердите назначение версии перед публикацией.' };
       }
-    }
-    const updated = await strapi.db.query(DOCUMENT_UID).update({ where: { id: document.id }, data: { active_version: version.id } });
-    ctx.body = { document: documentPayload({ ...updated, active_version: version.id, versions: [] }) };
+      const version = await strapi.db.query(VERSION_UID).findOne({ where: { id: Number(ctx.params.versionId) }, populate: ['document'] });
+      const versionDocumentId = typeof version?.document === 'object' ? version.document?.id : version?.document;
+      if (!version || versionDocumentId !== document.id) {
+        return { ok: false as const, status: 'notFound' as const, message: 'Версия этого документа не найдена.' };
+      }
+      const activeVersion = typeof document.active_version === 'object' ? document.active_version : null;
+      if (activeVersion && version.version_number < activeVersion.version_number) {
+        return { ok: false as const, status: 'badRequest' as const, message: 'Нельзя повторно опубликовать предыдущую версию документа.' };
+      }
+      if (document.purpose === 'payment_offer_signed' || document.purpose === 'organization_offer_unsigned') {
+        const otherPurpose = document.purpose === 'payment_offer_signed' ? 'organization_offer_unsigned' : 'payment_offer_signed';
+        const counterparts = await strapi.db.query(DOCUMENT_UID).findMany({
+          where: { purpose: otherPurpose }, populate: ['active_version'],
+        });
+        if (counterparts.some((other: Row) => other.active_version?.sha256 === version.sha256)) {
+          return { ok: false as const, status: 'badRequest' as const, message: 'Подписанная и неподписанная версии не могут содержать одинаковые файлы.' };
+        }
+      }
+      const updated = await strapi.db.query(DOCUMENT_UID).update({ where: { id: document.id }, data: { active_version: version.id } });
+      return { ok: true as const, document: documentPayload({ ...updated, active_version: version.id, versions: [] }) };
+    }));
+    if (!result.ok) return ctx[result.status](result.message);
+    ctx.body = { document: result.document };
   });
 }

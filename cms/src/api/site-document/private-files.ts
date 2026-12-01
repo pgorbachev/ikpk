@@ -4,6 +4,13 @@ import { basename, dirname, resolve, sep } from 'node:path';
 
 const PDF_SIGNATURE = Buffer.from('%PDF-');
 
+export class PrivatePdfInputError extends TypeError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PrivatePdfInputError';
+  }
+}
+
 type PrivatePdfInput = {
   directory: string;
   source: AsyncIterable<Uint8Array>;
@@ -93,7 +100,7 @@ export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePd
       if (!(chunk instanceof Uint8Array)) throw new TypeError('Private PDF source must yield byte chunks');
       if (chunk.byteLength === 0) continue;
       if (fileSize + chunk.byteLength > maxBytes) {
-        throw new RangeError(`Private PDF exceeds the ${maxBytes}-byte size limit`);
+        throw new PrivatePdfInputError(`Private PDF exceeds the ${maxBytes}-byte size limit`);
       }
 
       // Detach from caller-owned memory so the hash and persisted bytes describe the
@@ -103,7 +110,7 @@ export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePd
         const remaining = PDF_SIGNATURE.length - signatureBytes.length;
         signatureBytes = Buffer.concat([signatureBytes, bytes.subarray(0, remaining)]);
         if (signatureBytes.length === PDF_SIGNATURE.length && !signatureBytes.equals(PDF_SIGNATURE)) {
-          throw new TypeError('Private file does not have a PDF signature');
+          throw new PrivatePdfInputError('Private file does not have a PDF signature');
         }
       }
 
@@ -112,8 +119,8 @@ export async function storePrivatePdf({ directory, source, maxBytes }: PrivatePd
       fileSize += bytes.byteLength;
     }
 
-    if (fileSize === 0) throw new TypeError('Private PDF file is empty');
-    if (signatureBytes.length < PDF_SIGNATURE.length) throw new TypeError('Private PDF file is too short to contain a PDF signature');
+    if (fileSize === 0) throw new PrivatePdfInputError('Private PDF file is empty');
+    if (signatureBytes.length < PDF_SIGNATURE.length) throw new PrivatePdfInputError('Private PDF file is too short to contain a PDF signature');
 
     await file.sync();
     await file.close();

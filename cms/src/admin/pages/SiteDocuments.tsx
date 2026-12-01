@@ -107,7 +107,8 @@ export default function SiteDocuments() {
         </Flex>
         {document.versions.map(version => <Flex key={version.id} justifyContent="space-between" gap={3}>
           <Typography>Версия {version.versionNumber}: {version.originalName} · {Math.ceil(version.fileSize / 1024)} КБ{document.activeVersion === version.id ? ' · опубликована' : ''}</Typography>
-          {document.activeVersion !== version.id && <Button size="S" onClick={() => void publish(document, version)} disabled={busy}>Опубликовать</Button>}
+          {document.activeVersion !== version.id && version.versionNumber > (document.versions.find(item => item.id === document.activeVersion)?.versionNumber ?? 0)
+            && <Button size="S" onClick={() => void publish(document, version)} disabled={busy}>Опубликовать</Button>}
         </Flex>)}
       </Flex>
     </Box>)}
