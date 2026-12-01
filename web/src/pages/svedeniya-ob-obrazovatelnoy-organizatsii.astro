@@ -16,7 +16,10 @@ const sections = getOrganizationSections();
 const visibleSections = sections?.filter((section) => section.visible) ?? [];
 const signedOfferHref = getSiteDocumentHref('payment_offer_signed');
 const usedAnchors = new Set(visibleSections.map((section) => section.anchor));
-usedAnchors.add('pedagogical-staff-heading');
+const staffHeadingAnchor = 'pedagogical-staff-heading';
+const staffHeadingOwner = usedAnchors.has(staffHeadingAnchor) ? undefined
+  : visibleSections.find((section) => section.kind === 'pedagogical_staff');
+usedAnchors.add(staffHeadingAnchor);
 const legacyAnchorBySection = new Map<OrganizationSection, string>();
 for (const section of visibleSections) {
   const alias = section.legacy_anchor?.trim();
@@ -64,12 +67,12 @@ const pageHeading = page?.title?.trim() || 'Сведения об образов
           {visibleSections.map((section) => (
             <section id={section.anchor} class="organization-section section">
               {legacyAnchorBySection.get(section) && <span id={legacyAnchorBySection.get(section)} class="legacy-anchor" aria-hidden="true"></span>}
-              <h2 class="section-title" id={section.kind === 'pedagogical_staff' ? 'pedagogical-staff-heading' : undefined}>{section.title}</h2>
+              <h2 class="section-title" id={section === staffHeadingOwner ? staffHeadingAnchor : undefined}>{section.title}</h2>
               {section.kind === 'basic' && section.details?.length ? (
-                <dl class="organization-facts">{section.details.map((detail) => <div class="organization-fact"><dt>{detail.label}</dt><dd>
+                <dl class="organization-facts">{section.details.map((detail, index) => <div class="organization-fact"><dt>{detail.label}</dt><dd>
                   {detail.phone_source === 'center' && contactPhones ? <a href={contactPhones.center.href}>{contactPhones.center.text}</a> : null}
                   {detail.phone_source === 'center_and_manager' && contactPhones ? <><a href={contactPhones.center.href}>{contactPhones.center.text}</a><br /><a href={contactPhones.manager.href}>{contactPhones.manager.text}</a></> : null}
-                  {!detail.phone_source ? detail.value : null}
+                  {!detail.phone_source ? <RichContent html={safeManagedRichHtml(detail.value, `organization-detail-${section.anchor}-${index}`)} sinkId={`organization-detail-${section.anchor}-${index}`} /> : null}
                 </dd></div>)}</dl>
               ) : null}
               {section.kind === 'education' && section.programs?.length ? (

@@ -8,10 +8,12 @@ type Element = DefaultTreeAdapterMap['element'];
 type Template = DefaultTreeAdapterMap['template'];
 type TextNode = DefaultTreeAdapterMap['textNode'];
 
-export type OrganizationContentSeed = {
+type PageMetadata = { title: string; seo_title: string; seo_description: string };
+
+export type OrganizationContentSeed = PageMetadata & {
   intro: string;
   sections: OrganizationContentSeedSection[];
-  privacy: {
+  privacy: PageMetadata & {
     body_html: string;
     previousEdition?: { title: string; source_url: string };
   };
@@ -23,7 +25,7 @@ export type OrganizationContentSeedSection = {
   kind: 'basic' | 'education' | 'content' | 'pedagogical_staff';
   title: string;
   body_html: string;
-  details: Array<{ label: string; value: string }>;
+  details: Array<{ label: string; value: string; phone_source?: 'center_and_manager' }>;
   programs: Array<{ name: string; duration: string; format: string }>;
   documents: Array<{ title: string; source_url: string }>;
 };
@@ -105,18 +107,16 @@ function cloneFiltered(
   options: {
     omitTables?: boolean;
     omitLinks?: Set<string>;
+    omitElements?: Set<Element>;
     cutAfter?: Element;
   } = {},
 ): ChildNode | undefined {
   if (isTemplate(node)) {
-    const copy = tree.createElement(node.tagName, node.namespaceURI, node.attrs.map((item) => ({ ...item }))) as Template;
-    for (const child of children(node.content)) {
-      const cloned = cloneFiltered(child, options);
-      if (cloned) tree.appendChild(copy.content, cloned);
-    }
-    return copy;
+    // Templates are inert UI fragments and do not belong in editable content.
+    return undefined;
   }
   if (isElement(node)) {
+    if (options.omitElements?.has(node)) return undefined;
     if (options.omitTables && node.tagName === 'table') return undefined;
     const href = pdfHref(node);
     if (href && options.omitLinks?.has(href) && visibleTitle(node)) return undefined;
@@ -177,11 +177,11 @@ function nearestNumericAnchor(section: Element, main: Node): string | undefined 
   return undefined;
 }
 
-function tableRows(table: Element): Array<Array<{ text: string; header: boolean }>> {
+function tableRows(table: Element) {
   return elements(table, (element) => element.tagName === 'tr').map((row) =>
     children(row)
       .filter((child): child is Element => isElement(child) && ['td', 'th'].includes(child.tagName))
-      .map((cell) => ({ text: normalizedText(cell), header: cell.tagName === 'th' }))
+      .map((cell) => ({ cell, text: normalizedText(cell), header: cell.tagName === 'th' }))
       .filter((cell) => cell.text),
   );
 }
@@ -222,21 +222,23 @@ function createStaffSection(heading: Element, host: Element | undefined): Organi
   const headingSiblings = host ? children(host) : [];
   const headingIndex = headingSiblings.indexOf(heading);
   const fragment = tree.createDocumentFragment();
-  if (host && headingIndex >= 0) {
-    for (const child of headingSiblings.slice(headingIndex + 1)) {
-      const cloned = cloneFiltered(child);
-      if (cloned) tree.appendChild(fragment, cloned);
-    }
+  const following = headingIndex < 0 ? [] : headingSiblings.slice(headingIndex + 1);
+  const first = following.find(isElement);
+  for (const child of following) {
+    if (child === first && ['ul', 'ol'].includes(first.tagName) && attachmentLinks(first).length === 0) continue;
+    const cloned = cloneFiltered(child);
+    if (cloned) tree.appendChild(fragment, cloned);
   }
+  const documents = attachmentLinks(fragment);
   return {
     anchor: 'pedagogical-staff-heading',
     legacy_anchor: undefined,
     kind: 'pedagogical_staff',
     title: normalizedText(heading),
-    body_html: serialize(fragment),
+    body_html: filteredInnerHtml(fragment, { omitLinks: new Set(documents.map(({ source_url }) => source_url)) }),
     details: [],
     programs: [],
-    documents: host ? attachmentLinks(host) : [],
+    documents,
   };
 }
 
@@ -262,12 +264,26 @@ function contentRoot(root: Node): ParentNode {
     ?? (root as ParentNode);
 }
 
+function pageMetadata(document: Node, heading: Element | undefined): PageMetadata {
+  const head = elements(document, (element) => element.tagName === 'head')[0];
+  const title = head && elements(head, (element) => element.tagName === 'title')[0];
+  const description = head && elements(head, (element) =>
+    element.tagName === 'meta' && attr(element, 'name')?.toLowerCase() === 'description',
+  )[0];
+  return {
+    title: heading ? normalizedText(heading) : '',
+    seo_title: title ? normalizedText(title) : '',
+    seo_description: description ? attr(description, 'content')?.trim() ?? '' : '',
+  };
+}
+
 export function buildOrganizationContentSeed(input: {
   organizationHtml: string;
   privacyHtml: string;
 }): OrganizationContentSeed {
   const organizationDocument = parse(input.organizationHtml);
   const organizationMain = contentRoot(organizationDocument);
+  const organizationHeading = elements(organizationMain, (element) => element.tagName === 'h1')[0];
   const introElement = elements(organizationMain, (element) =>
     (attr(element, 'class') ?? '').split(/\s+/u).includes('page-intro'),
   )[0];
@@ -288,27 +304,9 @@ export function buildOrganizationContentSeed(input: {
     const summary = children(detail).find((child): child is Element => isElement(child) && child.tagName === 'summary');
     if (!summary || !normalizedText(summary)) throw new Error(`У раздела ${anchor} отсутствует однозначный заголовок`);
 
-    if (staff.heading && staff.embeddedDetails === detail) {
-      const documents = attachmentLinks(detail);
-      const documentHrefs = new Set(documents.map(({ source_url }) => source_url));
-      const fragment = tree.createDocumentFragment();
-      for (const child of children(detail)) {
-        if (child === summary || child === staff.heading) continue;
-        const cloned = cloneFiltered(child, { omitLinks: documentHrefs });
-        if (cloned) tree.appendChild(fragment, cloned);
-      }
-      sections.push({
-        anchor: 'pedagogical-staff-heading',
-        legacy_anchor: undefined,
-        kind: 'pedagogical_staff',
-        title: normalizedText(staff.heading),
-        body_html: serialize(fragment),
-        details: [],
-        programs: [],
-        documents,
-      });
-      continue;
-    }
+    const embeddedStaff = staff.heading && staff.embeddedDetails === detail
+      ? createStaffSection(staff.heading, staff.host)
+      : undefined;
 
     const index = Number(anchor.slice('section-'.length));
     const kind = index === 1 ? 'basic' : index === 6 ? 'education' : 'content';
@@ -318,14 +316,22 @@ export function buildOrganizationContentSeed(input: {
       : [];
     const dataRows = rows.filter((row) => row.length >= 2 && !row.some((cell) => cell.header));
     const basicRows = kind === 'basic'
-      ? dataRows.map((row) => ({ label: row[0].text, value: row.slice(1).map(({ text }) => text).join(' ') }))
+      ? dataRows.map(([label, ...values]) => ({
+        label: label.text,
+        value: values.map(({ cell, text }) =>
+          elements(cell, (element) => element.tagName === 'a' && !!attr(element, 'href')).length
+            ? filteredInnerHtml(cell) : text,
+        ).join(' '),
+        ...(label.text.toLowerCase() === 'контактный телефон' ? { phone_source: 'center_and_manager' as const } : {}),
+      }))
       : [];
     const programs = kind === 'education'
       ? rows
         .filter((row) => row.length >= 3 && !row.some((cell) => cell.header) && !isProgramHeader(row))
         .map((row) => ({ name: row[0].text, duration: row[1].text, format: row[2].text }))
       : [];
-    const documents = attachmentLinks(detail);
+    const staffDocumentHrefs = new Set(embeddedStaff?.documents.map(({ source_url }) => source_url));
+    const documents = attachmentLinks(detail).filter(({ source_url }) => !staffDocumentHrefs.has(source_url));
     const documentHrefs = new Set(documents.map(({ source_url }) => source_url));
     const summaryIndex = children(detail).indexOf(summary);
     const bodyChildren = children(detail).slice(summaryIndex + 1);
@@ -351,21 +357,27 @@ export function buildOrganizationContentSeed(input: {
       programs,
       documents,
     });
-
+    if (embeddedStaff) sections.push(embeddedStaff);
   }
 
   if (staff.heading && !staff.embeddedDetails) sections.push(createStaffSection(staff.heading, staff.host));
 
   const privacyDocument = parse(input.privacyHtml);
   const privacyMain = contentRoot(privacyDocument);
-  const previousEdition = previousPrivacyEdition(privacyMain);
+  const legal = elements(privacyMain, (element) =>
+    element.tagName === 'article' && (attr(element, 'class') ?? '').split(/\s+/u).includes('legal'),
+  )[0] ?? privacyMain;
+  const privacyHeading = elements(legal, (element) => element.tagName === 'h1')[0];
+  const previousEdition = previousPrivacyEdition(legal);
   const previousHrefSet = previousEdition ? new Set([previousEdition.source_url]) : new Set<string>();
   const privacy = {
-    body_html: filteredInnerHtml(privacyMain, { omitLinks: previousHrefSet }),
+    ...pageMetadata(privacyDocument, privacyHeading),
+    body_html: filteredInnerHtml(legal, { omitLinks: previousHrefSet, omitElements: new Set(privacyHeading ? [privacyHeading] : []) }),
     ...(previousEdition ? { previousEdition } : {}),
   };
 
   return {
+    ...pageMetadata(organizationDocument, organizationHeading),
     intro: introElement ? innerHtml(introElement) : '',
     sections,
     privacy,

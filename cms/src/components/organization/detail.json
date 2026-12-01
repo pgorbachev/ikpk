@@ -6,7 +6,7 @@
   },
   "attributes": {
     "label": { "type": "string", "required": true },
-    "value": { "type": "text", "required": true },
+    "value": { "type": "richtext", "required": true },
     "phone_source": {
       "type": "enumeration",
       "enum": ["center", "center_and_manager"]
@@ -15,7 +15,7 @@
   "config": {
     "metadatas": {
       "label": { "edit": { "label": "Подпись строки", "description": "Например: Полное наименование, Дата создания, Адрес или Лицензия." } },
-      "value": { "edit": { "label": "Значение", "description": "Текст значения. Форматируйте обычным редактором, не вставляйте HTML." } },
+      "value": { "edit": { "label": "Значение", "description": "Текст значения. Ссылку можно добавить кнопкой в редакторе." } },
       "phone_source": { "edit": { "label": "Источник общего телефона", "description": "Оставьте пустым для обычной строки. Выберите «Телефон центра», если строка использует общий номер центра, или «Телефон центра и менеджера», если в строке показываются оба общих номера." } }
     }
   }

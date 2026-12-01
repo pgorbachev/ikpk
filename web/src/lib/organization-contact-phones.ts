@@ -1,4 +1,4 @@
-import { defaultTreeAdapter as tree, parseFragment, serialize } from 'parse5';
+import { defaultTreeAdapter as tree, html, parseFragment, serialize } from 'parse5';
 import type { DefaultTreeAdapterMap } from 'parse5';
 import type { siteContactPhones } from './site-contact-phones';
 
@@ -15,24 +15,41 @@ function textOf(node: Parent): string {
 
 // Preserve layout and existing links. Only the identified contact cell or phone list
 // item is rewritten, so other phone numbers in the same panel keep their owners.
-function rewriteNumbers(node: Parent, phones: ContactPhones['center'][]) {
+function rewriteNumbers(node: Parent, phones: ContactPhones['center'][], linkPlainText = false) {
   let position = 0;
   const number = /\+7[\s(\d)-]*\d/g;
-  function visit(parent: Parent) {
-    for (const child of parent.childNodes) {
+  function visit(parent: Parent, makeLinks: boolean) {
+    for (const child of [...parent.childNodes]) {
       if (tree.isTextNode(child)) {
-        child.value = child.value.replace(number, (original) => phones[position++]?.text ?? original);
+        if (!makeLinks) {
+          child.value = child.value.replace(number, (original) => phones[position++]?.text ?? original);
+          continue;
+        }
+        let copied = 0;
+        for (const match of child.value.matchAll(number)) {
+          const phone = phones[position++];
+          if (!phone) break;
+          tree.insertTextBefore(parent, child.value.slice(copied, match.index), child);
+          const link = tree.createElement('a', html.NS.HTML, [{ name: 'href', value: phone.href }]);
+          tree.insertText(link, phone.text);
+          tree.insertBefore(parent, link, child);
+          copied = match.index + match[0].length;
+        }
+        if (copied > 0) {
+          tree.insertTextBefore(parent, child.value.slice(copied), child);
+          tree.detachNode(child);
+        }
       } else if (tree.isElementNode(child)) {
         const href = child.attrs.find((attr) => attr.name === 'href');
         const start = position;
         const phoneLink = child.tagName === 'a' && href?.value.startsWith('tel:') ? href : undefined;
         if (phoneLink && phones[start]) phoneLink.value = phones[start].href;
-        visit(child);
+        visit(child, makeLinks && child.tagName !== 'a');
         if (phoneLink && position === start) position++;
       }
     }
   }
-  visit(node);
+  visit(node, linkPlainText);
 }
 
 export function withOrganizationContactPhones(html: string, phones: ContactPhones): string {
@@ -47,7 +64,7 @@ export function withOrganizationContactPhones(html: string, phones: ContactPhone
         }
       } else if (element.tagName === 'ul' && index > 0 && isCenterContactHeading(elements[index - 1])) {
         for (const item of element.childNodes.filter(tree.isElementNode)) {
-          if (item.tagName === 'li' && /^\s*телефон\s*:/i.test(textOf(item))) rewriteNumbers(item, [phones.center]);
+          if (item.tagName === 'li' && /^\s*телефон\s*:/i.test(textOf(item))) rewriteNumbers(item, [phones.center], true);
         }
       }
       visit(element);
