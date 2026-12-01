@@ -641,7 +641,11 @@ jobs:
           scripts.tests.test_reviewed_resume_corrections
           scripts.tests.test_root_sealed_dependencies
           scripts.tests.test_seminar_proof_artifact
-          scripts.tests.test_unchanged_production_cohort_recovery -v
+          scripts.tests.test_unchanged_production_cohort_recovery
+          scripts.tests.test_organization_pdf_handoff
+          scripts.tests.test_organization_private_pdf_backup
+          scripts.tests.test_organization_seed_transport
+          scripts.tests.test_paired_managed_pdf_publication -v
 
       - name: Classify dependency-only change for scripts test-count
         id: scripts-dependency-scope

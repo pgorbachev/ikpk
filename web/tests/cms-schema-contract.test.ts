@@ -205,24 +205,9 @@ describe('схема CMS: выдаваемые документы описаны
   });
 
   it('компонент записи о документе называет документ, выдающее лицо и структурное условие', () => {
-    const dir = join(ROOT, 'cms', 'src', 'components');
-    expect(existsSync(dir), `ПРОВЕРИТЬ НЕ УДАЛОСЬ: нет ${dir}`).toBe(true);
-    const files: string[] = [];
-    for (const group of readdirSync(dir)) {
-      const groupDir = join(dir, group);
-      for (const file of readdirSync(groupDir)) if (file.endsWith('.json')) files.push(join(groupDir, file));
-    }
-    expect(files.length, 'ПРОВЕРИТЬ НЕ УДАЛОСЬ: компонентов нет вовсе').toBeGreaterThan(0);
-
-    const candidates = files
-      .map((f) => ({ f, json: JSON.parse(readFileSync(f, 'utf-8')) as Schema }))
-      .filter(({ json }) => {
-        const names = Object.keys(json.attributes ?? {});
-        return names.some((n) => /document|issuer/i.test(n));
-      });
-    expect(candidates.length, 'нет компонента записи о выдаваемом документе').toBeGreaterThan(0);
-
-    const { json } = candidates[0];
+    const schema = join(ROOT, 'cms', 'src', 'components', 'seminar', 'document-record.json');
+    expect(existsSync(schema), `ПРОВЕРИТЬ НЕ УДАЛОСЬ: нет ${schema}`).toBe(true);
+    const json = JSON.parse(readFileSync(schema, 'utf-8')) as Schema;
     const attributes = json.attributes ?? {};
     const names = Object.keys(attributes);
     expect(names.some((n) => /document/i.test(n)), 'запись не называет документ').toBe(true);
