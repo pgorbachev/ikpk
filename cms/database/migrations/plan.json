@@ -651,7 +651,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "dadbf9732f7e47e4ea2c821fcb67a6e98599556571c5943938b04f1ab97584ad"
+        "sha256": "2a590f29243abe66695c8d7094596e89f20022355d03a63e71f3fe131b88b227"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",

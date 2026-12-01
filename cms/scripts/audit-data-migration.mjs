@@ -1817,24 +1817,24 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
             seedManifestSha256: transforms.organizationSeed.seedSha256,
             evidence: transforms.organizationSeed.evidence, documents: transforms.organizationSeed.documents }
         : null;
-    const validHistoricalResult = step.handler === 'occurrence-start-time' ? json(result) === json(expectedResult)
+    const encodeResult = step.handler === 'organization-content-seed' ? canonicalJson : json;
+    const matchesExpectedResult = encodeResult(result) === encodeResult(expectedResult);
+    const validHistoricalResult = step.handler === 'occurrence-start-time' ? matchesExpectedResult
       : step.handler === 'site-phones' || step.handler === 'student-document-form' ? Number.isInteger(result?.updatedRows) && result.updatedRows >= 0 && result.updatedRows <= 2
       : step.handler === 'classification'
       ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.noops) && result.noops >= 0
         && result.updatedRows + result.noops <= 24
       : step.handler === 'normalize-documents-state'
         ? Number.isSafeInteger(result?.updatedRows) && result.updatedRows >= 0 && Number.isSafeInteger(result?.logicalDocuments) && result.logicalDocuments >= 0
-        : step.handler === 'organization-content-seed'
-          ? canonicalJson(result) === canonicalJson(expectedResult)
-      : step.handler === 'book-seller-normalize'
-        ? json(result) === json(expectedResult)
+        : step.handler === 'organization-content-seed' || step.handler === 'book-seller-normalize'
+          ? matchesExpectedResult
       : step.handler === 'book-seller'
           ? Number(result?.createdPages) === 0 && Number(result?.createdSeoComponents) === 0 && Number(result?.createdPageLinks) === 0
             || Number(result?.createdPages) === 2 && Number(result?.createdSeoComponents) === 2 && Number(result?.createdPageLinks) === 2
           : false;
     const inheritedSeminar = receipt.inheritedCohort && ['content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content'].includes(step.handler)
       && row.operation_id !== receipt.operationId && sourceLedger.some(old => json(valueKey(old)) === json(valueKey(row)));
-    if (!inheritedSeminar && (!expectedResult || (row.operation_id === receipt.operationId ? json(result) !== json(expectedResult) : !validHistoricalResult))) {
+    if (!inheritedSeminar && (!expectedResult || (row.operation_id === receipt.operationId ? !matchesExpectedResult : !validHistoricalResult))) {
       differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-result-mismatch', stepId: step.id });
     }
   }
