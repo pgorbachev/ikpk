@@ -125,7 +125,11 @@ class OrganizationOffhostProofTests(unittest.TestCase):
             "schemaVersion": 1,
             "operationId": op,
             "documents": seeds,
-            "organization": {"title": "Organization", "intro": "Intro", "sections": []},
+            "organization": {
+                "title": "Organization",
+                "intro": 'Intro<img src="/media/current.png"><img src="/media/retained.png"><img src="/media/chart.svg">',
+                "sections": [],
+            },
             "privacy": {"title": "Privacy", "body_html": "<p>text</p>"},
         }
         seed["organization"]["sections"] = [
@@ -139,7 +143,11 @@ class OrganizationOffhostProofTests(unittest.TestCase):
             }
         ]
         registry = b"[]"
-        media = b'{"media":[]}'
+        media_files = {"media/previous": b"previous", "media/current": b"current", "media/retained": b"retained"}
+        media = json_bytes({"media": [
+            {"url": "/" + path + ".png", "file": path, "sha256": sha(payload), "size": len(payload)}
+            for path, payload in media_files.items()
+        ]})
         source_db = b"synthetic verified source"
         backup_manifest = {
             "operationId": op,
@@ -153,7 +161,7 @@ class OrganizationOffhostProofTests(unittest.TestCase):
                 "database.sqlite": source_db,
                 "manifest.json": json_bytes(backup_manifest),
                 "media-manifest.json": media,
-                "media/placeholder": b"x",
+                **media_files,
                 "historical-registry.json": registry,
             }
         )
@@ -214,6 +222,17 @@ class OrganizationOffhostProofTests(unittest.TestCase):
             },
         }
         target = copy.deepcopy(original)
+        original["content"]["types"]["static_pages"].append({
+            "id": 2, "documentId": "doc0", "slug": "svedeniya-ob-obrazovatelnoy-organizatsii",
+            "legacy_id": None, "student_document_form_url": None,
+            "body_html": '<img src="/media/previous.png"><img src="/media/retained.png"><img src="/media/old-chart.svg">',
+            "body_text": "",
+        })
+        original["skippedUploads"] = ["/media/old-chart.svg"]
+        target["skippedUploads"] = ["/media/chart.svg"]
+        retained = {"ref": "/media/retained.png", "contentId": "sha256:" + sha(b"retained")}
+        original["content"]["media"] = [{"ref": "/media/previous.png", "contentId": "sha256:" + sha(b"previous")}, retained]
+        target["content"]["media"] = [{"ref": "/media/current.png", "contentId": "sha256:" + sha(b"current")}, retained]
         docs = [
             {
                 "title": d["name"],
@@ -255,7 +274,7 @@ class OrganizationOffhostProofTests(unittest.TestCase):
                 "seo_title": "",
                 "seo_description": "",
                 "body_text": "Intro" if i == 0 else "text",
-                "body_html": "Intro" if i == 0 else "<p>text</p>",
+                "body_html": seed["organization"]["intro"] if i == 0 else "<p>text</p>",
             }
             if i == 0:
                 page["organization_sections"] = [
@@ -286,15 +305,13 @@ class OrganizationOffhostProofTests(unittest.TestCase):
             script = """import {contentFingerprint,snapshotId} from './identity.mts'; import {readFileSync} from 'node:fs';
 const s=JSON.parse(readFileSync(0,'utf8')); const fingerprint=contentFingerprint(s.content);
 console.log(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint})}))"""
-            target.update(
-                json.loads(
-                    subprocess.check_output(
-                        ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
-                        input=json_bytes(target),
-                        cwd=root,
-                    )
-                )
-            )
+            def update_identity(document):
+                document.update(json.loads(subprocess.check_output(
+                    ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+                    input=json_bytes(document), cwd=root,
+                )))
+
+            update_identity(target)
             binding = {
                 "operationId": op,
                 "sourceCommit": src,
@@ -400,7 +417,7 @@ console.log(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint}
                 operator.validate_production_content_acceptance(
                     archive_bytes(files),
                     "b" * 64,
-                    target["fingerprint"],
+                    document["fingerprint"],
                     backup_path,
                     backup,
                     op,
@@ -416,7 +433,8 @@ console.log(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint}
                 patch.object(operator, "production_paired_backup_fingerprint", side_effect=original_from_backup),
             ):
                 validate(target, proof)
-                for wrong in ("unrelated", "seeded", "pdf", "seed", "registry", "no proof", "no seed"):
+                for wrong in ("unrelated", "seeded", "stale media", "wrong media bytes", "omitted media", "reordered media",
+                              "unreviewed reference", "skipped uploads", "pdf", "seed", "registry", "no proof", "no seed"):
                     with self.subTest(wrong=wrong), self.assertRaises(operator.Refusal):
                         altered = copy.deepcopy(target)
                         evidence = copy.deepcopy(proof)
@@ -424,6 +442,20 @@ console.log(JSON.stringify({fingerprint,snapshotId:snapshotId({...s,fingerprint}
                             altered["content"]["types"]["teachers"][0]["name"] = "edited elsewhere"
                         if wrong == "seeded":
                             altered["content"]["types"]["static_pages"][1]["title"] = "unsigned title"
+                        if wrong in ("stale media", "unreviewed reference"):
+                            altered["content"]["media"].append(original["content"]["media"][0])
+                        if wrong == "unreviewed reference":
+                            altered["content"]["types"]["static_pages"][1]["body_html"] += '<img src="/media/previous.png">'
+                        if wrong == "wrong media bytes":
+                            altered["content"]["media"][0]["contentId"] = original["content"]["media"][0]["contentId"]
+                        if wrong == "omitted media":
+                            altered["content"]["media"].clear()
+                        if wrong == "reordered media":
+                            altered["content"]["media"].reverse()
+                        if wrong == "skipped uploads":
+                            altered["skippedUploads"] = original["skippedUploads"]
+                        update_identity(altered)
+                        evidence["composition"]["targetProjection"]["fingerprint"] = altered["fingerprint"]
                         evidence["composition"]["targetProjection"]["contentSha256"] = sha(
                             json_bytes(altered["content"])
                         )

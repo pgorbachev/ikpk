@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 const [identityModule, sellerModule] = process.argv.slice(2);
 const { contentFingerprint, snapshotId } = await import(pathToFileURL(identityModule));
 const { legacyBookSeller, stripBookSellerMarker, recognizedCooperationCompanyInfo, normalizeText } = await import(pathToFileURL(sellerModule));
-const { original, target, seed, capture, captureSha256, pageIdentities } = JSON.parse(readFileSync(0, 'utf8'));
+const { original, target, seed, capture, captureSha256, pageIdentities, media, skippedUploads } = JSON.parse(readFileSync(0, 'utf8'));
 const org = 'svedeniya-ob-obrazovatelnoy-organizatsii';
 const privacy = 'politika-konfidencialnosti';
 const books = 'knigi-i-uchebnye-materialy';
@@ -113,6 +113,9 @@ for (const [slug, data, body] of [[org, seed.organization, seed.organization.int
 oldPages.sort((a, b) => a.id - b.id);
 for (const field of ['id', 'documentId']) requireMatch(new Set(oldPages.map(page => page[field])).size === oldPages.length,
   'seed collides with existing public page identity');
+expected.content.media = media;
+if (skippedUploads.length) expected.skippedUploads = skippedUploads;
+else delete expected.skippedUploads;
 expected.origin.capturedAt = capture.capturedAt;
 expected.referenceDate = new Date(capture.capturedAt).toISOString().slice(0, 10);
 expected.captureProof = { ...original.captureProof, bundleDigest: captureSha256, schemaDigest: capture.schemaDigest,

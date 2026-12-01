@@ -1917,7 +1917,8 @@ def registration_checker_workspace(source_sha: str, destination: Path) -> Path:
     return web
 
 
-def _expected_public_media(types: dict, source_media: list[dict]) -> dict[str, str]:
+def _expected_public_media(types: dict, source_media: list[dict], *, cms_origin: Optional[str] = "https://ikpk.su",
+                           skipped: Optional[set[str]] = None) -> dict[str, str]:
     from urllib.parse import urlsplit
     inventory = {item["url"]: item["sha256"] for item in source_media}
     if len(inventory) != len(source_media):
@@ -1931,10 +1932,12 @@ def _expected_public_media(types: dict, source_media: list[dict]) -> dict[str, s
                 ref = match.group(1)
                 if not ref.startswith("/"):
                     parsed = urlsplit(ref)
-                    if parsed.scheme != "https" or parsed.netloc != "ikpk.su" or not parsed.path.startswith("/uploads/"):
+                    if f"{parsed.scheme}://{parsed.netloc}" != cms_origin or not parsed.path.startswith("/uploads/"):
                         continue
                     ref = parsed.path
                 if PurePosixPath(ref).suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".pdf"):
+                    if skipped is not None:
+                        skipped.add(ref)
                     continue
                 digest = inventory.get(ref)
                 if not re.fullmatch(r"[a-f0-9]{64}", str(digest)):
@@ -2293,7 +2296,7 @@ process.stdout.write(JSON.stringify({fingerprint, snapshotId: snapshotId({...sna
 
 
 def _validate_organization_projection(original: dict, projected: dict, source_sha: str, manifest: dict,
-                                      capture: dict, proof: dict, candidate_archive: bytes) -> None:
+                                      capture: dict, proof: dict, candidate_archive: bytes, source_media: list[dict]) -> None:
     plan_bytes = capture_bytes(["git", "show", f"{source_sha}:cms/database/migrations/plan.json"])
     expected_steps = {"organization-content-seed": "data-steps/organization-content-seed.json",
                       "book-seller-normalize": "data-steps/book-seller-normalize.mjs"}
@@ -2326,6 +2329,10 @@ def _validate_organization_projection(original: dict, projected: dict, source_sh
             found.add(member.name)
     if found != set(expected):
         raise Refusal("production candidate is missing a managed PDF")
+    # The independent reconstruction below checks these mapped records in full.
+    # Preserve their projector encounter order, binding every referenced byte to the backup.
+    skipped: set[str] = set()
+    media = _expected_public_media(projected["content"]["types"], source_media, cms_origin=None, skipped=skipped)
     with tempfile.TemporaryDirectory(prefix="ikpk-organization-projection-") as directory:
         identity = Path(directory) / "identity.mts"
         normalizer = Path(directory) / "seller.mjs"
@@ -2336,7 +2343,9 @@ def _validate_organization_projection(original: dict, projected: dict, source_sh
             "verify-organization-projection.mjs")), str(identity), str(normalizer)],
             input=json.dumps({"original": original, "target": projected, "seed": manifest,
                               "capture": capture, "captureSha256": proof["captureSha256"],
-                              "pageIdentities": proof["composition"]["pageIdentities"]}).encode(),
+                              "pageIdentities": proof["composition"]["pageIdentities"],
+                              "media": [{"ref": ref, "contentId": digest} for ref, digest in media.items()],
+                              "skippedUploads": sorted(skipped)}).encode(),
             capture_output=True, check=False, env={"PATH": os.environ.get("PATH", os.defpath)})
         if result.returncode:
             raise Refusal("candidate differs from the independently reconstructed organization publication")
@@ -2635,7 +2644,7 @@ def validate_production_content_acceptance(candidate_archive: bytes, static_dige
                         or backup.get("oldHistoricalRegistrySha256") != proof["registrySha256"]):
                     raise Refusal("organization migration changed the inherited source or registry")
                 _validate_organization_projection(original_projection, projected, source_sha, manifest,
-                                                  capture, proof, candidate_archive)
+                                                  capture, proof, candidate_archive, source_media)
                 return
             allow_verified_og = False
             if form_proof is not None:
