@@ -26,7 +26,8 @@ class ReviewedMigrationAdmission(unittest.TestCase):
         forged=archive({'web/package.json':b'bad'})
         with tempfile.TemporaryDirectory() as temp:
             file=Path(temp)/'proof.tar';file.write_bytes(forged)
-            with patch.object(operator,'capture_bytes',return_value=original):
+            with patch.object(operator, 'capture', return_value=''), \
+                 patch.object(operator, 'capture_bytes', return_value=original):
                 with self.assertRaisesRegex(operator.Refusal,'contents differ'):
                     operator.admit_seminar_proof(str(file),hashlib.sha256(forged).hexdigest(),'a'*40,{'sourceSha':'a'*40})
     def test_correct_archive_requires_external_digest(self):

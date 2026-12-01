@@ -656,9 +656,13 @@ export function getOrganizationSections(): OrganizationSection[] | undefined {
   });
 }
 
+function hasUnsafePdfPathCharacters(path: string): boolean {
+  return /[\\?#]/.test(path) || [...path].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+
 export function managedPdfHref(value: unknown, context: string): string {
   if (typeof value !== 'string' || value !== value.trim() || !value.startsWith('/') || value.startsWith('//') ||
-      /[\\\u0000-\u001f\u007f?#]/.test(value) || /%(?:2f|5c|00|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
+      hasUnsafePdfPathCharacters(value) || /%(?:2f|5c|00|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
       value.split('/').some((part) => part === '.' || part === '..')) {
     throw new Error(`${context}: нужен безопасный origin-relative адрес PDF.`);
   }
@@ -671,7 +675,7 @@ export function managedPdfHref(value: unknown, context: string): string {
     throw new Error(`${context}: некорректный адрес PDF.`);
   }
   if (url.origin !== 'https://ikpk.su' || url.username || url.password || url.search || url.hash ||
-      /[\\\u0000-\u001f\u007f?#]/.test(decodedPath) ||
+      hasUnsafePdfPathCharacters(decodedPath) ||
       decodedPath.split('/').some((part) => part === '.' || part === '..') || !decodedPath.toLowerCase().endsWith('.pdf')) {
     throw new Error(`${context}: адрес PDF должен быть каноническим локальным путём к PDF.`);
   }

@@ -841,7 +841,9 @@ async function liveCapture(): Promise<void> {
   const history = historicalExceptionsFromEnvironment();
   const content: SnapshotContent = { types, media };
   if (serverCapture?.managedPdfs.length) {
-    content.site_documents = serverCapture.managedPdfs.map(({ bytes: _bytes, ...document }) => document);
+    content.site_documents = serverCapture.managedPdfs.map(({ title, purpose, url, sha256, aliases }) => ({
+      title, purpose, url, sha256, ...(aliases?.length ? { aliases } : {}),
+    }));
     if (serverCapture.managedLegacyAliases.length) content.managed_legacy_pdf_aliases = serverCapture.managedLegacyAliases;
     if (serverCapture.managedSignedOfferAliases.length) content.managed_signed_offer_aliases = serverCapture.managedSignedOfferAliases;
   }
