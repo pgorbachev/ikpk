@@ -46,7 +46,8 @@ function fixtureDatabase(
   schemas = loadCaptureSchemas(schemaRoot) as Record<string, FixtureSchema>,
 ): void {
   const db = new DatabaseSync(path);
-  const snake = (value: string) => value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  const snake = (value: string) => value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    .replace(/([a-z])([0-9])/g, '$1_$2');
   for (const [uid, schema] of Object.entries(schemas)) {
     const scalar = Object.entries(schema.attributes).filter(([, attribute]) =>
       !['relation', 'media', 'component'].includes(attribute.type));
@@ -544,6 +545,7 @@ const managedVersions = [
 type ManagedCaptureOptions = {
   charterVersion?: 501 | 502;
   signedOffer?: 'missing active link' | 'missing bytes' | 'wrong digest' | 'another document version';
+  privacyWithSignedOffer?: boolean;
 };
 
 function captureManagedDocuments(options: ManagedCaptureOptions = {}) {
@@ -572,7 +574,7 @@ function captureManagedDocuments(options: ManagedCaptureOptions = {}) {
                (104, 'signed-card', 'Signed offer', 'payment_offer_signed', NULL);
       INSERT INTO components_organization_sections_documents_lnk (section_id, site_document_id, site_document_ord)
         VALUES (101, 101, 2), (101, 102, 1), (102, 101, 1);
-      INSERT INTO pages_privacy_previous_edition_lnk (page_id, site_document_id) VALUES (4, 103);
+      INSERT INTO pages_privacy_previous_edition_lnk (page_id, site_document_id) VALUES (4, ${options.privacyWithSignedOffer ? 104 : 103});
       INSERT INTO site_documents_active_version_lnk (site_document_id, site_document_version_id)
         VALUES (101, ${options.charterVersion ?? 502}), (102, 504), (103, 505);
     `);
@@ -582,8 +584,8 @@ function captureManagedDocuments(options: ManagedCaptureOptions = {}) {
       );
     }
     const addVersion = db.prepare(`
-      INSERT INTO site_document_versions (id, document_id, version_number, sha256, storage_key, original_name, mime_type, file_size)
-        VALUES (?, ?, ?, ?, ?, ?, 'application/pdf', ?)
+      INSERT INTO site_document_versions (id, document_id, version_number, sha_256, storage_key, original_name, mime_type, file_size, legacy_aliases)
+        VALUES (?, ?, ?, ?, ?, ?, 'application/pdf', ?, ?)
     `);
     const addOwner = db.prepare(`
       INSERT INTO site_document_versions_document_lnk (site_document_version_id, site_document_id, site_document_version_ord)
@@ -591,7 +593,10 @@ function captureManagedDocuments(options: ManagedCaptureOptions = {}) {
     `);
     for (const version of managedVersions) {
       const wrongBytes = options.signedOffer === 'wrong digest' && version.id === 506;
-      addVersion.run(version.id, version.documentId, version.number, hash(version.bytes), version.storageKey, version.originalName, version.bytes.length);
+      const aliases = version.id === 501 ? ['/media/uploads/charter-from-legacy.pdf']
+        : version.id === 506 ? ['/documents/signed-offer-from-legacy.pdf'] : null;
+      addVersion.run(version.id, version.documentId, version.number, hash(version.bytes), version.storageKey, version.originalName,
+        version.bytes.length, aliases && JSON.stringify(aliases));
       addOwner.run(version.id, version.owner, version.number);
       if (options.signedOffer === 'missing bytes' && version.id === 506) continue;
       const bytes = wrongBytes ? Buffer.from(version.bytes.toString().replace('signed offer', 'altered file')) : version.bytes;
@@ -627,12 +632,15 @@ interface PublicDocument {
   purpose: string;
   url: string;
   sha256: string;
+  aliases?: string[];
 }
 
 interface ManagedSnapshot {
   snapshotId: string;
   content: {
     site_documents: PublicDocument[];
+    managed_legacy_pdf_aliases?: string[];
+    managed_signed_offer_aliases?: string[];
     types: {
       static_pages: {
         slug: string;
@@ -712,9 +720,20 @@ describe('managed documents through sealed SQLite snapshot capture', () => {
     expect(newAddress).not.toBe(oldAddress);
     expect(after.captured.snapshotId).not.toBe(before.captured.snapshotId);
     expect(after.json).not.toContain(oldAddress);
+    expect(charter(before.captured).aliases).toEqual(['/media/uploads/charter-from-legacy.pdf']);
+    expect(charter(after.captured).aliases ?? []).toEqual([]);
+    expect(after.captured.content.managed_legacy_pdf_aliases).toContain('/media/uploads/charter-from-legacy.pdf');
+    expect(after.captured.content.managed_signed_offer_aliases).toEqual(['/documents/signed-offer-from-legacy.pdf']);
     const page = after.captured.content.types.static_pages.find(({ slug }) => slug === organizationSlug);
     expect(page?.organization_sections?.flatMap(({ documents }) => documents.filter(({ title }) => title === 'Charter').map(({ url }) => url)))
       .toEqual([newAddress, newAddress]);
+  });
+
+  it('refuses to project a printed offer used in the privacy relation', () => {
+    const { output, snapshot } = captureManagedDocuments({ privacyWithSignedOffer: true });
+    expect(snapshot.status).not.toBe(0);
+    expect(existsSync(join(output, 'snapshot.json'))).toBe(false);
+    expect(snapshot.stderr).toMatch(/signed payment offer.*outside the payment form/i);
   });
 
   it.each([

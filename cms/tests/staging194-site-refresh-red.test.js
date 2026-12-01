@@ -51,7 +51,7 @@ test('194 захватывает байты действующей версии 
     const rows = keys.map((key, index) => [index + 1, key, createHash('sha256').update(pdf[index]).digest('hex'), Buffer.byteLength(pdf[index])]);
     const setup = spawnSync('python3', ['-c', `import json,sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as db:
-    db.execute('CREATE TABLE site_document_versions (id INTEGER, storage_key TEXT, sha256 TEXT, file_size INTEGER)')
+    db.execute('CREATE TABLE site_document_versions (id INTEGER, storage_key TEXT, sha_256 TEXT, file_size INTEGER)')
     db.executemany('INSERT INTO site_document_versions VALUES (?, ?, ?, ?)', json.loads(sys.argv[2]))
     db.execute('CREATE TABLE site_documents_active_version_lnk (site_document_id INTEGER, site_document_version_id INTEGER)')
     db.execute('INSERT INTO site_documents_active_version_lnk VALUES (1, 1)')

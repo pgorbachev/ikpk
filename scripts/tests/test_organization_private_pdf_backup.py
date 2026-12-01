@@ -28,7 +28,7 @@ class OrganizationPrivatePdfBackupTests(unittest.TestCase):
         self.config = {'cmsDatabase': str(self.database), 'backupRoot': str(self.backups),
                        'mediaRoots': [], 'cmsUser': getpass.getuser()}
         with sqlite3.connect(self.database) as database:
-            database.execute('CREATE TABLE site_document_versions (storage_key TEXT, sha256 TEXT, file_size INTEGER)')
+            database.execute('CREATE TABLE site_document_versions (storage_key TEXT, sha_256 TEXT, file_size INTEGER)')
             for key, pdf in [(self.current_key, self.current_pdf), (self.prior_key, self.prior_pdf)]:
                 path = self.vault / key
                 path.write_bytes(pdf)
