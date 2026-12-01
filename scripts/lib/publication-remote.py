@@ -846,6 +846,7 @@ class PublicationSession:
     def ensure_managed_pdf_directory(self):
         if not os.path.lexists(self.managed_pdf_seals):
             os.mkdir(self.managed_pdf_seals, 0o700)
+            os.chmod(self.managed_pdf_seals, 0o700)
             sync_dir(self.root)
         regular_directory(self.managed_pdf_seals)
         info = os.lstat(self.managed_pdf_seals)
@@ -1008,6 +1009,7 @@ class PublicationSession:
         path = os.path.join(self.root, ".managed-pdf-quarantine")
         if not os.path.lexists(path):
             os.mkdir(path, 0o700)
+            os.chmod(path, 0o700)
             sync_dir(self.root)
         regular_directory(path)
         info = os.lstat(path)
@@ -1373,7 +1375,7 @@ class PublicationSession:
             require(os.path.lexists(pending_seal), "validated managed PDF seal is missing")
             require(tree_digest(pending_seal) == self.prepared["treeDigest"],
                     "validated managed PDF seal changed")
-            require(managed_pdf_manifest(pending_seal) is not None,
+            require(self.managed_pdf_manifest(pending_seal) is not None,
                     "validated managed PDF seal has no manifest")
             release = self.release(self.prepared["releaseId"])
             current = self.current_release_proof()

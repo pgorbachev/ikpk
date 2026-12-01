@@ -81,6 +81,7 @@ def copy_private_pdfs(database: Path, vault: Path, destination: Path, *,
     private_directory(vault, expected_uid)
     target = destination / BACKUP_DIRECTORY
     target.mkdir(mode=0o700)
+    target.chmod(0o700)
     for entry in entries:
         contents = _verified_bytes(vault / entry["storageKey"], entry, expected_uid)
         fd = os.open(target / entry["storageKey"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

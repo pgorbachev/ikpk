@@ -355,7 +355,15 @@ database = Path(config["cmsDatabase"]).resolve(strict=True)
 for path in (Path("/var/www/ikpk/.cms-publication-candidates"), database.parent / "private-documents"):
     if not os.path.lexists(path):
         path.mkdir(mode=0o700)
-        os.chown(path, account.pw_uid, account.pw_gid)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_uid != 0:
+                raise SystemExit("new CMS publication private directory has unexpected owner")
+            os.fchown(fd, account.pw_uid, account.pw_gid)
+            os.fchmod(fd, 0o700)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
         raise SystemExit("CMS publication private directory has unsafe identity or mode")

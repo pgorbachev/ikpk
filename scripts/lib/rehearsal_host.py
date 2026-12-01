@@ -2556,6 +2556,8 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
         session.staged[release_id] = digest
         session.prepare({"operation": operation, "releaseId": release_id,
                          "expectedDigest": digest, "rollback": restoring})
+        intent = session.managed_pdf_state_value()["intent"]
+        _prepare_managed_upload_locations(config, {"active": intent["nextActive"], "retired": intent["nextRetired"]})
         session.activate({"operation": operation})
         session.complete_recovery({"operation": operation})
         if config.get("siteBaseUrl"):
@@ -2632,55 +2634,73 @@ def _recover_cms_pdf_release(config: dict[str, Any], session, publisher) -> dict
         raise HostFailure(f"CMS managed PDF recovery refused: {error}") from error
 
 
-def _managed_upload_locations(config: dict[str, Any], committed: dict[str, Any]) -> bytes:
+def _managed_upload_locations(config: dict[str, Any], manifest: dict[str, Any],
+                              retained_routes: set[str] | None = None) -> bytes:
     current = config["currentStatic"]
     if current != "/var/www/ikpk/current":
         raise HostFailure("managed raw PDF routes require the fixed static pointer")
-    routes = set(committed["retired"])
-    for item in committed["active"]:
+    routes = set(manifest["retired"]) | (retained_routes or set())
+    for item in manifest["active"]:
         routes.update([item["url"], *item["aliases"]])
-    lines = ["# Managed legacy upload PDFs, served from the active release only."]
-    for route in sorted(routes):
-        if not route.startswith("/uploads/"):
-            continue
-        if any(not (char.isalnum() or char in "/._~-") for char in route):
-            raise HostFailure("invalid legacy upload PDF route in committed history")
-        lines.extend([f'location = "{route}" {{', f"    root {current};", "    try_files $uri =404;",
-                      '    add_header Cache-Control "no-cache" always;',
-                      '    add_header X-Robots-Tag "noindex, nofollow" always;', "}"])
+    uploads = sorted(route for route in routes if route.startswith("/uploads/"))
+    lines = ["# Managed legacy upload PDFs follow the same active release pointer as pages."]
+    if uploads:
+        roots = [item["path"] for item in config["mediaRoots"] if item.get("prefix") == "/uploads/"]
+        if len(roots) != 1 or not re.fullmatch(r"/[A-Za-z0-9._/-]+", roots[0]):
+            raise HostFailure("managed raw PDF routes require one literal legacy upload directory")
+        legacy = roots[0].rstrip("/")
+        for route in uploads:
+            if any(not (char.isalnum() or char in "/._~-") for char in route):
+                raise HostFailure("invalid legacy upload PDF route in committed history")
+            relative = route.removeprefix("/uploads/")
+            lines.extend([
+                f'location = "{route}" {{',
+                "    open_file_cache off;",
+                f"    set $ikpk_managed_pdf_base {current}/uploads;",
+                f"    if (!-f {current}/.ikpk-managed-pdfs.json) {{",
+                f"        set $ikpk_managed_pdf_base {legacy};",
+                "    }",
+                f'    alias "$ikpk_managed_pdf_base/{relative}";',
+                '    add_header Cache-Control "no-cache" always;',
+                '    add_header X-Robots-Tag "noindex, nofollow" always;',
+                "}",
+            ])
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def _update_managed_upload_locations(config: dict[str, Any], committed: dict[str, Any]) -> None:
+def _prepare_managed_upload_locations(config: dict[str, Any], manifest: dict[str, Any]) -> None:
+    if "sitePublicationMarker" not in config:
+        return
     path = Path(config["sitePublicationMarker"]).with_name("managed-pdf-locations.conf")
-    expected = _managed_upload_locations(config, committed)
-    if not os.path.lexists(path) and b'location =' not in expected:
+    desired = _managed_upload_locations(config, manifest)
+    if not os.path.lexists(path) and b'location =' not in desired:
         return
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
             or stat.S_IMODE(info.st_mode) != 0o644):
         raise HostFailure("managed raw PDF locations file is not protected")
     previous = path.read_bytes()
-    if previous == expected:
+    retained = {route.decode("utf-8") for route in re.findall(rb'^location = "([^"\n]+)"', previous, re.MULTILINE)}
+    expected = _managed_upload_locations(config, manifest, retained)
+    if b'location =' not in expected:
         return
-    old_locations = set(re.findall(rb'^location = "([^"\n]+)"', previous, re.MULTILINE))
-    new_locations = set(re.findall(rb'^location = "([^"\n]+)"', expected, re.MULTILINE))
-    if not old_locations.issubset(new_locations):
-        raise HostFailure("publication cannot remove a previously controlled raw PDF route")
     try:
-        _save_bytes(path, expected, 0o644)
+        if previous != expected:
+            _save_bytes(path, expected, 0o644)
         probe = run([config["nginxBinary"], "-T"], timeout=30)
         if f"# configuration file {path}:" not in probe.stdout + probe.stderr:
             raise HostFailure("nginx does not include managed raw PDF locations")
         run([config["nginxBinary"], "-t"], timeout=30)
+        # Reapply on retry even if the file is unchanged: a prior process may
+        # have died between replacing the include and reloading nginx.
         run(["/usr/bin/systemctl", "reload", config["nginxService"]], timeout=30)
     except Exception:
-        _save_bytes(path, previous, 0o644)
+        if previous != expected:
+            _save_bytes(path, previous, 0o644)
         raise
 
 
 def _verify_managed_pdf_serving(config: dict[str, Any], committed: dict[str, Any]) -> None:
-    _update_managed_upload_locations(config, committed)
     site = config["siteBaseUrl"].rstrip("/")
     with tempfile.TemporaryDirectory(prefix="ikpk-managed-pdf-probes-") as temporary:
         pdf = Path(temporary) / "response.pdf"
@@ -8764,6 +8784,8 @@ def _static_main_commit(config: dict[str, Any], state: RehearsalState, operation
                    "operationId": operation_id, "sourceSha": source_sha,
                    "oldStaticPath": start["oldStaticPath"], "candidateStaticPath": str(candidate),
                    "staticTreeSha256": digest})
+    if managed_admission:
+        _prepare_managed_upload_locations(config, managed_admission)
     _switch_static_pointer(config, pointer, candidate, Path(config["staticReleaseRoot"]))
     if _current_target(pointer) != candidate.resolve(strict=True):
         raise HostFailure("static-main candidate did not become currentStatic")
@@ -9203,6 +9225,7 @@ def _static_publish(config: dict[str, Any], state: RehearsalState, args: argpars
                            "operationId": op, "sourceSha": sha, "candidateStaticPath": str(release.resolve()),
                            "staticTreeSha256": digest,
                            "retiredManagedPdfRoutes": managed_admission["retired"]})
+        _prepare_managed_upload_locations(config, managed_admission)
     _switch_static_pointer(config, Path(config["currentStatic"]), release,
                            Path(config["staticReleaseRoot"]))
     if _current_target(Path(config["currentStatic"])) != release.resolve(strict=True):
