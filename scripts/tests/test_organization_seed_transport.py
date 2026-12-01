@@ -6,6 +6,7 @@ import os
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,6 +45,33 @@ class OrganizationSeedTransportTests(unittest.TestCase):
         self.assertEqual(os.stat(sealed).st_mode & 0o777, 0o700)
         self.assertEqual(rehearsal_host._store_organization_seed(self.database_root, self.user, binding,
                                                                 'organization-stage-test'), sealed)
+
+    def test_candidate_audit_is_readonly_and_must_bind_the_seed_hash_and_database_bytes(self):
+        candidate = self.database_root / "candidate.db"
+        candidate.write_bytes(b"synthetic candidate fixture")
+        receipt = self.database_root / "receipt.json"
+        vault = self.database_root / "private-documents"
+        vault.mkdir()
+        artifact = self.root / "artifact"
+        dependencies = self.root / "dependencies"
+        operation = "organization-stage-test"
+        config = {"nodeBinary": "/usr/bin/node"}
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        response = {"passed": True, "operationId": operation, "seedSha256": self.manifest_digest,
+                    "candidateDatabaseSha256": digest}
+        with patch.object(rehearsal_host, "_run_as_cms", return_value=json.dumps(response)) as run:
+            rehearsal_host._verify_prepared_organization_seed(
+                config, artifact, dependencies, candidate, receipt, operation, self.source, self.manifest_digest, vault)
+        argv = run.call_args.args[2]
+        self.assertIn("verify-organization-seed", argv)
+        self.assertEqual(run.call_args.kwargs["read_only_path"],
+                         [artifact, dependencies, self.source, vault, candidate, receipt])
+        self.assertEqual(run.call_args.kwargs["environment"], {"IKPK_PRIVATE_DOCUMENTS_ROOT": str(vault)})
+        response["candidateDatabaseSha256"] = "0" * 64
+        with patch.object(rehearsal_host, "_run_as_cms", return_value=json.dumps(response)):
+            with self.assertRaisesRegex(rehearsal_host.HostFailure, "audit differs"):
+                rehearsal_host._verify_prepared_organization_seed(
+                    config, artifact, dependencies, candidate, receipt, operation, self.source, self.manifest_digest, vault)
 
     def test_rejects_hash_valid_archive_with_unreviewed_members(self):
         payload = io.BytesIO()
