@@ -139,7 +139,7 @@ export default function SiteOrganizationPages() {
           <option value="">Не выбрана</option>{editableDocuments.filter((document) => document.purpose === 'general').map((document) => <option key={document.id} value={document.id}>{document.name}</option>)}
         </select>
       </>}
-      {isOrganization && <><Typography>Текст раздела: обычный текст, заголовок с #, список с «-», ссылка как [название](https://адрес), изображение как ![описание](/media/image.png), ссылка на изображении как [![описание](/media/image.png)](https://адрес). Ключ существующего раздела остаётся постоянным.</Typography>
+      {isOrganization && <><Typography>Текст раздела: обычный текст, заголовок с #, список с «-», ссылка как [название](https://адрес). При изменении вводного текста сохраняются существующие ссылки на изображения; ключ существующего раздела остаётся постоянным.</Typography>
         <textarea aria-label="Вводный текст страницы" value={draft.bodyText} disabled={busy} rows={4} onChange={(event) => update({ bodyText: event.currentTarget.value })} />
         <Flex direction="column" alignItems="stretch" gap={4}>
           {draft.sections.map((section, index) => <Box key={section.id ?? section.anchor} padding={4} background="neutral0" hasRadius>

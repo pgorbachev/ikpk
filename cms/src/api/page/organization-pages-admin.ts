@@ -76,10 +76,10 @@ function pagePayload(page: Row, published: Row, revision: string) {
     slug: page.slug,
     label: PAGE_LABELS.get(page.slug) ?? page.slug,
     title: page.title ?? '',
-    bodyText: htmlToText(page.body),
+    bodyText: htmlToText(page.body, { preserveOrganizationImages: page.slug === ORGANIZATION_SLUG }),
     seo: { title: seo.seo_title ?? '', description: seo.seo_description ?? '' },
     publishedTitle: published.title ?? '',
-    publishedBodyText: htmlToText(published.body),
+    publishedBodyText: htmlToText(published.body, { preserveOrganizationImages: page.slug === ORGANIZATION_SLUG }),
     publishedSeo: { title: publishedSeo.seo_title ?? '', description: publishedSeo.seo_description ?? '' },
     sections: page.slug === ORGANIZATION_SLUG ? (page.organization_sections ?? []).map(sectionPayload) : [],
     reservedAnchors: page.slug === ORGANIZATION_SLUG ? (page.organization_anchor_history ?? []) : [],
@@ -218,7 +218,8 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           if (validationError) { ctx.badRequest(validationError); return; }
           const data: Row = {};
           if (owns(body, 'title')) data.title = body.title.trim();
-          if (owns(body, 'bodyText')) data.body = htmlForEditorValue(body.bodyText, pair.draft.body);
+          if (owns(body, 'bodyText')) data.body = htmlForEditorValue(body.bodyText, pair.draft.body,
+            { preserveOrganizationImages: slug === ORGANIZATION_SLUG });
           if (owns(body, 'seo')) data.seo = {
             ...(pair.draft.seo?.id ? { id: pair.draft.seo.id } : {}),
             seo_title: body.seo.title ?? pair.draft.seo?.seo_title ?? '',
