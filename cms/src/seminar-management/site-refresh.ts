@@ -64,8 +64,14 @@ function deny(ctx) {
   ctx.body = { message: MESSAGES.forbidden };
 }
 
-export function registerSiteRefresh(strapi, deps: { hostPublicationStatus?: typeof hostPublicationStatus } = {}) {
+export function registerSiteRefresh(strapi, deps: {
+  hostPublicationStatus?: typeof hostPublicationStatus,
+  verifyActiveRelease?: (lockFd: number, request: { verifyActiveReleaseId: string, expectedCurrent: string }) =>
+    { releaseId?: unknown, commit?: unknown, snapshotId?: unknown },
+} = {}) {
   const readHostPublication = deps.hostPublicationStatus || hostPublicationStatus;
+  const verifyActiveRelease = deps.verifyActiveRelease
+    || ((lockFd, request) => handoffManagedRelease(lockFd, request));
   const routes = strapi.admin?.routes?.admin?.routes;
   if (!Array.isArray(routes)) return;
   routes.push(
@@ -86,7 +92,7 @@ export function registerSiteRefresh(strapi, deps: { hostPublicationStatus?: type
         if (!(await actorMayRefresh(strapi, ctx.state.user))) return deny(ctx);
         if (ctx.request.body?.action === 'restore') {
           if (!(await actorMayRestore(strapi, ctx.state.user))) return deny(ctx);
-          const result = await restorePrevious({ hostPublicationStatus: readHostPublication });
+          const result = await restorePrevious({ hostPublicationStatus: readHostPublication, verifyActiveRelease });
           ctx.body = { ...result, detail: publicView(result).detail, canRestore: true };
           return;
         }
@@ -299,7 +305,8 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
   }
 }
 
-async function restorePrevious({ hostPublicationStatus: readHostPublication = hostPublicationStatus } = {}) {
+async function restorePrevious({ hostPublicationStatus: readHostPublication = hostPublicationStatus,
+  verifyActiveRelease = (lockFd, request) => handoffManagedRelease(lockFd, request) } = {}) {
   const webRoot = process.env.IKPK_WEB_ROOT;
   const { state } = locations();
   try {
@@ -379,52 +386,107 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
         effectiveRecord = { ...loaded.record, status: 'verification-failed', phase: 'verifying', switched: true };
       } else if (interruptedRefreshIntent) {
         let currentTarget;
-        let previousTarget;
         try {
           currentTarget = normalizeReleaseTarget(readlinkSync(join(webRoot, 'current')), webRoot, true);
-          previousTarget = normalizeReleaseTarget(loaded.record.previousReleaseId, webRoot, true);
         } catch { return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false }; }
-        if (loaded.record.phase === 'switching' && loaded.record.switched === false
-            && currentTarget === previousTarget) {
-          const identity = identityFromReleaseDir(join(webRoot, previousTarget));
-          if (!identity || (process.env.IKPK_INSTALLED_COMMIT && identity.commit !== process.env.IKPK_INSTALLED_COMMIT)) {
-            return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false };
-          }
-          let checked;
-          try {
-            checked = await verifyRelease({ url: process.env.IKPK_VERIFY_URL, expected: identity,
-              host: process.env.IKPK_VERIFY_HOST, fetchImpl: globalThis.fetch });
-          } catch (error) { checked = { ok: false, detail: error?.message || MESSAGES.restoreVerifyFailed }; }
-          if (!checked.ok) {
-            return { status: 'failed', message: MESSAGES.restoreVerifyFailed,
-              detail: redact(checked.detail), releaseId: loaded.record.releaseId,
-              previousReleaseId: previousTarget, switched: false };
-          }
-          const latest = readStateFile(state);
-          let latestCurrent;
-          try { latestCurrent = normalizeReleaseTarget(readlinkSync(join(webRoot, 'current')), webRoot, true); }
+        if (loaded.record.phase === 'switching' && loaded.record.switched === false) {
+          let previousTarget;
+          try { previousTarget = normalizeReleaseTarget(loaded.record.previousReleaseId, webRoot); }
           catch { return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false }; }
-          if (!latest.readable || latest.record?.status !== 'running'
-              || latest.record.phase !== 'switching' || latest.record.switched !== false
-              || latest.record.pid !== loaded.record.pid || latest.record.workerPid !== loaded.record.workerPid
-              || latest.record.releaseId !== loaded.record.releaseId
-              || latest.record.previousReleaseId !== loaded.record.previousReleaseId
-              || latestCurrent !== previousTarget) {
-            return { status: 'failed', message: MESSAGES.corrupt, switched: false };
+          if (currentTarget === previousTarget) {
+            try { previousTarget = normalizeReleaseTarget(previousTarget, webRoot, true); }
+            catch { return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false }; }
+            const identity = identityFromReleaseDir(join(webRoot, previousTarget));
+            if (!identity || (process.env.IKPK_INSTALLED_COMMIT && identity.commit !== process.env.IKPK_INSTALLED_COMMIT)) {
+              return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false };
+            }
+            let checked;
+            try {
+              checked = await verifyRelease({ url: process.env.IKPK_VERIFY_URL, expected: identity,
+                host: process.env.IKPK_VERIFY_HOST, fetchImpl: globalThis.fetch });
+            } catch (error) { checked = { ok: false, detail: error?.message || MESSAGES.restoreVerifyFailed }; }
+            if (!checked.ok) {
+              return { status: 'failed', message: MESSAGES.restoreVerifyFailed,
+                detail: redact(checked.detail), releaseId: loaded.record.releaseId,
+                previousReleaseId: previousTarget, switched: false };
+            }
+            const latest = readStateFile(state);
+            let latestCurrent;
+            try { latestCurrent = normalizeReleaseTarget(readlinkSync(join(webRoot, 'current')), webRoot, true); }
+            catch { return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false }; }
+            if (!latest.readable || latest.record?.status !== 'running'
+                || latest.record.phase !== 'switching' || latest.record.switched !== false
+                || latest.record.pid !== loaded.record.pid || latest.record.workerPid !== loaded.record.workerPid
+                || latest.record.releaseId !== loaded.record.releaseId
+                || latest.record.previousReleaseId !== loaded.record.previousReleaseId
+                || latestCurrent !== previousTarget) {
+              return { status: 'failed', message: MESSAGES.corrupt, switched: false };
+            }
+            const failed = { status: 'failed', phase: 'switching', message: MESSAGES.failed,
+              releaseId: loaded.record.releaseId, previousReleaseId: previousTarget,
+              startedAt: loaded.record.startedAt, finishedAt: new Date().toISOString(), switched: false };
+            writeRecord(state, failed);
+            return publicView(failed);
           }
-          const failed = { status: 'failed', phase: 'switching', message: MESSAGES.failed,
-            releaseId: loaded.record.releaseId, previousReleaseId: previousTarget,
-            startedAt: loaded.record.startedAt, finishedAt: new Date().toISOString(), switched: false };
-          writeRecord(state, failed);
-          return publicView(failed);
         }
         if (currentTarget !== `releases/${loaded.record.releaseId}`) {
           return { status: 'failed', message: MESSAGES.restoreUnreadable, switched: false };
         }
-        effectiveRecord = reconcile(loaded.record, isPidAlive);
+        effectiveRecord = {
+          ...loaded.record,
+          status: 'verification-failed',
+          phase: 'verifying',
+          switched: true,
+        };
       }
       const current = reconcile(effectiveRecord, isPidAlive);
       if (current?.status === 'running') return publicView({ ...current, message: MESSAGES.busy });
+      const recoverForward = loaded.record?.status === 'verification-failed'
+        || (interruptedRefreshIntent && ['switching', 'verifying'].includes(loaded.record.phase));
+      if (recoverForward && current?.status === 'verification-failed' && current.switched === true
+          && typeof current.releaseId === 'string') {
+        let expectedCurrent;
+        let currentTarget;
+        try {
+          expectedCurrent = readlinkSync(join(webRoot, 'current'));
+          currentTarget = normalizeReleaseTarget(expectedCurrent, webRoot, true);
+        } catch { return publicView(current); }
+        const managedMarker = join(webRoot, currentTarget, '.ikpk-managed-pdfs.json');
+        let hasManagedMarker = false;
+        try {
+          const marker = lstatSync(managedMarker);
+          hasManagedMarker = marker.isFile() && !marker.isSymbolicLink();
+        } catch { /* Missing marker means this is not a managed release. */ }
+        if (currentTarget === `releases/${current.releaseId}` && hasManagedMarker) {
+          const identity = identityFromReleaseDir(join(webRoot, currentTarget));
+          if (!identity) return publicView(current);
+          let verified;
+          try {
+            verified = await verifyActiveRelease(lockFd, {
+              verifyActiveReleaseId: current.releaseId,
+              expectedCurrent,
+            });
+          } catch { return publicView(current); }
+          if (!verified || verified.releaseId !== current.releaseId
+              || verified.commit !== identity.commit || verified.snapshotId !== identity.snapshotId) {
+            return publicView(current);
+          }
+          const latest = readStateFile(state);
+          let latestCurrent;
+          try { latestCurrent = readlinkSync(join(webRoot, 'current')); }
+          catch { return publicView(current); }
+          if (!latest.readable || JSON.stringify(latest.record) !== JSON.stringify(loaded.record)
+              || latestCurrent !== expectedCurrent) return publicView(current);
+          const completed = {
+            status: 'succeeded', phase: 'done', message: MESSAGES.succeeded,
+            releaseId: current.releaseId, commit: identity.commit, snapshotId: identity.snapshotId,
+            switched: true, startedAt: loaded.record.startedAt || current.startedAt || null,
+            finishedAt: new Date().toISOString(), siteUrl: process.env.IKPK_VERIFY_URL || null,
+          };
+          writeRecord(state, completed);
+          return publicView(completed);
+        }
+      }
       return runRestoreTransaction({
         pid: process.pid,
         current,

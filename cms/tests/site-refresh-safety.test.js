@@ -41,7 +41,7 @@ function assertDestinationLock(path, held=false) {
  assert.equal(destinationFlock(path),held?73:0,held?'destination flock should remain owned':'destination flock should be released');
 }
 
-function fixture(t) {
+function fixture(t, { verifyActiveRelease } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ikpk-refresh-safe-'));
   const old = { ...process.env };
   const webRoot = join(root, 'site'); const state = join(webRoot, 'shared/site-refresh/state.json'); const workspace = join(root, 'build');
@@ -53,12 +53,116 @@ function fixture(t) {
   for (const name of ['astro','tsx']) { const path=join(workspace,'web/node_modules',name); mkdirSync(path,{recursive:true}); writeFileSync(join(path,'package.json'),'{}'); }
   Object.assign(process.env, {IKPK_REFRESH_STATE:state, IKPK_WEB_ROOT:webRoot, IKPK_BUILD_WORKSPACE:workspace, IKPK_VERIFY_URL:'http://127.0.0.1/test', IKPK_INSTALLED_COMMIT:'a'.repeat(40)});
   const routes=[]; const app={admin:{routes:{admin:{routes}}},db:{query:()=>({findOne:async()=>({roles:[{code:'content-admin'}]})})}};
- registerSiteRefresh(app, { hostPublicationStatus: () => null });
+ registerSiteRefresh(app, { hostPublicationStatus: () => null, verifyActiveRelease });
   const post=routes.find(r=>r.method==='POST').handler;
   t.after(()=>{ for(const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env,old); rmSync(root,{recursive:true,force:true}); });
   const get = routes.find((route) => route.method === 'GET').handler;
   return {root,state,webRoot,destinationLock,post,get};
 }
+
+test('Restore completes the active managed release after verification failure', async (t) => {
+ const verifyCalls=[];
+ const f=fixture(t,{verifyActiveRelease:async(_lockFd,request)=>{
+  verifyCalls.push(request);
+  return {releaseId:'managed-new',commit:'a'.repeat(40),snapshotId:'snap:new'};
+ }});
+ const release=join(f.webRoot,'releases/managed-new'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-new',join(f.webRoot,'current'));
+ const original={status:'verification-failed',phase:'verifying',releaseId:'managed-new',previousReleaseId:'releases/retired',switched:true};
+ writeFileSync(f.state,JSON.stringify(original));
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ assert.equal(ctx.body.status,'succeeded');
+ assert.equal(ctx.body.releaseId,'managed-new');
+ assert.equal(ctx.body.commit,'a'.repeat(40));
+ assert.deepEqual(verifyCalls,[{verifyActiveReleaseId:'managed-new',expectedCurrent:'releases/managed-new'}]);
+ const saved=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(saved.status,'succeeded');
+ assert.equal(saved.releaseId,'managed-new');
+ assert.equal(saved.snapshotId,'snap:new');
+ assert.equal(saved.previousReleaseId,undefined);
+ assert.equal(readlinkSync(join(f.webRoot,'current')),'releases/managed-new');
+ assertDestinationLock(f.destinationLock);
+});
+
+test('Restore completes an exact managed release after its verification worker died', async (t) => {
+ let request;
+ const f=fixture(t,{verifyActiveRelease:async(_lockFd,value)=>{request=value;return {releaseId:'managed-crash',commit:'a'.repeat(40),snapshotId:'snap:crash'};}});
+ const release=join(f.webRoot,'releases/managed-crash'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:crash'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-crash',join(f.webRoot,'current'));
+ const crashed={status:'running',phase:'verifying',pid:2147483000,workerPid:2147483000,releaseId:'managed-crash',previousReleaseId:'releases/retired',switched:true};
+ writeFileSync(f.state,JSON.stringify(crashed));
+ assert.equal(readStateFile(f.state).readable,true);
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ if (!request) assert.fail(JSON.stringify(ctx.body));
+ assert.deepEqual(request,{verifyActiveReleaseId:'managed-crash',expectedCurrent:'releases/managed-crash'});
+ assert.equal(ctx.body.status,'succeeded');
+ assert.equal(JSON.parse(readFileSync(f.state,'utf8')).releaseId,'managed-crash');
+ assertDestinationLock(f.destinationLock);
+});
+
+test('Restore completes the selected managed release after its switch worker died', async (t) => {
+ const f=fixture(t,{verifyActiveRelease:async()=>({releaseId:'managed-switch',commit:'a'.repeat(40),snapshotId:'snap:switch'})});
+ const release=join(f.webRoot,'releases/managed-switch'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:switch'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-switch',join(f.webRoot,'current'));
+ writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,releaseId:'managed-switch',previousReleaseId:'releases/retired',switched:false}));
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ assert.equal(ctx.body.status,'succeeded');
+ assert.equal(JSON.parse(readFileSync(f.state,'utf8')).releaseId,'managed-switch');
+ assert.equal(readlinkSync(join(f.webRoot,'current')),'releases/managed-switch');
+ assertDestinationLock(f.destinationLock);
+});
+
+test('Restore rejects a host proof that does not match local release.json', async (t) => {
+ const f=fixture(t,{verifyActiveRelease:async()=>({releaseId:'managed-new',commit:'a'.repeat(40),snapshotId:'wrong'})});
+ const release=join(f.webRoot,'releases/managed-new'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-new',join(f.webRoot,'current'));
+ const original={status:'verification-failed',phase:'verifying',releaseId:'managed-new',previousReleaseId:'releases/retired',switched:true};
+ writeFileSync(f.state,JSON.stringify(original));
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ assert.equal(ctx.body.status,'verification-failed');
+ assert.deepEqual(JSON.parse(readFileSync(f.state,'utf8')),original);
+ assertDestinationLock(f.destinationLock);
+});
+
+test('Restore does not persist forward success after the state changes during host verification', async (t) => {
+ const raced={status:'verification-failed',phase:'verifying',releaseId:'other-release',previousReleaseId:'releases/retired',switched:true};
+ const f=fixture(t,{verifyActiveRelease:async()=>{
+  writeJsonAtomic(f.state,raced);
+  return {releaseId:'managed-new',commit:'a'.repeat(40),snapshotId:'snap:new'};
+ }});
+ const release=join(f.webRoot,'releases/managed-new'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-new',join(f.webRoot,'current'));
+ writeFileSync(f.state,JSON.stringify({status:'verification-failed',phase:'verifying',releaseId:'managed-new',previousReleaseId:'releases/retired',switched:true}));
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ assert.equal(ctx.body.status,'verification-failed');
+ assert.deepEqual(JSON.parse(readFileSync(f.state,'utf8')),raced);
+ assertDestinationLock(f.destinationLock);
+});
+
+test('failed managed forward verification preserves the retryable recovery state', async (t) => {
+ const f=fixture(t,{verifyActiveRelease:async()=>{throw new Error('HTTP 503');}});
+ const release=join(f.webRoot,'releases/managed-new'); mkdirSync(release);
+ writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-new',join(f.webRoot,'current'));
+ const original={status:'verification-failed',phase:'verifying',releaseId:'managed-new',previousReleaseId:'releases/retired',switched:true};
+ writeFileSync(f.state,JSON.stringify(original));
+ const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+ assert.equal(ctx.body.status,'verification-failed');
+ assert.deepEqual(JSON.parse(readFileSync(f.state,'utf8')),original);
+ assert.equal(readlinkSync(join(f.webRoot,'current')),'releases/managed-new');
+ assertDestinationLock(f.destinationLock);
+});
 
 test('GET и повторный POST не раскрывают старый технический вывод', async (t) => {
   const f = fixture(t);
