@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const cmsRoot = path.join(import.meta.dirname, '..');
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-pages-admin-'));
+let app, base, tokens = {}, roles = {}, editorUserId, organizationDocumentId, privacyDocumentId;
+let activeGeneralId, activeUnsignedId, signedOfferId, inactiveGeneralId;
+
+async function login(email, password) {
+  const response = await fetch(`${base}/admin/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+  });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  return JSON.parse(text).data.accessToken;
+}
+
+async function call(method, route, token, body, headers = {}) {
+  const response = await fetch(`${base}${route}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  const parsed = (() => {
+    try { return text ? JSON.parse(text) : null; } catch { return null; }
+  })();
+  return { status: response.status, body: parsed, text };
+}
+
+function withoutDocumentLabels(section) {
+  const copy = { ...section };
+  delete copy.documents;
+  return copy;
+}
+
+before(async () => {
+  execFileSync(path.join(cmsRoot, 'node_modules/.bin/tsc'), ['--pretty', 'false', '--incremental', 'false'], { cwd: cmsRoot, stdio: 'inherit' });
+  Object.assign(process.env, {
+    NODE_ENV: 'development', HOST: '127.0.0.1', PORT: '0', STRAPI_TELEMETRY_DISABLED: 'true',
+    APP_KEYS: 'org-pages-one,org-pages-two', ADMIN_JWT_SECRET: 'org-pages-admin-jwt',
+    JWT_SECRET: 'org-pages-users-jwt', API_TOKEN_SALT: 'org-pages-api-token',
+    TRANSFER_TOKEN_SALT: 'org-pages-transfer-token', ENCRYPTION_KEY: 'org-pages-encryption',
+    DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'data.db'),
+  });
+  for (const key of ['CMS_TOKEN', 'CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
+  app = require('@strapi/strapi').createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
+  app.dirs.static.public = path.join(work, 'public');
+  fs.mkdirSync(path.join(work, 'public/uploads'), { recursive: true });
+  await app.load();
+  app.config.set('admin.autoOpen', false);
+  await app.listen();
+  base = `http://127.0.0.1:${app.server.httpServer.address().port}`;
+
+  const pages = app.documents('api::page.page');
+  const organization = await pages.create({ status: 'published', data: {
+    title: 'Сведения об организации', slug: 'svedeniya-ob-obrazovatelnoy-organizatsii',
+    legacy_id: 'svedeniya-ob-obrazovatelnoy-organizatsii', body: 'Вводный текст',
+    seo: { seo_title: 'Сведения SEO', seo_description: 'Описание сведений', og_title: 'Открытый заголовок', og_description: 'Открытое описание', noindex: true },
+    organization_sections: [
+      { anchor: 'about', title: 'Основные сведения', kind: 'basic', visible: true, body: '', details: [{ label: 'Адрес', value: 'Санкт-Петербург' }] },
+      { anchor: 'education', title: 'Образование', kind: 'education', visible: true, body: '', programs: [{ name: 'Психология', duration: '1 год', format: 'Очно' }, { name: 'Психология', duration: '2 года', format: 'Заочно' }] },
+    ],
+  } });
+  organizationDocumentId = organization.documentId;
+  const privacy = await pages.create({ status: 'published', data: {
+    title: 'Политика конфиденциальности', slug: 'politika-konfidencialnosti',
+    legacy_id: 'politika-konfidencialnosti', body: '<h2>Политика</h2><p>Действующий текст и <a href="https://ikpk.su/contact">ссылка</a>.</p>',
+    seo: { seo_title: 'Политика SEO', seo_description: 'Описание политики' },
+  } });
+  privacyDocumentId = privacy.documentId;
+  await pages.create({ status: 'published', data: {
+    title: 'Чужая страница', slug: 'unrelated-org-pages-test', legacy_id: 'unrelated-org-pages-test',
+    body: 'Не менять', seo: { seo_title: 'Чужой SEO', seo_description: 'Чужое описание' },
+  } });
+
+  const addDocument = async (name, purpose, active) => {
+    const document = await app.db.query('api::site-document.site-document').create({ data: { name, purpose } });
+    if (!active) return document.id;
+    const version = await app.db.query('api::site-document-version.site-document-version').create({ data: {
+      document: document.id, version_number: 1, sha256: String(document.id).padStart(64, '0'),
+      storage_key: `synthetic/${document.id}.pdf`, original_name: `${document.id}.pdf`, mime_type: 'application/pdf', file_size: 64,
+    } });
+    await app.db.query('api::site-document.site-document').update({ where: { id: document.id }, data: { active_version: version.id } });
+    return document.id;
+  };
+  activeGeneralId = await addDocument('Действующая политика архив.pdf', 'general', true);
+  activeUnsignedId = await addDocument('Оферта организации без печати.pdf', 'organization_offer_unsigned', true);
+  signedOfferId = await addDocument('Оферта для оплаты с печатью.pdf', 'payment_offer_signed', true);
+  inactiveGeneralId = await addDocument('Черновой архив.pdf', 'general', false);
+
+  roles = {
+    editor: await app.service('admin::role').findOne({ code: 'strapi-editor' }),
+    contentAdmin: await app.service('admin::role').findOne({ code: 'content-admin' }),
+    superAdmin: await app.service('admin::role').findOne({ code: 'strapi-super-admin' })
+      ?? await app.service('admin::role').create({ name: 'Super admin test', code: 'strapi-super-admin' }),
+    outside: await app.service('admin::role').create({ name: 'Other page role', code: 'other-org-pages-role' }),
+  };
+  assert.ok(roles.editor);
+  assert.ok(roles.contentAdmin);
+  assert.ok(roles.superAdmin);
+  const email = 'editor@example.invalid', password = 'Org-pages-editor-password-2026';
+  const editor = await app.service('admin::user').create({ email, password, firstname: 'Org', lastname: 'Editor', isActive: true, roles: [roles.editor.id] });
+  editorUserId = editor.id;
+  tokens.editor = await login(email, password);
+}, { timeout: 360_000 });
+
+after(async () => {
+  await app?.destroy();
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+test('real Strapi exposes only the two page records and keeps reads side-effect free', async () => {
+  const before = await app.documents('api::page.page').findMany({ filters: { documentId: { $in: [organizationDocumentId, privacyDocumentId] } }, status: 'draft', populate: ['seo', 'organization_sections'] });
+  const response = await call('GET', '/admin/organization-pages', tokens.editor);
+  assert.equal(response.status, 200, response.text);
+  assert.deepEqual(response.body.pages.map(({ slug }) => slug).sort(), [
+    'politika-konfidencialnosti', 'svedeniya-ob-obrazovatelnoy-organizatsii',
+  ]);
+  assert.equal(JSON.stringify(response.body).includes('legacy_id'), false);
+  assert.equal(JSON.stringify(response.body).includes('unrelated-org-pages-test'), false);
+  assert.equal(JSON.stringify(response.body).includes('organization_anchor_history'), false);
+  assert.equal(response.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii').sections.length, 2);
+  assert.deepEqual(response.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii').sections[1].programs.map(({ name }) => name), ['Психология', 'Психология']);
+  assert.deepEqual(new Set(response.body.documents.map(({ name }) => name)), new Set(['Оферта организации без печати.pdf', 'Действующая политика архив.pdf']));
+  const after = await app.documents('api::page.page').findMany({ filters: { documentId: { $in: [organizationDocumentId, privacyDocumentId] } }, status: 'draft', populate: ['seo', 'organization_sections'] });
+  assert.deepEqual(after, before, 'opening the editor must not create or alter Page records');
+});
+
+test('dedicated editor writes only draft allowlisted fields, rejects stale revisions, and publishes explicitly', async () => {
+  const read = await call('GET', '/admin/organization-pages', tokens.editor);
+  assert.equal(read.status, 200, read.text);
+  const organization = read.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  const sections = organization.sections.map(withoutDocumentLabels);
+  const saved = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor, {
+    title: 'Новые сведения', bodyText: 'Обновлённое введение',
+    seo: { title: 'Новый SEO', description: 'Новое описание' },
+    sections: [
+      { ...sections[1], title: 'Образование и обучение', visible: false, documentIds: [activeUnsignedId, activeGeneralId] },
+      sections[0],
+      { anchor: 'new-section', legacyAnchor: '', title: 'Новый раздел', kind: 'content', visible: true, bodyText: 'Текст нового раздела', details: [], programs: [], documentIds: [] },
+    ],
+  }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(saved.status, 200, saved.text);
+  assert.equal(saved.body.page.title, 'Новые сведения');
+  assert.equal(saved.body.page.publishedTitle, 'Сведения об организации');
+
+  const stale = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor, { title: 'Устаревшая правка' }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(stale.status, 409);
+
+  const publishRead = await call('GET', '/admin/organization-pages', tokens.editor);
+  const publishRevision = publishRead.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii').revision;
+  const published = await call('POST', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/publish', tokens.editor, {}, { 'if-match': `"${publishRevision}"` });
+  assert.equal(published.status, 200, published.text);
+  const publicPage = await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'published', populate: { seo: true, organization_sections: { populate: ['documents'] } } });
+  assert.equal(publicPage.title, 'Новые сведения');
+  assert.equal(publicPage.legacy_id, 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  assert.equal(publicPage.center_phone, null);
+  assert.equal(publicPage.seo.og_title, 'Открытый заголовок');
+  assert.equal(publicPage.seo.og_description, 'Открытое описание');
+  assert.equal(publicPage.seo.noindex, true);
+  assert.equal(publicPage.organization_sections[0].title, 'Образование и обучение');
+  assert.equal(publicPage.organization_sections[2].anchor, 'new-section');
+  assert.deepEqual(publicPage.organization_sections[0].documents.map(({ id }) => id), [activeUnsignedId, activeGeneralId]);
+
+  await app.documents('api::page.page').update({ documentId: organizationDocumentId, status: 'draft', data: { legacy_id: 'draft-only-legacy-id' } });
+  const protectedRead = await call('GET', '/admin/organization-pages', tokens.editor);
+  const protectedRevision = protectedRead.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii').revision;
+  const refusedPublish = await call('POST', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/publish', tokens.editor, {}, { 'if-match': `"${protectedRevision}"` });
+  assert.equal(refusedPublish.status, 409, 'an unrelated protected draft change must not leak on publish');
+  assert.equal((await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'published' })).legacy_id, 'svedeniya-ob-obrazovatelnoy-organizatsii');
+});
+
+test('only the three approved stored roles can use the dedicated page endpoints', async () => {
+  for (const role of [roles.editor, roles.contentAdmin, roles.superAdmin]) {
+    await app.db.query('admin::user').update({ where: { id: editorUserId }, data: { roles: [role.id] } });
+    assert.equal((await call('GET', '/admin/organization-pages', tokens.editor)).status, 200, role.code);
+  }
+  await app.db.query('admin::user').update({ where: { id: editorUserId }, data: { roles: [roles.outside.id] } });
+  assert.equal((await call('GET', '/admin/organization-pages', tokens.editor)).status, 403);
+  assert.ok((await call('PUT', '/admin/organization-pages/knigi-i-uchebnye-materialy/draft', tokens.editor, { title: 'Не та страница' })).status >= 400);
+  assert.equal((await call('GET', '/admin/organization-pages', undefined)).status, 401);
+  await app.db.query('admin::user').update({ where: { id: editorUserId }, data: { roles: [roles.editor.id] } });
+});
+
+test('page sections can use only active named PDFs and never the stamped payment offer', async () => {
+  const read = await call('GET', '/admin/organization-pages', tokens.editor);
+  const page = read.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  const sections = page.sections.map(withoutDocumentLabels);
+  for (const id of [signedOfferId, inactiveGeneralId]) {
+    const changed = sections.map((section, index) => index === 0 ? { ...section, documentIds: [id] } : section);
+    const refused = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
+      { sections: changed }, { 'if-match': `"${page.revision}"` });
+    assert.equal(refused.status, 400);
+  }
+});
+
+test('privacy draft stays separate and publish requires the chat, recipient, and analytics facts', async () => {
+  const read = await call('GET', '/admin/organization-pages', tokens.editor);
+  const page = read.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
+  const bodyText = [
+    '# Политика обработки персональных данных',
+    '1.1.4. Данные в чате. Чат на платформе «Битрикс24» загружается при открытии страницы. Получатель данных — оператор платформы Битрикс24.',
+    '1.2. Ссылки на сторонние сайты.',
+    '1.4. Счётчик Яндекс.Метрики 57020224 работает внутри виджета отзывов. Собственный счётчик сайта — 39506315.',
+    ...Array.from({ length: 100 }, () => 'Правовые условия обработки персональных данных и порядок обращения пользователя к администрации сайта.'),
+  ].join('\n');
+  const saved = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
+    { title: page.title, bodyText, seo: page.seo, privacyPreviousEditionId: null, showPrivacyPreviousEdition: false }, { 'if-match': `"${page.revision}"` });
+  assert.equal(saved.status, 200, saved.text);
+  assert.equal(saved.body.page.publishedBodyText, page.publishedBodyText);
+  const published = await call('POST', '/admin/organization-pages/politika-konfidencialnosti/publish', tokens.editor, {}, { 'if-match': `"${saved.body.page.revision}"` });
+  assert.equal(published.status, 200, published.text);
+  const publicPage = await app.documents('api::page.page').findOne({ documentId: privacyDocumentId, status: 'published' });
+  assert.equal(publicPage.show_privacy_previous_edition, false);
+  assert.match(publicPage.body, /57020224/);
+  assert.match(publicPage.body, /39506315/);
+});

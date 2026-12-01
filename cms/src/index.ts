@@ -15,6 +15,7 @@ import { registerSiteBooks } from './api/page/site-books';
 import { registerSiteStudentDocumentForm } from './api/page/site-student-document-form';
 import { registerSiteDocumentsAdmin } from './api/site-document/admin';
 import { registerOrganizationPageDocuments } from './api/page/organization-page';
+import { registerOrganizationPagesAdmin } from './api/page/organization-pages-admin';
 import { registerSiteRefresh } from './seminar-management/site-refresh';
 
 export default {
@@ -36,6 +37,7 @@ export default {
     registerSiteStudentDocumentForm(strapi);
     registerSiteDocumentsAdmin(strapi);
     registerOrganizationPageDocuments(strapi);
+    registerOrganizationPagesAdmin(strapi);
   },
 
   /**
