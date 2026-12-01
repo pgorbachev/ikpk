@@ -23,11 +23,17 @@
 // 3.3.5.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
+import RichContent from '../components/RichContent.astro';
+import { cleanBodyHtml, getPage } from '../lib/data';
 
-const title = 'Пользовательское соглашение и политика конфиденциальности — ИКПК';
+const page = getPage('politika-konfidencialnosti');
+const managed = page?.show_privacy_previous_edition !== undefined;
+const title = managed ? (page?.seo_title || page?.title || 'Политика конфиденциальности — ИКПК') : 'Пользовательское соглашение и политика конфиденциальности — ИКПК';
 const description =
   'Условия использования сайта ikpk.su и порядок обработки персональных данных, включая ' +
-  'сторонние сервисы на страницах сайта.';
+      'сторонние сервисы на страницах сайта.';
+const previous = page?.show_privacy_previous_edition && page.privacy_previous_edition?.url?.startsWith('/') && !page.privacy_previous_edition.url.startsWith('//')
+  ? page.privacy_previous_edition : undefined;
 const PDF_HREF = '/terms/Пользовательское_соглашение_и_политика_конфиденциальности.pdf';
 ---
 
@@ -35,6 +41,13 @@ const PDF_HREF = '/terms/Пользовательское_соглашение_�
   <div class="container">
     <Breadcrumbs items={[{ label: 'Соглашение и политика конфиденциальности' }]} />
 
+    {managed ? (
+      <article class="section legal">
+        <h1 class="page-title">{page?.title || 'Политика конфиденциальности'}</h1>
+        {page?.body_html && <RichContent html={cleanBodyHtml(page.body_html, Astro.url.pathname)} sinkId="static-page-privacy" />}
+        {previous && <p class="legal-meta"><a href={previous.url}>{previous.title || 'Предыдущая редакция политики'}</a></p>}
+      </article>
+    ) : (
     <article class="section legal">
       <h1 class="page-title">Пользовательское соглашение и политика конфиденциальности</h1>
 
@@ -206,6 +219,7 @@ const PDF_HREF = '/terms/Пользовательское_соглашение_�
       <p>7.1. Все предложения или вопросы по поводу настоящей Политики следует направлять следующим способом:</p>
       <ul><li>Email: info@ikpk.su</li></ul>
     </article>
+    )}
   </div>
 </BaseLayout>
 

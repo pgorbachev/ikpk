@@ -12,6 +12,7 @@ if (bookCandidates.length !== 1 || bookCandidates[0].slug !== 'knigi-i-uchebnye-
   throw new Error('Опубликованный текст страницы книг отсутствует или неоднозначен; сайт не собран.');
 }
 const introduction = bookCandidates[0].body_text;
+const seller = bookCandidates[0];
 ---
 
 <BaseLayout title="Книги и учебные материалы — ИКПК" description="Книжные новинки издательского дома ИКПК, акции и ссылки на площадки продавца.">
@@ -21,6 +22,14 @@ const introduction = bookCandidates[0].body_text;
     <section class="section">
       <h1 class="page-title">Книги и учебные материалы</h1>
       <p>{introduction}</p>
+      {(seller.seller_name || seller.seller_inn || seller.seller_ogrnip) && (
+        <section class="seller-details" aria-labelledby="seller-details-heading">
+          <h2 id="seller-details-heading">Реквизиты продавца</h2>
+          {seller.seller_name && <p><strong>Продавец:</strong> {seller.seller_name}</p>}
+          {seller.seller_inn && <p><strong>ИНН:</strong> {seller.seller_inn}</p>}
+          {seller.seller_ogrnip && <p><strong>ОГРНИП:</strong> {seller.seller_ogrnip}</p>}
+        </section>
+      )}
 
       <div class="grid grid-2 book-links">
         <a class="card book-link" href="https://kinezio.shop/novinki/" target="_blank" rel="noopener noreferrer">

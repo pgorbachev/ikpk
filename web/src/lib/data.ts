@@ -58,7 +58,7 @@ type SnapshotFile = {
   fingerprint?: string;
   snapshotId?: string;
   origin?: { url?: string };
-  content: { types: Record<string, unknown> };
+  content: { types: Record<string, unknown>; site_documents?: unknown };
 };
 
 let _snapshot: SnapshotFile | null = null;
@@ -262,6 +262,7 @@ export interface Teacher {
   bio_html: string;
   bio_text: string;
   photo: string;
+  hidden_from_listings?: boolean;
   /** Порядок с живого сайта (priority); отсутствует у записей, снятых с сайта. */
   order?: number;
 }
@@ -289,7 +290,7 @@ export function groupTeachersByTrait(teachers: readonly Teacher[]): Record<Perso
 }
 
 export function pedagogicalStaff(teachers: readonly Teacher[]): Teacher[] {
-  return teachers.filter((teacher) => teacher.trait === 'teacher');
+  return teachers.filter((teacher) => teacher.trait === 'teacher' && teacher.hidden_from_listings !== true);
 }
 
 export interface Article {
@@ -380,6 +381,31 @@ export interface StaticPage {
   seo_description: string;
   body_html: string;
   body_text: string;
+  organization_sections?: OrganizationSection[];
+  seller_name?: string | null;
+  seller_inn?: string | null;
+  seller_ogrnip?: string | null;
+  show_privacy_previous_edition?: boolean;
+  privacy_previous_edition?: { title?: string; url?: string } | null;
+}
+
+export interface OrganizationSection {
+  anchor: string;
+  legacy_anchor?: string | null;
+  title: string;
+  visible: boolean;
+  kind: 'basic' | 'education' | 'pedagogical_staff' | 'content' | string;
+  details?: { label: string; value: string }[];
+  programs?: { name: string; duration?: string; format?: string }[];
+  body_html?: string;
+  documents?: { title: string; url: string }[];
+}
+
+export interface SiteDocument {
+  id?: string;
+  title: string;
+  purpose: string;
+  url: string;
 }
 
 // ---------- Data accessors ----------
@@ -525,6 +551,33 @@ export function getPages(): StaticPage[] {
 
 export function getPage(slug: string): StaticPage | undefined {
   return getPages().find((p) => p.slug === slug);
+}
+
+export function getVisibleTeachers(instituteSlug?: string): Teacher[] {
+  return getTeachers(instituteSlug).filter((teacher) => teacher.hidden_from_listings !== true);
+}
+
+export function getSiteDocuments(): SiteDocument[] | undefined {
+  const documents = loadSnapshot().content.site_documents;
+  return Array.isArray(documents) ? documents as SiteDocument[] : undefined;
+}
+
+export function getSiteDocumentHref(purpose: string): string | undefined {
+  const documents = getSiteDocuments();
+  if (!documents) return undefined;
+  const matches = documents.filter((document) => document.purpose === purpose);
+  if (matches.length > 1) throw new Error(`В снимке несколько документов назначения ${purpose}.`);
+  const url = matches[0]?.url;
+  if (url && (!url.startsWith('/') || url.startsWith('//'))) {
+    throw new Error(`Документ назначения ${purpose} должен иметь локальный публичный URL.`);
+  }
+  return url;
+}
+
+export function getSellerDetails(): Pick<StaticPage, 'seller_name' | 'seller_inn' | 'seller_ogrnip'> | undefined {
+  const page = getPage('knigi-i-uchebnye-materialy');
+  if (!page || !(page.seller_name || page.seller_inn || page.seller_ogrnip)) return undefined;
+  return page;
 }
 
 // Helper: find institute slug for a course group

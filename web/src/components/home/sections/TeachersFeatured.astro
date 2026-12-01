@@ -3,7 +3,7 @@
  * Faculty: ключевые преподаватели — главный блок, 4×2, реальные первые 8 (§7.3).
  * Не отбор «лучших»: рваность фонов должна быть видна владельцу.
  */
-import { getTeachers, teacherPageHref } from '../../../lib/data';
+import { getVisibleTeachers, teacherPageHref } from '../../../lib/data';
 import { getAssetDimensions, srcsetFor } from '../../../lib/media';
 
 function shortName(full: string): string {
@@ -14,7 +14,7 @@ function credentials(full: string): string {
   return idx >= 0 ? full.slice(idx + 1).trim() : '';
 }
 
-const teachers = getTeachers()
+const teachers = getVisibleTeachers()
   .filter((t) => t.photo)
   .slice(0, 8)
   .map((t) => ({

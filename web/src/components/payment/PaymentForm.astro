@@ -1,6 +1,7 @@
 ---
 import { paymentEndpoint, paymentRole } from '../../lib/forms';
 import { PUBLIC_OFFER_STAMPED_HREF } from '../../lib/public-offer';
+import { getSiteDocuments, getSiteDocumentHref } from '../../lib/data';
 
 const role = paymentRole();
 const endpoint = paymentEndpoint();
@@ -9,6 +10,9 @@ const endpoint = paymentEndpoint();
 // рендерится независимо от роли, — иначе потерянная роль читалась бы как «предмета нет», а
 // не как непройденная проверка.
 const hasForm = role !== 'ci';
+const managedDocuments = getSiteDocuments();
+const stampedOffer = managedDocuments ? getSiteDocumentHref('payment_offer_signed') : PUBLIC_OFFER_STAMPED_HREF;
+if (hasForm && !stampedOffer) throw new Error('В опубликованном снимке отсутствует действующая оферта с печатью.');
 ---
 
 <div id="payment-dialog-root" data-payment-role={role} hidden>
@@ -103,7 +107,7 @@ const hasForm = role !== 'ci';
                 <input id="payment-offer" name="offer" type="checkbox" checked disabled />
                 <span>
                   Принимаю условия публичной оферты на оказание платных образовательных услуг.
-                  <a href={PUBLIC_OFFER_STAMPED_HREF} target="_blank" rel="noopener noreferrer">Публичная оферта</a>
+                  <a href={stampedOffer!} target="_blank" rel="noopener noreferrer">Публичная оферта</a>
                 </span>
               </label>
             </div>
