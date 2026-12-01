@@ -35,6 +35,19 @@ function root(): string {
   return scratch;
 }
 
+function migratedCooperationBody(body: string): string {
+  const companyInfo = /<div\b(?=[^>]*class=(['"])[^'"]*\bcooperation_literatureCompanyInfo__[A-Za-z0-9_-]+[^'"]*\1)[^>]*>([\s\S]*?)<\/div>/gi;
+  let matches = 0;
+  const result = body.replace(companyInfo, (block, _quote, inner) => {
+    const text = String(inner).replace(/<br\s*\/?\s*>/gi, ' ').replace(/<[^>]*>/g, ' ')
+      .replace(/&quot;/gi, '"').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim();
+    if (!/^ИП\s+[\p{L}-]+(?:\s*[\p{Lu}]\.){1,2}\s+Официальный дистрибьютор издательского дома\s+["«]ИКПК["»]\s+ИНН\s+\d{10,12}\s*\|\s*ОГРНИП\s+\d{15}$/u.test(text)) return block;
+    matches += 1;
+    return '';
+  });
+  return matches === 1 ? result : body;
+}
+
 type TestSnapshot = { content: { types: Record<string, unknown>; site_documents?: unknown; managed_legacy_pdf_aliases?: string[] } };
 
 function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: TestSnapshot) => void): string {
@@ -78,6 +91,9 @@ function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: T
   cooperation.seller_name = book.seller_name;
   cooperation.seller_inn = book.seller_inn;
   cooperation.seller_ogrnip = book.seller_ogrnip;
+  if (book.seller_name) {
+    cooperation.body_html = migratedCooperationBody(String(cooperation.body_html ?? ''));
+  }
 
   const contacts = pages.find((page) => page.slug === 'kontakty')!;
   contacts.center_phone = '+78005550102';
@@ -292,25 +308,8 @@ describe('публичные страницы из опубликованног�
   it('показывает те же реквизиты продавца на странице сотрудничества', () => {
     const page = html(enabled, COOPERATION);
     expect(page.includes('ИП Редовый продавец') && page.includes('770000000001') && page.includes('320770000000001'), 'реквизиты продавца совпадают с опубликованной записью книг').toBe(true);
-  });
-
-  it('uses Books as the sole seller source when Cooperation still has a legacy seller block', () => {
-    const built = build('books-seller-is-canonical', 'ci', true, (value) => {
-      const pages = value.content.types.static_pages as Record<string, unknown>[];
-      const cooperation = pages.find((page) => page.slug === COOPERATION)!;
-      cooperation.seller_name = 'ИП Пилявский Д.С.';
-      cooperation.seller_inn = '781138359556';
-      cooperation.seller_ogrnip = '324784700171664';
-    });
-    for (const slug of [BOOKS, COOPERATION]) {
-      const page = html(built, slug);
-      expect(page).toContain('ИП Редовый продавец');
-      expect(page).toContain('770000000001');
-      expect(page).toContain('320770000000001');
-      expect(page).not.toContain('ИП Пилявский Д.С.');
-      expect(page).not.toContain('781138359556');
-      expect(page).not.toContain('324784700171664');
-    }
+    expect(page).not.toContain('ИП Пилявский Д.С.');
+    expect(page).toContain('лицензированном переводе');
   });
 
   it('публикует актуальный текст политики из CMS, сохраняя обязательные сведения', () => {

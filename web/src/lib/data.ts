@@ -613,10 +613,14 @@ export function validateSellerRecords(records: readonly Partial<StaticPage>[]): 
   if (managedRecords.length === 0) return undefined;
   const details = managedRecords.map((page) => {
     const name = page.seller_name?.trim();
-    const inn = page.seller_inn?.trim();
-    const ogrnip = page.seller_ogrnip?.trim();
-    if (!name || !inn || !/^\d{10}(?:\d{2})?$/.test(inn) || !ogrnip || !/^\d{15}$/.test(ogrnip)) {
-      throw new Error('Реквизиты продавца должны содержать название, ИНН из 10 или 12 цифр и ОГРНИП из 15 цифр.');
+    const inn = page.seller_inn?.trim() ?? '';
+    const ogrnip = page.seller_ogrnip?.trim() ?? '';
+    if (!name || (!inn && !ogrnip)) {
+      if (name && !inn && !ogrnip) return { seller_name: name, seller_inn: '', seller_ogrnip: '' };
+      throw new Error('Реквизиты продавца должны содержать название; ИНН и ОГРНИП задаются вместе.');
+    }
+    if (!/^\d{10}(?:\d{2})?$/.test(inn) || !/^\d{15}$/.test(ogrnip)) {
+      throw new Error('Реквизиты продавца должны содержать ИНН из 10 или 12 цифр и ОГРНИП из 15 цифр.');
     }
     return { seller_name: name, seller_inn: inn, seller_ogrnip: ogrnip };
   });

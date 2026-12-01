@@ -23,4 +23,10 @@ describe('canonical seller source', () => {
       { slug: 'knigi-i-uchebnye-materialy', seller_name: 'ИП Тест', seller_inn: '770000000001', seller_ogrnip: '320770000000001' },
     ])).toThrow(/неоднозначны/);
   });
+
+  it('accepts a source-backed name when both seller identifiers are absent', () => {
+    expect(getSellerDetailsFromPages([
+      { slug: 'knigi-i-uchebnye-materialy', seller_name: 'ИП Тучанфа В.А.', seller_inn: null, seller_ogrnip: null },
+    ])).toEqual({ seller_name: 'ИП Тучанфа В.А.', seller_inn: '', seller_ogrnip: '' });
+  });
 });
