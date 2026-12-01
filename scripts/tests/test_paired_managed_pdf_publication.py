@@ -63,6 +63,22 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
         protect.assert_called_once_with(self.config, next_release, digest)
         admission.assert_called_once_with(self.config, next_release, reconcile=True)
 
+    def test_staging_without_explicit_profile_records_managed_pdf_history(self):
+        config = {**self.config, "siteBaseUrl": "https://194.226.99.10"}
+        config.pop("profile")
+        candidate = self.release("first", "/media/offer.pdf", b"%PDF-1.7\nfirst\n%%EOF")
+        digest = rehearsal_host._tree_sha256(candidate)
+
+        session, admission = rehearsal_host._admit_paired_managed_pdf_candidate(config, candidate, digest)
+        self.assertTrue(admission and admission["managed"])
+        self.current.unlink()
+        self.current.symlink_to("releases/first")
+        rehearsal_host._finish_paired_managed_pdf_commit(config, candidate, digest)
+        rehearsal_host._reconcile_paired_managed_pdf_state(config)
+        with tempfile.TemporaryDirectory() as backup:
+            self.assertIsNotNone(rehearsal_host._capture_backup_managed_pdf_state(config, Path(backup)))
+        self.assertEqual(session.managed_pdf_state_value()["committed"]["generation"], 1)
+
     def test_first_managed_switch_protects_legacy_directories_and_recovers_before_switch(self):
         pdf = b"%PDF-1.7\nfirst\n%%EOF"
         candidate = self.release("first", "/media/signed-offer.pdf", pdf)

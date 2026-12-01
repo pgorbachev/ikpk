@@ -185,6 +185,18 @@ class InstalledEntrypointTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_bytes(), original)
 
+    def test_installer_accepts_explicit_staging194_profile_with_legacy_template(self):
+        template_path = ROOT / "scripts/staging193-rehearsal.json"
+        template = json.loads(template_path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary)/"rehearsal.json"
+            original = json.dumps({**template, "profile": "staging194"}).encode()
+            config.write_bytes(original)
+            rehearsal_config.check(str(config), str(template_path))
+            rehearsal_config.migrate(str(config), str(template_path))
+            self.assertEqual(config.read_bytes(), original)
+            self.assertFalse(list(config.parent.glob("*.bak")))
+
     def test_staging194_migration_refuses_unrelated_config_differences(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-rehearsal-config-refuse-") as temporary:
             root = Path(temporary)
