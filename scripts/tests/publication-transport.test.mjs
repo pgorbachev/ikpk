@@ -7,7 +7,7 @@ import {
   rmSync, symlinkSync, unlinkSync, writeFileSync, cpSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createSshTransport } from '../publication-transport.mjs';
@@ -41,6 +41,33 @@ function completeJsonLines(contents) {
   const lines = contents.split('\n');
   lines.pop(); // A concurrent writer may not have completed its last record yet.
   return lines.filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, body = `${name} charter`, path = 'docs/charter.pdf', alias = '/media/charter-legacy.pdf' } = {}) {
+  const sourceDir = join(root, `managed-${name}`);
+  mkdirSync(sourceDir, { recursive: true });
+  writeFileSync(join(sourceDir, 'index.html'), `<a href="/uploads/signed-offer.pdf">Offer</a>`);
+  const pdfBytes = Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`);
+  const offerBytes = Buffer.from(`%PDF-1.7\nSigned offer ${name}\n%%EOF\n`);
+  if (pdf) {
+    mkdirSync(dirname(join(sourceDir, path)), { recursive: true });
+    writeFileSync(join(sourceDir, path), pdfBytes);
+  }
+  if (offer) {
+    mkdirSync(join(sourceDir, 'uploads'), { recursive: true });
+    writeFileSync(join(sourceDir, 'uploads/signed-offer.pdf'), offerBytes);
+  }
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(join(sourceDir, '.ikpk-managed-pdfs.json'), JSON.stringify({
+    version: 1,
+    active: [{ url: `/${path}`, sha256: wrongPdfDigest ? sha256(Buffer.from('different PDF bytes')) : sha256(pdfBytes), aliases: [alias] }],
+    offerUrl: '/uploads/signed-offer.pdf',
+  }));
+  return sourceDir;
+}
+
+function managedOperation(f, sourceDir, releaseId, publicationId) {
+  return { ...f.operation, releaseId, publicationId, snapshotId: `snapshot-${releaseId}`, treeDigest: digest(sourceDir) };
 }
 
 test('connection log reader ignores only an incomplete trailing record', () => {
@@ -92,6 +119,38 @@ function setup(t, fault = {}) {
     activate: (session, recordIndex = async () => {}, overrides = {}) => session.activate({ releaseId: 'new', operation, recordIndex, ...overrides }),
   };
 }
+
+for (const [caseName, optionsForCandidate] of [
+  ['wrong digest for active PDF bytes', { wrongPdfDigest: true }],
+  ['missing active PDF bytes', { pdf: false }],
+  ['missing signed offer route', { offer: false }],
+]) test(`managed PDF admission refuses a sealed candidate with ${caseName} before switching`, options, async (t) => {
+  const f = setup(t);
+  const sourceDir = managedSource(f.root, caseName.replaceAll(' ', '-'), optionsForCandidate);
+  const operation = managedOperation(f, sourceDir, 'candidate', `managed-${caseName.replaceAll(' ', '-')}`);
+  await assert.rejects(f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} });
+  }), /PDF|offer|manifest|document|digest|route/i);
+  assert.equal(f.active(), 'old', 'candidate refusal must leave the previous tree active');
+});
+
+test('confirmed rollback refuses a prior generation whose managed PDF routes were retired by replacement', options, async (t) => {
+  const f = setup(t);
+  const sourceA = managedSource(f.root, 'A', { path: 'docs/charter-a.pdf', alias: '/media/charter-a-legacy.pdf' });
+  const sourceB = managedSource(f.root, 'B', { path: 'docs/charter-b.pdf', alias: '/media/charter-b-legacy.pdf' });
+  const operationA = managedOperation(f, sourceA, 'release-a', 'managed-publication-a');
+  const operationB = managedOperation(f, sourceB, 'release-b', 'managed-publication-b');
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationA.releaseId, sourceDir: sourceA, expectedDigest: operationA.treeDigest });
+    await session.activate({ releaseId: operationA.releaseId, operation: operationA, recordIndex: async () => {} });
+    await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
+    await session.activate({ releaseId: operationB.releaseId, operation: operationB, recordIndex: async () => {} });
+    await assert.rejects(session.rollback({ releaseId: operationA.releaseId, expectedDigest: operationA.treeDigest,
+      operation: { ...operationA, publicationId: 'confirmed-rollback-a' }, recordIndex: async () => {} }), /retired|incompatib|managed|document|route/i);
+  });
+  assert.equal(f.active(), operationB.releaseId, 'incompatible rollback must preserve the newer generation');
+});
 
 function seedPending(f, overrides = {}) {
   cpSync(f.source, join(f.root, 'releases', 'new'), { recursive: true });
