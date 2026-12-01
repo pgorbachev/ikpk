@@ -413,6 +413,8 @@ test('organization seed ledger commit resumes with bound effects and operation-o
   const adapter = {
     ...f.lifecycleAdapter,
     async cleanupOrganizationSeedToken({ reservation }) {
+      assert.equal(existsSync(join(stageSnapshotDir, `${f.operationId}.organization-content-seed-v1.db`)), false,
+        'the resumed stage snapshot must not include a temporary token');
       counters.cleanup.push(reservation.tokenId);
       const token = tokens.get(reservation.tokenId);
       if (!token) return { removed: false };
@@ -432,10 +434,7 @@ test('organization seed ledger commit resumes with bound effects and operation-o
       try {
         const applied = { status: 'applied', seedSha256, documentCount: 2,
           documentDigests: seedInput.seed.documents.map(({ key, sha256 }) => ({ key, sha256 })),
-          operationId: f.operationId, seedManifestSha256: seedInput.organizationSeedSha256,
-          evidence: seedInput.seed.evidence,
-          documents: seedInput.seed.documents.map(({ file, sha256 }) => ({ file, sha256 })),
-          initializedTeachers: 0, temporaryTokenId: 77 };
+          temporaryTokenId: 77 };
         await commitOrganizationLedger(db, (trx) => input.recordCompletion(trx, applied));
       } finally { db.close(); }
       throw new Error('injected crash after seed ledger commit before receipt effects and token deletion');
@@ -508,10 +507,7 @@ test('organization seed retry removes its reserved uncommitted token before appl
         await commitOrganizationLedger(db, (trx) => input.recordCompletion(trx, {
           status: 'applied', seedSha256, documentCount: 2,
           documentDigests: seedInput.seed.documents.map(({ key, sha256 }) => ({ key, sha256 })),
-          operationId: f.operationId, seedManifestSha256: seedInput.organizationSeedSha256,
-          evidence: seedInput.seed.evidence,
-          documents: seedInput.seed.documents.map(({ file, sha256 }) => ({ file, sha256 })),
-          initializedTeachers: 0, temporaryTokenId: tokenId,
+          temporaryTokenId: tokenId,
         }));
       } finally { db.close(); }
       tokens.delete(tokenId);
@@ -531,7 +527,10 @@ test('organization seed retry removes its reserved uncommitted token before appl
   const result = await runner.prepareMigration({ ...args, lifecycleAdapter: adapter });
   assert.equal(result.pausedAfterStage, 'book-seller-normalize-v1');
   assert.equal(attempts, 2);
-  assert.deepEqual(cleanupIds, [77]);
+  const repeated = await runner.prepareMigration({ ...args, lifecycleAdapter: adapter });
+  assert.equal(repeated.pausedAfterStage, 'book-seller-normalize-v1');
+  assert.equal(attempts, 2, 'successful seed does not run on the next resume');
+  assert.deepEqual(cleanupIds, [77], 'replay need not reload CMS to clean an already removed token');
   assert.equal(tokens.has(77), false);
   assert.equal(tokens.has(99), true);
 });
