@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -154,7 +155,10 @@ def canonical_pdf_route(value):
     parts = value[1:].split("/")
     require(parts and all(part not in ("", ".", "..") for part in parts),
             "managed PDF route is not canonical")
-    require(all(re.fullmatch(r"[A-Za-z0-9._~-]+", part) for part in parts),
+    require(unicodedata.normalize("NFC", value) == value
+            and all(all(char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-"
+                         or unicodedata.category(char)[0] in ("L", "N") for char in part)
+                    for part in parts),
             "managed PDF route contains unsupported path characters")
     require(parts[-1].lower().endswith(".pdf"), "managed PDF route must name a PDF")
     return value[1:]
@@ -493,6 +497,8 @@ class PublicationSession:
                        "digest": hashlib.sha256(data).hexdigest()} for name, data in (("old", old), ("new", new))}
 
     def replace_redirects(self, preparation, desired):
+        if preparation is None:
+            return
         evidence = preparation.get("redirects")
         if evidence is None:
             return
@@ -701,6 +707,32 @@ class PublicationSession:
         return {"target": os.readlink(self.current), "device": info.st_dev,
                 "inode": info.st_ino, "ctimeNs": info.st_ctime_ns}
 
+    def release_id_for_target(self, target):
+        require(isinstance(target, str), "invalid current release target")
+        if target.startswith("releases/"):
+            release_id = target[len("releases/"):]
+            expected = "releases/" + release_id
+        elif os.path.isabs(target):
+            target_parent = os.path.realpath(os.path.dirname(target))
+            if target_parent != self.releases:
+                raise Refusal("current release target is not a direct retained release")
+            release_id = os.path.basename(target)
+            expected = target
+        else:
+            raise Refusal("current release target is not a direct retained release")
+        valid_id(release_id)
+        require(target == expected, "current release target is not canonical")
+        return release_id
+
+    def current_release_proof(self, identity=None):
+        identity = self.current_identity() if identity is None else identity
+        if identity is None:
+            return None
+        release_id = self.release_id_for_target(identity.get("target"))
+        require(os.path.realpath(self.current) == self.release(release_id),
+                "current release target resolves outside the retained directory")
+        return {"releaseId": release_id, "identity": identity}
+
     def managed_pdf_state_value(self):
         if not os.path.lexists(self.managed_pdf_state):
             return None
@@ -753,15 +785,24 @@ class PublicationSession:
                     "invalid managed PDF activation intent")
             self.operation(intent["op"])
             valid_id(intent["op"]["releaseId"])
-            require(intent["new"] == "releases/" + intent["op"]["releaseId"],
+            require(intent["new"] == intent["op"]["releaseId"],
                     "invalid managed PDF activation target")
+            valid_id(intent["new"])
             require(isinstance(intent["quarantine"], str)
                     and re.fullmatch(r"\.managed-pdf-quarantine/[a-f0-9]{32}", intent["quarantine"]),
                     "invalid managed PDF quarantine path")
-            require(intent["old"] is None or isinstance(intent["old"], str),
-                    "invalid previous managed PDF target")
-            require(intent["old"] is None or re.fullmatch(r"releases/[A-Za-z0-9][A-Za-z0-9._-]{0,127}", intent["old"]),
-                    "invalid previous release target")
+            old = intent["old"]
+            if old is not None:
+                require(isinstance(old, dict) and set(old) == {"releaseId", "identity"},
+                        "invalid previous managed PDF proof")
+                valid_id(old["releaseId"])
+                identity = old["identity"]
+                require(isinstance(identity, dict) and set(identity) == {"target", "device", "inode", "ctimeNs"}
+                        and type(identity["device"]) is int and identity["device"] >= 0
+                        and type(identity["inode"]) is int and identity["inode"] >= 0
+                        and type(identity["ctimeNs"]) is int and identity["ctimeNs"] >= 0
+                        and self.release_id_for_target(identity["target"]) == old["releaseId"],
+                        "invalid previous release identity")
             self.validate_managed_pdf_entries(intent["nextActive"])
             require(isinstance(intent["nextRetired"], list)
                     and all(isinstance(route, str) and canonical_pdf_route(route) for route in intent["nextRetired"])
@@ -785,6 +826,9 @@ class PublicationSession:
 
     def managed_pdf_route_set(self, entries):
         return {route for item in entries for route in [item["url"], *item["aliases"]]}
+
+    def managed_pdf_route_digests(self, entries):
+        return {route: item["sha256"] for item in entries for route in [item["url"], *item["aliases"]]}
 
     def ensure_managed_pdf_directory(self):
         if not os.path.lexists(self.managed_pdf_seals):
@@ -842,15 +886,22 @@ class PublicationSession:
             raise
 
     def current_release_path(self):
-        require(os.path.islink(self.current), "current release missing or invalid")
+        identity = self.current_identity()
+        require(identity is not None, "current release missing or invalid")
+        release_id = self.release_id_for_target(identity["target"])
         path = os.path.realpath(self.current)
-        release_id = valid_id(os.path.basename(path))
         require(path == self.release(release_id),
                 "current release is outside the retained release directory")
         regular_directory(path)
         return path
 
     def write_managed_pdf_state(self, value):
+        try:
+            encoded = json.dumps(value).encode("utf-8")
+        except (TypeError, ValueError, UnicodeError) as error:
+            raise Refusal("managed PDF state cannot be serialized") from error
+        require(len(encoded) <= MAX_MANAGED_PDF_STATE_BYTES,
+                "managed PDF state exceeds its write limit")
         write_json(self.managed_pdf_state, value)
 
     def reconcile_managed_pdf_state(self):
@@ -860,31 +911,34 @@ class PublicationSession:
             return None
         intent = state["intent"]
         if intent is not None:
-            current = self.current_identity()
-            if current is not None and current["target"] == intent["new"]:
+            current = self.current_release_proof()
+            old_current = current == intent["old"]
+            new_current = current is not None and current["releaseId"] == intent["new"] and not old_current
+            if new_current:
                 active_path = self.current_release_path()
                 require(active_path == self.release(intent["op"]["releaseId"])
                         and tree_digest(active_path) == intent["op"]["treeDigest"],
                         "committed managed PDF release does not match its intent")
-                self.remove_pending_seal(intent["op"]["releaseId"])
                 self.remove_managed_quarantine(intent)
+                self.remove_pending_seal(intent["op"]["releaseId"])
                 state["committed"] = {"generation": state["committed"]["generation"] + 1,
                     "digest": intent["op"]["treeDigest"], "active": intent["nextActive"],
                     "retired": intent["nextRetired"]}
                 state["intent"] = None
                 self.write_managed_pdf_state(state)
-            elif (current is None and intent["old"] is None) or (current is not None and current["target"] == intent["old"]):
+            elif old_current:
                 # The pointer is still old. A matching pending operation owns this intent
                 # until recovery cancels it; otherwise it is an orphaned pre-switch intent.
-                try:
+                if os.path.lexists(self.pending):
                     operation = self.read_pending()
-                    preparation = self.read_preparation(operation)
-                except (Refusal, OSError, ValueError, KeyError):
-                    operation = None
-                    preparation = None
-                if operation == intent["op"] and preparation is not None:
+                    require(operation == intent["op"],
+                            "pending operation does not match the managed PDF intent")
                     return state
-                self.cancel_managed_pdf_intent(intent["op"])
+                preparation = self.read_preparation(intent["op"])
+                self.restore_managed_pdf_intent(intent["op"])
+                self.replace_redirects(preparation, "old")
+                self.clear_pending()
+                self.finish_managed_pdf_cancellation(intent["op"])
             else:
                 raise Refusal("current release matches neither side of the managed PDF intent")
             state = self.managed_pdf_state_value()
@@ -953,7 +1007,8 @@ class PublicationSession:
         if intent is None:
             return
         require(intent["op"] == operation, "managed PDF activation intent mismatch")
-        require(self.current_identity() is not None and self.current_identity()["target"] == intent["new"],
+        current = self.current_release_proof()
+        require(current is not None and current["releaseId"] == intent["new"] and current != intent["old"],
                 "managed PDF pointer did not switch to the intended release")
         active_path = self.current_release_path()
         require(tree_digest(active_path) == operation["treeDigest"],
@@ -980,24 +1035,33 @@ class PublicationSession:
         operation = self.read_pending()
         require(operation["publicationId"] == publication_id, "pending publication identity mismatch")
         preparation = self.read_preparation(operation)
-        require(preparation and preparation["phase"] in ("prepared", "committing"),
-                "publication has no recoverable preparation")
-        require(self.current_identity() == preparation["previousCurrent"], "current changed during preparation")
         state = self.managed_pdf_state_value()
         intent = state["intent"] if state else None
         if intent is not None and intent["op"] == operation:
-            self.verify_managed_pdf_intent_seal(intent)
+            require(self.current_release_proof() == intent["old"],
+                    "current changed during managed PDF cancellation")
+            if preparation is not None:
+                require(preparation["phase"] in ("prepared", "committing")
+                        and self.current_identity() == preparation["previousCurrent"],
+                        "generic preparation pointer proof changed")
         else:
+            require(preparation and preparation["phase"] in ("prepared", "committing"),
+                    "publication has no recoverable preparation")
+            require(self.current_identity() == preparation["previousCurrent"], "current changed during preparation")
             self.verify_release(operation)
         return operation
 
     def clear_pending(self):
-        # Removing metadata first is safe: remaining pending can still recover an active release.
+        changed = False
+        # Removing generic journal data is safe only after managed cancellation restored old state.
         if os.path.lexists(self.preparation):
             os.unlink(self.preparation)
+            changed = True
+        if os.path.lexists(self.pending):
+            os.unlink(self.pending)
+            changed = True
+        if changed:
             sync_dir(self.root)
-        os.unlink(self.pending)
-        sync_dir(self.root)
 
     def verify_release(self, operation, prefer_sealed=False):
         release = self.release(operation["releaseId"])
@@ -1012,26 +1076,13 @@ class PublicationSession:
         require(os.path.lexists(release) or os.path.lexists(pending), "retained release missing")
         raise Refusal("remote tree digest mismatch")
 
-    def verify_managed_pdf_intent_seal(self, intent):
-        release_id = intent["op"]["releaseId"]
-        for path in (self.pending_seal(release_id), self.release(release_id)):
-            if os.path.lexists(path):
-                regular_directory(path)
-                require(tree_digest(path) == intent["op"]["treeDigest"],
-                        "validated managed PDF seal digest mismatch")
-                require(managed_pdf_manifest(path) is not None,
-                        "validated managed PDF seal has no managed manifest")
-                return path
-        raise Refusal("validated managed PDF seal is missing")
-
-    def cancel_managed_pdf_intent(self, operation):
+    def restore_managed_pdf_intent(self, operation):
         state = self.managed_pdf_state_value()
         intent = state["intent"] if state else None
         if intent is None:
             return
         require(intent["op"] == operation, "managed PDF cancellation intent mismatch")
-        current = self.current_identity()
-        require(current is None or current["target"] != intent["new"],
+        require(self.current_release_proof() == intent["old"],
                 "managed PDF release already switched and cannot be cancelled")
         quarantine = self.quarantine_path(intent)
         release = self.release(operation["releaseId"])
@@ -1039,16 +1090,24 @@ class PublicationSession:
             regular_directory(quarantine)
             if os.path.lexists(release):
                 regular_directory(release)
-                require(tree_digest(release) == operation["treeDigest"],
-                        "unexpected release bytes while restoring managed PDF quarantine")
                 shutil.rmtree(release)
             os.rename(quarantine, release)
             sync_dir(self.releases)
             sync_dir(os.path.dirname(quarantine))
-        self.remove_pending_seal(operation["releaseId"])
-        self.remove_managed_quarantine(intent)
+        return intent
+
+    def finish_managed_pdf_cancellation(self, operation):
+        state = self.managed_pdf_state_value()
+        intent = state["intent"] if state else None
+        if intent is None:
+            return
+        require(intent["op"] == operation and self.current_release_proof() == intent["old"],
+                "managed PDF cancellation proof changed")
+        require(not os.path.lexists(self.quarantine_path(intent)),
+                "managed PDF quarantine was not restored before cancellation")
         state["intent"] = None
         self.write_managed_pdf_state(state)
+        self.remove_pending_seal(operation["releaseId"])
 
     def validate_managed_pdf_admission(self, candidate):
         manifest = managed_pdf_manifest(candidate)
@@ -1070,15 +1129,20 @@ class PublicationSession:
             if current is not None:
                 active_path = self.current_release_path()
                 active_manifest = managed_pdf_manifest(active_path)
-                if active_manifest is not None:
-                    committed = {"generation": 1, "digest": tree_digest(active_path),
-                                 "active": active_manifest["active"], "retired": []}
+                require(active_manifest is None,
+                        "managed PDF history is missing for the current release; restore its state before publication")
             state = {"version": 1, "committed": committed, "intent": None}
             self.write_managed_pdf_state(state)
 
         committed = state["committed"]
         old_routes = self.managed_pdf_route_set(committed["active"])
         next_routes = self.managed_pdf_route_set(manifest["active"])
+        old_digests = self.managed_pdf_route_digests(committed["active"])
+        next_digests = self.managed_pdf_route_digests(manifest["active"])
+        retargeted = sorted(route for route in old_routes & next_routes
+                            if old_digests[route] != next_digests[route])
+        require(not retargeted,
+                "managed PDF route cannot be retargeted to different bytes: " + ", ".join(retargeted))
         retired = set(committed["retired"])
         resurrected = retired & next_routes
         require(not resurrected,
@@ -1178,28 +1242,28 @@ class PublicationSession:
         if redirects is not None:
             preparation["redirects"] = redirects
         try:
-            write_json(self.pending, operation)
-            write_json(self.preparation, preparation)
             if managed_pdf:
                 state = self.managed_pdf_state_value()
                 require(state is not None and state["intent"] is None,
                         "another managed PDF activation intent is unresolved")
+                previous_proof = self.current_release_proof(self.previous_current)
                 state["intent"] = {"op": operation,
-                    "old": self.previous_current["target"] if self.previous_current else None,
-                    "new": "releases/" + operation["releaseId"],
+                    "old": previous_proof,
+                    "new": operation["releaseId"],
                     "nextActive": managed_pdf["active"], "nextRetired": managed_pdf["retired"],
                     "quarantine": ".managed-pdf-quarantine/" + uuid.uuid4().hex}
                 self.write_managed_pdf_state(state)
+            write_json(self.pending, operation)
+            write_json(self.preparation, preparation)
         except BaseException:
-            try:
+            if os.path.lexists(self.pending) or os.path.lexists(self.preparation):
+                self.clear_pending()
+            if managed_pdf:
                 state = self.managed_pdf_state_value()
                 if state and state["intent"] and state["intent"]["op"] == operation:
-                    state["intent"] = None
-                    self.write_managed_pdf_state(state)
-                if os.path.lexists(self.pending):
-                    self.clear_pending()
-            finally:
-                if managed_pdf:
+                    self.restore_managed_pdf_intent(operation)
+                    self.finish_managed_pdf_cancellation(operation)
+                else:
                     self.remove_pending_seal(operation["releaseId"])
             raise
         self.prepared = operation
@@ -1209,8 +1273,10 @@ class PublicationSession:
                 self.nginx_command()
             except (Refusal, OSError, ValueError):
                 # Do not discard either journal if restoration itself refuses/fails.
+                self.restore_managed_pdf_intent(self.prepared)
                 self.replace_redirects(preparation, "old")
                 self.clear_pending()
+                self.finish_managed_pdf_cancellation(self.prepared)
                 self.prepared = None
                 raise
 
@@ -1242,8 +1308,8 @@ class PublicationSession:
             require(managed_pdf_manifest(pending_seal) is not None,
                     "validated managed PDF seal has no manifest")
             release = self.release(self.prepared["releaseId"])
-            current = self.current_identity()
-            if current is not None and current["target"] == intent["new"]:
+            current = self.current_release_proof()
+            if current is not None and current["releaseId"] == intent["new"] and current == intent["old"]:
                 require(tree_digest(release) == self.prepared["treeDigest"],
                         "current managed PDF release changed during final validation")
                 self.remove_pending_seal(self.prepared["releaseId"])
@@ -1283,9 +1349,12 @@ class PublicationSession:
     def cancel(self, command):
         require(self.prepared and command.get("operation") == self.prepared, "publication operation was not prepared")
         require(self.prepared_operation(self.prepared["publicationId"]) == self.prepared, "pending operation changed")
-        self.cancel_managed_pdf_intent(self.prepared)
-        self.replace_redirects(self.read_preparation(self.prepared), "old")
+        operation = self.prepared
+        preparation = self.read_preparation(operation)
+        self.restore_managed_pdf_intent(operation)
+        self.replace_redirects(preparation, "old")
         self.clear_pending()
+        self.finish_managed_pdf_cancellation(operation)
         self.prepared = None
 
     def recover(self):
@@ -1293,17 +1362,20 @@ class PublicationSession:
         if not os.path.lexists(self.pending):
             return None
         operation = self.read_pending()
+        state = self.managed_pdf_state_value()
+        intent = state["intent"] if state else None
+        if intent is not None and intent["op"] == operation:
+            current = self.current_release_proof()
+            if current == intent["old"]:
+                return {"operation": operation, "prepared": True}
+            if current is None or current["releaseId"] != intent["new"]:
+                raise Refusal("current release matches neither side of the managed PDF intent")
+            self.active_is(operation)
+            return {"operation": operation, "prepared": False}
         preparation = self.read_preparation(operation)
         if preparation and preparation["phase"] == "prepared":
             self.prepared_operation(operation["publicationId"])
             return {"operation": operation, "prepared": True}
-        state = self.managed_pdf_state_value()
-        intent = state["intent"] if state else None
-        if intent is not None and intent["op"] == operation:
-            current = self.current_identity()
-            if (current is None and intent["old"] is None) or (current is not None and current["target"] == intent["old"]):
-                self.verify_managed_pdf_intent_seal(intent)
-                return {"operation": operation, "prepared": True}
         self.active_is(operation)
         self.verify_release(operation, prefer_sealed=True)
         return {"operation": operation, "prepared": False}
@@ -1311,9 +1383,11 @@ class PublicationSession:
     def cancel_recovery(self, command):
         operation = self.operation(command.get("operation"))
         require(self.prepared_operation(operation["publicationId"]) == operation, "pending operation changed")
-        self.cancel_managed_pdf_intent(operation)
-        self.replace_redirects(self.read_preparation(operation), "old")
+        preparation = self.read_preparation(operation)
+        self.restore_managed_pdf_intent(operation)
+        self.replace_redirects(preparation, "old")
         self.clear_pending()
+        self.finish_managed_pdf_cancellation(operation)
 
     def complete_recovery(self, command):
         self.reconcile_managed_pdf_state()

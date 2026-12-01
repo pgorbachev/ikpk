@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { fork, spawnSync } from 'node:child_process';
 import {
   chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
-  rmSync, symlinkSync, unlinkSync, writeFileSync, cpSync,
+  rmSync, symlinkSync, unlinkSync, writeFileSync, cpSync, renameSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
@@ -45,12 +45,13 @@ function completeJsonLines(contents) {
 
 function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, nonPdf = false,
   duplicateManifestKey = false, body = `${name} charter`, path = 'docs/charter.pdf',
-  alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf' } = {}) {
+  alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf',
+  offerBody = 'shared signed offer' } = {}) {
   const sourceDir = join(root, `managed-${name}`);
   mkdirSync(sourceDir, { recursive: true });
   writeFileSync(join(sourceDir, 'index.html'), `<a href="/uploads/signed-offer.pdf">Offer</a>`);
   const pdfBytes = nonPdf ? Buffer.from(`${body} is not a PDF\n`) : Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`);
-  const offerBytes = Buffer.from(`%PDF-1.7\nSigned offer ${name}\n%%EOF\n`);
+  const offerBytes = Buffer.from(`%PDF-1.7\n${offerBody}\n%%EOF\n`);
   if (pdf) {
     mkdirSync(dirname(join(sourceDir, path)), { recursive: true });
     writeFileSync(join(sourceDir, path), pdfBytes);
@@ -167,6 +168,167 @@ test('confirmed rollback refuses a prior generation whose managed PDF routes wer
   });
   assert.equal(f.active(), operationB.releaseId, 'incompatible rollback must preserve the newer generation');
   assert.match(rollbackError?.message ?? '', /retired|incompatib|managed|document|route/i);
+});
+
+test('managed PDF admission refuses changing bytes under a retained URL', options, async (t) => {
+  const f = setup(t);
+  const sourceA = managedSource(f.root, 'retarget-a', { path: 'docs/charter-a.pdf' });
+  const sourceB = managedSource(f.root, 'retarget-b', {
+    path: 'docs/charter-b.pdf', offerBody: 'replacement signed offer bytes',
+  });
+  const operationA = managedOperation(f, sourceA, 'retarget-release-a', 'managed-retarget-a');
+  const operationB = managedOperation(f, sourceB, 'retarget-release-b', 'managed-retarget-b');
+  let admissionError;
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationA.releaseId, sourceDir: sourceA, expectedDigest: operationA.treeDigest });
+    await session.activate({ releaseId: operationA.releaseId, operation: operationA, recordIndex: async () => {} });
+    await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
+    try { await session.activate({ releaseId: operationB.releaseId, operation: operationB, recordIndex: async () => {} }); }
+    catch (error) { admissionError = error; }
+  });
+  assert.equal(f.active(), operationA.releaseId, 'retargeting a retained offer URL must leave A active');
+  assert.match(admissionError?.message ?? '', /retarget|different bytes/i);
+});
+
+test('managed PDF admission refuses a managed current whose retirement history is missing', options, async (t) => {
+  const f = setup(t);
+  const sourceA = managedSource(f.root, 'missing-history-a', { path: 'docs/history-a.pdf' });
+  const sourceB = managedSource(f.root, 'missing-history-b', { path: 'docs/history-b.pdf' });
+  const operationA = managedOperation(f, sourceA, 'history-release-a', 'managed-history-a');
+  const operationB = managedOperation(f, sourceB, 'history-release-b', 'managed-history-b');
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationA.releaseId, sourceDir: sourceA, expectedDigest: operationA.treeDigest });
+    await session.activate({ releaseId: operationA.releaseId, operation: operationA, recordIndex: async () => {} });
+  });
+  unlinkSync(join(f.root, '.managed-pdf-state.json'));
+  let admissionError;
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operationB.releaseId, sourceDir: sourceB, expectedDigest: operationB.treeDigest });
+    try { await session.activate({ releaseId: operationB.releaseId, operation: operationB, recordIndex: async () => {} }); }
+    catch (error) { admissionError = error; }
+  });
+  assert.equal(f.active(), operationA.releaseId);
+  assert.match(admissionError?.message ?? '', /history.*missing|state.*restore/i);
+});
+
+test('managed PDF admission accepts a direct absolute current target', options, async (t) => {
+  const f = setup(t);
+  unlinkSync(join(f.root, 'current'));
+  symlinkSync(f.old, join(f.root, 'current'));
+  const source = managedSource(f.root, 'absolute-current', { path: 'docs/absolute-current.pdf' });
+  const operation = managedOperation(f, source, 'absolute-current-release', 'managed-absolute-current');
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} });
+  });
+  assert.equal(f.active(), operation.releaseId);
+});
+
+test('managed PDF intent keeps the raw current symlink identity as a compare-and-swap proof', options, async (t) => {
+  const f = setup(t);
+  unlinkSync(join(f.root, 'current'));
+  symlinkSync(f.old, join(f.root, 'current'));
+  const source = managedSource(f.root, 'absolute-current-cas', { path: 'docs/absolute-current-cas.pdf' });
+  const operation = managedOperation(f, source, 'absolute-current-cas-release', 'managed-absolute-current-cas');
+  let activationError;
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    try {
+      await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {},
+        beforeActivate: async () => {
+          unlinkSync(join(f.root, 'current'));
+          symlinkSync('releases/old', join(f.root, 'current'));
+        },
+      });
+    } catch (error) { activationError = error; }
+  });
+  assert.match(activationError?.message ?? '', /current.*changed|pointer.*proof/i);
+  assert.equal(f.active(), 'old', 'changing link spelling invalidates the prepared inode proof');
+  await assert.rejects(f.transport.recover({ recordIndex: async () => assert.fail('changed pointer cannot be indexed') }),
+    /current|release|managed PDF/i);
+  assert.equal(f.active(), 'old');
+  assert.equal(existsSync(f.pendingPath), true, 'ambiguous pointer identity stays recoverable only after operator repair');
+});
+
+test('managed PDF recovery uses the durable intent when the generic phase record is absent', options, async (t) => {
+  const f = setup(t);
+  const source = managedSource(f.root, 'intent-only', { path: 'docs/intent-only.pdf' });
+  const operation = managedOperation(f, source, 'intent-only-release', 'managed-intent-only');
+  await assert.rejects(f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {},
+      beforeActivate: async () => {
+        const state = JSON.parse(readFileSync(join(f.root, '.managed-pdf-state.json'), 'utf8'));
+        assert.equal(state.intent.op.publicationId, operation.publicationId);
+        unlinkSync(join(f.root, '.publication-preparation.json'));
+        const pid = f.connections().filter((entry) => entry.kind === 'connection').at(-1).pid;
+        process.kill(pid, 'SIGTERM');
+        for (let attempt = 0; attempt < 1000; attempt++) {
+          try { process.kill(pid, 0); }
+          catch (error) { if (error.code === 'ESRCH') return; throw error; }
+          await delay(5);
+        }
+        assert.fail('the injected SSH loss did not terminate its process');
+      },
+    });
+  }), /SSH|session|stream|closed/i);
+  assert.equal(f.active(), 'old');
+  assert.equal(existsSync(join(f.root, '.publication-pending.json')), true);
+  await f.transport.recover({ recordIndex: async () => assert.fail('uncommitted operation cannot be indexed') });
+  assert.equal(f.active(), 'old');
+  assert.equal(existsSync(join(f.root, '.publication-pending.json')), false);
+  const state = JSON.parse(readFileSync(join(f.root, '.managed-pdf-state.json'), 'utf8'));
+  assert.equal(state.intent, null);
+});
+
+test('interrupted managed cancellation completes without validating restored scratch bytes', options, async (t) => {
+  const f = setup(t);
+  const source = managedSource(f.root, 'cancel-retry', { path: 'docs/cancel-retry.pdf' });
+  const operation = managedOperation(f, source, 'cancel-retry-release', 'managed-cancel-retry');
+  await assert.rejects(f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {},
+      beforeActivate: async () => {
+        const pid = f.connections().filter((entry) => entry.kind === 'connection').at(-1).pid;
+        process.kill(pid, 'SIGTERM');
+        for (let attempt = 0; attempt < 1000; attempt++) {
+          try { process.kill(pid, 0); }
+          catch (error) { if (error.code === 'ESRCH') return; throw error; }
+          await delay(5);
+        }
+        assert.fail('the injected SSH loss did not terminate its process');
+      },
+    });
+  }), /SSH|session|stream|closed/i);
+
+  const statePath = join(f.root, '.managed-pdf-state.json');
+  const intent = JSON.parse(readFileSync(statePath, 'utf8')).intent;
+  const release = join(f.root, 'releases', operation.releaseId);
+  const quarantine = join(f.root, intent.quarantine);
+  mkdirSync(dirname(quarantine), { recursive: true, mode: 0o700 });
+  renameSync(release, quarantine);
+  renameSync(join(f.root, '.managed-pdf-sealed', `.pending-${operation.releaseId}`), release);
+  rmSync(release, { recursive: true, force: true });
+  renameSync(quarantine, release);
+  writeFileSync(join(release, 'docs/cancel-retry.pdf'), Buffer.from('%PDF-1.7\nmutated restored scratch\n%%EOF\n'));
+
+  await f.transport.recover({ recordIndex: async () => assert.fail('uncommitted operation cannot be indexed') });
+  assert.equal(f.active(), 'old');
+  assert.equal(existsSync(join(f.root, '.publication-pending.json')), false);
+  assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).intent, null);
+});
+
+test('managed PDF manifest retains an exact Cyrillic legacy alias', options, async (t) => {
+  const f = setup(t);
+  const alias = '/terms/Пользовательское_соглашение_и_политика_конфиденциальности.pdf';
+  const source = managedSource(f.root, 'cyrillic-alias', { path: 'docs/current-policy.pdf', alias });
+  const operation = managedOperation(f, source, 'cyrillic-alias-release', 'managed-cyrillic-alias');
+  await f.transport.withLock(async (session) => {
+    await session.stage({ releaseId: operation.releaseId, sourceDir: source, expectedDigest: operation.treeDigest });
+    await session.activate({ releaseId: operation.releaseId, operation, recordIndex: async () => {} });
+  });
+  const manifest = JSON.parse(readFileSync(join(f.root, 'current', '.ikpk-managed-pdfs.json'), 'utf8'));
+  assert.equal(manifest.active[0].aliases[0], alias);
 });
 
 test('managed PDF activation serves the accepted bytes after the staged candidate changes during final validation', options, async (t) => {
