@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
-import { auditMigration, readOrganizationDocumentGrant, validOrganizationCoreConfiguration } from '../scripts/audit-data-migration.mjs';
+import {
+  auditMigration, deriveBookSellerNormalization, organizationSeedRowChangeAllowed,
+  readOrganizationDocumentGrant, validOrganizationCoreConfiguration,
+} from '../scripts/audit-data-migration.mjs';
 
 const require = createRequire(new URL('../package.json', import.meta.url));
 const Database = require('better-sqlite3');
@@ -213,6 +216,46 @@ test('preservation audit distinguishes adjacent 64-bit SQLite integers exactly',
   const report = auditMigration({ sourceDbPath, candidateDbPath, plan, receipt: boundReceipt(sourceDbPath, candidateDbPath, plan) });
   assert.equal(report.passed, false);
   assert.ok(report.differences.some(({ table, kind }) => table === 'identifiers' && ['row-content', 'row-added', 'row-removed'].includes(kind)));
+});
+
+test('organization seed row reconciliation is scoped to audited page, SEO, and relation identities', () => {
+  const transform = { postimage: {
+    pageIds: new Set(['7']), sourcePageIds: new Set(['6']),
+    seoIds: new Set(['17']), sourceSeoIds: new Set(['16']),
+    pageLinkIds: new Set(['27']), sourcePageLinkIds: new Set(['26']),
+  } };
+  const key = id => [{ integer: String(id) }];
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), null, { id: 7 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(6), { id: 6 }, null, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['body', 'updated_at'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(17), null, { id: 17 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(16), { id: 16 }, null, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(27), null, { id: 27 }, ['id'], transform), true);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(26), { id: 26 }, null, ['id'], transform), true);
+
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(99), null, { id: 99 }, ['id'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages', key(7), { id: 7 }, { id: 7 }, ['seller_inn'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('components_shared_seos', key(99), null, { id: 99 }, ['id'], transform), false);
+  assert.equal(organizationSeedRowChangeAllowed('pages_cmps', key(99), null, { id: 99 }, ['id'], transform), false);
+});
+
+test('book seller ledger expectation keeps canonical row IDs and the admitted manifest binding', () => {
+  const path = join(directory, 'book-seller-result-identities.db');
+  const db = new Database(path);
+  db.exec(`CREATE TABLE pages (id INTEGER PRIMARY KEY, document_id TEXT, slug TEXT, legacy_id TEXT, body TEXT,
+    seller_name TEXT, seller_inn TEXT, seller_ogrnip TEXT, published_at INTEGER);
+    INSERT INTO pages VALUES (11, 'books-doc', 'knigi-i-uchebnye-materialy', 'knigi-i-uchebnye-materialy', 'Books', 'ИП Тучанфа В.А.', NULL, NULL, NULL);
+    INSERT INTO pages VALUES (12, 'books-doc', 'knigi-i-uchebnye-materialy', 'knigi-i-uchebnye-materialy', 'Books', 'ИП Тучанфа В.А.', NULL, NULL, 1);`);
+  db.defaultSafeIntegers(true);
+  const binding = { operationId: 'seed-operation', seedSha256: 'a'.repeat(64) };
+  const derived = deriveBookSellerNormalization(db, {
+    operationId: binding.operationId, organizationSeed: { effects: { seedSha256: 'b'.repeat(64) } },
+  }, binding, false, null);
+  db.close();
+  assert.equal(derived.result.organizationSeed.manifestSha256, binding.seedSha256);
+  assert.equal(derived.result.organizationSeed.seedSha256, 'b'.repeat(64));
+  assert.equal(typeof derived.result.bookPages[0].id, 'string');
+  assert.equal(derived.result.bookPages[0].id, '11');
 });
 
 test('preservation audit notices CHECK, partial-index predicate, and trigger changes', () => {

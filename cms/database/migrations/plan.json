@@ -651,7 +651,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "2a590f29243abe66695c8d7094596e89f20022355d03a63e71f3fe131b88b227"
+        "sha256": "465363fbb4ca18fe8d0e102c5090face49b209189e5099d0394dd0d5af4ce700"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -683,7 +683,7 @@
       },
       {
         "path": "scripts/audit-schema-snapshot.mjs",
-        "sha256": "9ba350dc8f8105060a678eafb88eabea1e2ceff410f291064ecd421553c9ac1e"
+        "sha256": "636b118a218fea628ef907b11e84c0b28b32a8f1c36da0f7832182edb1681da8"
       },
       {
         "path": "scripts/audit-seminar-migration-composition.mjs",
