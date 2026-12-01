@@ -40,6 +40,7 @@ export default function SiteDocuments() {
     try {
       await client.post('/admin/site-documents', { name, purpose, confirmPurpose: purpose === 'general' ? undefined : true });
       setName('');
+      setPurpose('general');
       await load();
     } catch (cause: unknown) {
       const apiError = cause as ApiError;
@@ -89,7 +90,9 @@ export default function SiteDocuments() {
           <TextInput label="Название" name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={busy} />
           <label htmlFor="site-document-purpose">Назначение</label>
           <select id="site-document-purpose" value={purpose} onChange={event => setPurpose(event.currentTarget.value)} disabled={busy}>
-            {Object.entries(purposeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {Object.entries(purposeLabels)
+              .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value))
+              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           <Button type="submit" disabled={busy || !name.trim()}>Создать карточку</Button>
         </Flex>

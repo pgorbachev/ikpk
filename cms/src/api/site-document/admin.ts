@@ -105,10 +105,16 @@ export function registerSiteDocumentsAdmin(strapi: any) {
         || (body.confirmPurpose !== undefined && body.confirmPurpose !== true)) {
       return ctx.badRequest('Укажите название, назначение документа и подтверждение для подписанного или неподписанного предложения.');
     }
-    const created = await strapi.db.query(DOCUMENT_UID).create({ data: {
-      name: body.name.trim(), purpose: body.purpose,
-      description: typeof body.description === 'string' ? body.description.trim() : null,
-    } });
+    const created = await withMutationLock<Row | null>('site-document-publication', () => strapi.db.transaction(async () => {
+      if (body.purpose !== 'general' && await strapi.db.query(DOCUMENT_UID).findOne({
+        where: { purpose: body.purpose }, select: ['id'],
+      })) return null;
+      return strapi.db.query(DOCUMENT_UID).create({ data: {
+        name: body.name.trim(), purpose: body.purpose,
+        description: typeof body.description === 'string' ? body.description.trim() : null,
+      } });
+    }));
+    if (!created) return ctx.conflict('Карточка оферты уже существует. Загрузите новую версию в неё.');
     ctx.status = 201;
     ctx.body = { document: documentPayload({ ...created, versions: [], active_version: null }) };
   });
@@ -186,13 +192,24 @@ export function registerSiteDocumentsAdmin(strapi: any) {
       if (activeVersion && version.version_number < activeVersion.version_number) {
         return { ok: false as const, status: 'badRequest' as const, message: 'Нельзя повторно опубликовать предыдущую версию документа.' };
       }
-      if (document.purpose === 'payment_offer_signed' || document.purpose === 'organization_offer_unsigned') {
-        const otherPurpose = document.purpose === 'payment_offer_signed' ? 'organization_offer_unsigned' : 'payment_offer_signed';
-        const counterparts = await strapi.db.query(DOCUMENT_UID).findMany({
-          where: { purpose: otherPurpose }, populate: ['active_version'],
+      if (document.purpose === 'payment_offer_signed') {
+        const peers = await strapi.db.query(DOCUMENT_UID).findMany({
+          where: { id: { $ne: document.id } }, populate: ['active_version'],
         });
-        if (counterparts.some((other: Row) => other.active_version?.sha256 === version.sha256)) {
-          return { ok: false as const, status: 'badRequest' as const, message: 'Подписанная и неподписанная версии не могут содержать одинаковые файлы.' };
+        if (peers.some((peer: Row) => peer.purpose === 'payment_offer_signed' && peer.active_version)) {
+          return { ok: false as const, status: 'conflict' as const, message: 'Уже есть действующая оферта для оплаты. Загрузите версию в её карточку.' };
+        }
+        if (peers.some((peer: Row) => peer.active_version?.sha256 === version.sha256)) {
+          return { ok: false as const, status: 'badRequest' as const, message: 'Этот PDF уже опубликован как другой документ.' };
+        }
+      } else {
+        const signedVersions = await strapi.db.query(VERSION_UID).findMany({
+          where: { sha256: version.sha256, document: { purpose: 'payment_offer_signed' } },
+          select: ['version_number'], populate: { document: { populate: ['active_version'] } },
+        });
+        if (signedVersions.some((signed: Row) => signed.document?.active_version
+          && signed.version_number <= signed.document.active_version.version_number)) {
+          return { ok: false as const, status: 'badRequest' as const, message: 'PDF подписанной оферты можно использовать только в форме оплаты.' };
         }
       }
       const updated = await strapi.db.query(DOCUMENT_UID).update({ where: { id: document.id }, data: { active_version: version.id } });
