@@ -2351,6 +2351,62 @@ def _capture_media(config: dict[str, Any], destination: Path) -> list[dict[str, 
     return inventory
 
 
+MANAGED_PDF_BACKUP_STATE = ".managed-pdf-state.json"
+
+
+def _capture_backup_managed_pdf_state(config: dict[str, Any], destination: Path) -> Optional[str]:
+    if not {"staticReleaseRoot", "currentStatic"}.issubset(config):
+        return None
+    current = Path(config["currentStatic"])
+    state_path = Path(config["staticReleaseRoot"]).parent / MANAGED_PDF_BACKUP_STATE
+    if not os.path.lexists(current) and not os.path.lexists(state_path):
+        return None
+    session = _static_main_managed_pdf_session(config)
+    publisher = _PUBLICATION_REMOTE_MODULE
+    try:
+        state = session.managed_pdf_state_value()
+        release = _current_target(current) if os.path.lexists(current) else None
+        manifest = session.managed_pdf_manifest(str(release)) if release is not None else None
+        if state is None:
+            if manifest is not None:
+                raise HostFailure("managed PDF backup history is missing for the active release")
+            return None
+        if state["intent"] is not None:
+            raise HostFailure("managed PDF backup has an unfinished activation")
+        committed = state["committed"]
+        if committed["generation"] > 0:
+            if (manifest is None or session.current_release_path() != str(release)
+                    or publisher.tree_digest(str(release)) != committed["digest"]
+                    or manifest["active"] != committed["active"]
+                    or any(os.path.lexists(release / route.lstrip("/")) for route in committed["retired"])):
+                raise HostFailure("managed PDF backup history does not match the active release")
+        elif manifest is not None:
+            raise HostFailure("managed PDF backup has no committed history for the active release")
+        raw = _cohort_file(state_path, maximum=publisher.MAX_MANAGED_PDF_STATE_BYTES)
+        if json.loads(raw) != state:
+            raise HostFailure("managed PDF backup history changed during capture")
+        _save_bytes(destination / MANAGED_PDF_BACKUP_STATE, raw)
+        return sha256_file_bytes(raw)
+    except (OSError, ValueError, publisher.Refusal) as error:
+        raise HostFailure(f"managed PDF backup history could not be captured: {error}") from error
+
+
+def _verify_backup_managed_pdf_state(directory: Path, manifest: dict[str, Any]) -> None:
+    path = directory / MANAGED_PDF_BACKUP_STATE
+    digest = manifest.get("managedPdfStateSha256")
+    if "managedPdfStateSha256" not in manifest and not os.path.lexists(path):
+        return
+    failure = "managed PDF backup history differs from its manifest digest"
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise HostFailure(failure)
+    try:
+        raw = _cohort_file(path, maximum=4 * 1024 * 1024)
+    except (OSError, HostFailure) as error:
+        raise HostFailure(failure) from error
+    if sha256_file_bytes(raw) != digest:
+        raise HostFailure(failure)
+
+
 def _backup(config: dict[str, Any], operation_id: str) -> dict[str, Any]:
     import sqlite3
     live = Path(config["cmsDatabase"]).resolve(strict=True)
@@ -2398,6 +2454,9 @@ def _backup(config: dict[str, Any], operation_id: str) -> dict[str, Any]:
     private_documents = _capture_private_documents(config, database_copy, backup_dir)
     if private_documents:
         manifest["privateDocuments"] = private_documents
+    managed_state_digest = _capture_backup_managed_pdf_state(config, backup_dir)
+    if managed_state_digest is not None:
+        manifest["managedPdfStateSha256"] = managed_state_digest
     if config.get("profile") == "production-paired":
         prior = _current_historical_manifest(config)
         if prior is not None:
@@ -7605,6 +7664,8 @@ def _backup_manifest(config: dict[str, Any], operation_id: str, directory: Optio
         except (OSError, ValueError) as error:
             raise HostFailure("server backup manifest is unavailable for off-host verification") from error
         expected_archive_sha = host_manifest.get("archiveSha256")
+        if host_manifest.get("managedPdfStateSha256") != manifest.get("managedPdfStateSha256"):
+            raise HostFailure("managed PDF backup history does not match the server manifest digest")
     else:
         expected_archive_sha = manifest.get("archiveSha256")
     if manifest.get("operationId") != operation_id or not SHA256_RE.fullmatch(expected_archive_sha or ""):
@@ -7613,6 +7674,7 @@ def _backup_manifest(config: dict[str, Any], operation_id: str, directory: Optio
         raise HostFailure("server backup archive changed after capture")
     if (directory / "database.sqlite").exists() or "privateDocuments" in manifest:
         _verify_private_pdf_backup(directory, manifest)
+    _verify_backup_managed_pdf_state(directory, manifest)
     return {**manifest, "archiveSha256": expected_archive_sha}
 
 
@@ -7632,10 +7694,10 @@ def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: b
     if operation_dir.is_symlink() or not operation_dir.is_dir():
         raise HostFailure("operation backup directory is unavailable for verified recovery import")
     destination = operation_dir / "offhost-backup"
-    if destination.exists():
-        archive = destination / "backup.tar"
-        if destination.is_symlink() or not archive.is_file() or sha256_file(archive) != expected_sha256:
+    if os.path.lexists(destination):
+        if destination.is_symlink() or not (destination / "backup.tar").is_file():
             raise HostFailure("existing off-host recovery import belongs to different bytes")
+        _backup_manifest(config, operation_id, destination)
         return destination
     temporary = operation_dir / f".offhost-backup.new-{os.getpid()}"
     temporary.mkdir(mode=0o700)
@@ -7673,6 +7735,9 @@ def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: b
         if sha256_file(temporary / "media-manifest.json") != manifest.get("mediaManifestSha256"):
             raise HostFailure("off-host media manifest bytes do not match the operation backup manifest")
         _verify_private_pdf_backup(temporary, manifest)
+        if server_manifest.get("managedPdfStateSha256") != manifest.get("managedPdfStateSha256"):
+            raise HostFailure("managed PDF backup history does not match the server manifest digest")
+        _verify_backup_managed_pdf_state(temporary, manifest)
         registry = temporary / "historical-registry.json"
         registry_digest = manifest.get("historicalRegistrySha256")
         if registry_digest is not None or os.path.lexists(registry):

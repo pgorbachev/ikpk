@@ -1051,6 +1051,9 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
                 name = path.as_posix()
                 if name in files or name in directories:
                     raise Refusal("host backup contains duplicate paths")
+                if path.parts[:1] == (".managed-pdf-state.json",) and (
+                        len(path.parts) != 1 or not member.isfile() or member.size > 4 * 1024 * 1024):
+                    raise Refusal("host backup managed PDF history is not a bounded regular file")
                 if member.isdir():
                     directories.add(name)
                 else:
@@ -1078,6 +1081,11 @@ def verify_backup_tar(payload: bytes, expected_sha256: str) -> None:
     if (registry is not None or registry_sha is not None) and (
             registry is None or hashlib.sha256(registry).hexdigest() != registry_sha):
         raise Refusal("host backup historical registry differs from the captured manifest")
+    managed_pdf_state = files.get(".managed-pdf-state.json")
+    managed_pdf_digest = manifest.get("managedPdfStateSha256")
+    if (managed_pdf_state is not None or "managedPdfStateSha256" in manifest) and (
+            managed_pdf_state is None or hashlib.sha256(managed_pdf_state).hexdigest() != managed_pdf_digest):
+        raise Refusal("host backup managed PDF history differs from its manifest digest")
     for item in media:
         if not isinstance(item, dict) or not isinstance(item.get("file"), str):
             raise Refusal("host backup media inventory is malformed")
