@@ -1,3 +1,4 @@
+import { checkBookSellerDetails } from '../../../cms/src/lib/book-seller.ts';
 import { siteContactPhones } from './site-contact-phones';
 import { resolveSeminar } from './seminar-identity';
 import { existsSync, readFileSync } from 'node:fs';
@@ -608,17 +609,10 @@ export function validateSellerRecords(records: readonly Partial<StaticPage>[]): 
   const managedRecords = records.filter((page) => SELLER_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(page, field)));
   if (managedRecords.length === 0) return undefined;
   const details = managedRecords.map((page) => {
-    const name = page.seller_name?.trim();
-    const inn = page.seller_inn?.trim() ?? '';
-    const ogrnip = page.seller_ogrnip?.trim() ?? '';
-    if (!name || (!inn && !ogrnip)) {
-      if (name && !inn && !ogrnip) return { seller_name: name, seller_inn: '', seller_ogrnip: '' };
-      throw new Error('Реквизиты продавца должны содержать название; ИНН и ОГРНИП задаются вместе.');
-    }
-    if (!/^\d{10}(?:\d{2})?$/.test(inn) || !/^\d{15}$/.test(ogrnip)) {
-      throw new Error('Реквизиты продавца должны содержать ИНН из 10 или 12 цифр и ОГРНИП из 15 цифр.');
-    }
-    return { seller_name: name, seller_inn: inn, seller_ogrnip: ogrnip };
+    const error = checkBookSellerDetails(page.seller_name, page.seller_inn, page.seller_ogrnip);
+    if (error) throw new Error(error);
+    return { seller_name: page.seller_name!.trim(), seller_inn: page.seller_inn?.trim() ?? '',
+      seller_ogrnip: page.seller_ogrnip?.trim() ?? '' };
   });
   if (details.some((item) => item.seller_name !== details[0].seller_name || item.seller_inn !== details[0].seller_inn || item.seller_ogrnip !== details[0].seller_ogrnip)) {
     throw new Error('Реквизиты продавца на страницах книг и сотрудничества различаются.');

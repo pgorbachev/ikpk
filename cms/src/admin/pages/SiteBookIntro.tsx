@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, Field, Flex, Textarea, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
+import { checkBookSellerDetails } from '../../lib/book-seller';
 
 type Seller = { name: string; inn: string; ogrnip: string };
 type BookView = { draft: string; published: string; draftSeller: Seller; publishedSeller: Seller; revision: string };
@@ -14,6 +15,10 @@ export default function SiteBookIntro() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  const sellerChanged = view !== undefined && (seller.name !== view.draftSeller.name ||
+    seller.inn !== view.draftSeller.inn || seller.ogrnip !== view.draftSeller.ogrnip);
+  const sellerError = sellerChanged ? checkBookSellerDetails(seller.name, seller.inn, seller.ogrnip) : null;
+
   function show(data: BookView) { setView(data); setValue(data.draft); setSeller(data.draftSeller); }
   async function load() {
     setBusy(true); setError(''); setMessage('');
@@ -24,10 +29,7 @@ export default function SiteBookIntro() {
   useEffect(() => { void load(); }, []);
 
   async function write(publish: boolean) {
-    if (!view || busy || value === '') return;
-    const sellerChanged = Object.keys(seller).some((key) => seller[key as keyof Seller] !== view.draftSeller[key as keyof Seller]);
-    const sellerComplete = Object.values(seller).every((part) => part.trim() !== '');
-    if (sellerChanged && !sellerComplete) return;
+    if (!view || busy || value === '' || sellerError) return;
     setBusy(true); setError(''); setMessage('');
     try {
       const options = { headers: { 'If-Match': `"${view.revision}"` } };
@@ -37,7 +39,10 @@ export default function SiteBookIntro() {
         : await client.put<BookView>('/admin/site-books/draft', payload, options);
       setView(response.data);
       setMessage(publish ? 'Текст опубликован в CMS. Чтобы применить его на сайте, нажмите «Обновить сайт».' : 'Черновик сохранён.');
-    } catch { setError('Не удалось сохранить: текст мог измениться. Загрузите актуальные значения и повторите правку.'); }
+    } catch (cause: unknown) {
+      const apiError = cause as { response?: { data?: { error?: { message?: string } } } };
+      setError(apiError.response?.data?.error?.message ?? 'Не удалось сохранить вводный текст и реквизиты.');
+    }
     finally { setBusy(false); }
   }
 
@@ -67,11 +72,10 @@ export default function SiteBookIntro() {
         <Textarea name="seller-ogrnip" maxLength={20} disabled={busy} value={seller.ogrnip} onChange={(event) => setSeller({ ...seller, ogrnip: event.target.value })} />
         <Field.Hint />
       </Field.Root>
-      {Object.values(seller).some((part) => part.trim() === '') && Object.keys(seller).some((key) => seller[key as keyof Seller] !== view.draftSeller[key as keyof Seller]) &&
-        <Typography textColor="danger600">Заполните все три реквизита, чтобы сохранить их.</Typography>}
+      {sellerError && <Typography textColor="danger600">{sellerError}</Typography>}
       <Flex gap={3} wrap="wrap">
-        <Button variant="secondary" onClick={() => write(false)} disabled={busy || !value.trim() || (value === view.draft && seller.name === view.draftSeller.name && seller.inn === view.draftSeller.inn && seller.ogrnip === view.draftSeller.ogrnip) || (Object.values(seller).some((part) => !part.trim()) && Object.keys(seller).some((key) => seller[key as keyof Seller] !== view.draftSeller[key as keyof Seller]))}>Сохранить черновик</Button>
-        <Button onClick={() => write(true)} disabled={busy || !value.trim() || (value === view.published && seller.name === view.publishedSeller.name && seller.inn === view.publishedSeller.inn && seller.ogrnip === view.publishedSeller.ogrnip) || (Object.values(seller).some((part) => !part.trim()) && Object.keys(seller).some((key) => seller[key as keyof Seller] !== view.draftSeller[key as keyof Seller]))}>Опубликовать</Button>
+        <Button variant="secondary" onClick={() => write(false)} disabled={busy || !value.trim() || (value === view.draft && seller.name === view.draftSeller.name && seller.inn === view.draftSeller.inn && seller.ogrnip === view.draftSeller.ogrnip) || Boolean(sellerError)}>Сохранить черновик</Button>
+        <Button onClick={() => write(true)} disabled={busy || !value.trim() || (value === view.published && seller.name === view.publishedSeller.name && seller.inn === view.publishedSeller.inn && seller.ogrnip === view.publishedSeller.ogrnip) || Boolean(sellerError)}>Опубликовать</Button>
       </Flex>
     </>}
     {message && <Typography role="status">{message}</Typography>}

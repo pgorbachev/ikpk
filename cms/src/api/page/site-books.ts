@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { BOOK_PAGE_SLUG, checkBookIntroduction } from '../../lib/book-seller';
+import { BOOK_PAGE_SLUG, checkBookIntroduction, checkBookSellerDetails } from '../../lib/book-seller';
 
 type PageRow = {
   id: number;
@@ -98,9 +98,9 @@ export function registerSiteBooks(strapi) {
         if (error) return ctx.badRequest(error);
         const sellerFields = ['seller_name', 'seller_inn', 'seller_ogrnip'];
         if (action !== 'read' && sellerFields.some(owns)) {
-          if (sellerFields.some((field) => typeof body[field] !== 'string' || !body[field].trim())) {
-            return ctx.badRequest('Заполните имя продавца, ИНН и ОГРНИП.');
-          }
+          if (!sellerFields.every(owns)) return ctx.badRequest('Передайте все три поля продавца.');
+          const sellerError = checkBookSellerDetails(body.seller_name, body.seller_inn, body.seller_ogrnip);
+          if (sellerError) return ctx.badRequest(sellerError);
         }
         try {
           await strapi.db.transaction(async ({ trx }) => {
@@ -129,6 +129,11 @@ export function registerSiteBooks(strapi) {
               for (const field of sellerFields) {
                 if (!owns(field) && draft[field] !== published[field]) changes[field] = draft[field];
               }
+            }
+            const next = { ...draft, ...changes };
+            if (action === 'publish' && sellerFields.some((field) => next[field] != null)) {
+              const sellerError = checkBookSellerDetails(next.seller_name, next.seller_inn, next.seller_ogrnip);
+              if (sellerError) return ctx.badRequest(sellerError);
             }
             const pending = action === 'publish'
               ? await hasOtherDraftChanges(strapi, draft, published, changes)

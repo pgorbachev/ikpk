@@ -1,4 +1,5 @@
 import { errors } from '@strapi/utils';
+import { BOOK_PAGE_SLUG, checkBookSellerDetails } from '../../lib/book-seller';
 import { isTrustedImport } from '../../seminar-management/rules.js';
 import { organizationPageValidationError } from './organization-page-validation';
 
@@ -89,6 +90,13 @@ export function registerOrganizationPageDocuments(strapi) {
     if (slug !== ORGANIZATION_SLUG) {
       if (Object.prototype.hasOwnProperty.call(data, ANCHOR_HISTORY)) {
         throw new ValidationError('Историю адресов разделов меняет только сервер.');
+      }
+      if (slug === BOOK_PAGE_SLUG) {
+        const seller = { ...current, ...data };
+        if ([seller.seller_name, seller.seller_inn, seller.seller_ogrnip].some((part) => part != null)) {
+          const error = checkBookSellerDetails(seller.seller_name, seller.seller_inn, seller.seller_ogrnip);
+          if (error) throw new ValidationError(error);
+        }
       }
       if (slug !== 'politika-konfidencialnosti') return next();
     }
