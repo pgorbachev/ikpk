@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { validPrivacyText } from '../fixtures/organization-privacy.mjs';
+
+const cmsRoot = path.join(import.meta.dirname, '../..');
+const require = createRequire(import.meta.url);
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-section-ux-'));
+const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
+let app, browser, base;
+const email = 'org-section-super-admin@example.invalid';
+const password = 'Organization-section-super-admin-password-2026';
+
+before(async () => {
+  if (!process.env.E2E_REUSE_ADMIN_BUILD) execFileSync(path.join(cmsRoot, 'node_modules/.bin/strapi'), ['build'], {
+    cwd: cmsRoot, stdio: 'inherit', env: { ...process.env, NODE_ENV: 'production', STRAPI_TELEMETRY_DISABLED: 'true' },
+  });
+  Object.assign(process.env, {
+    NODE_ENV: 'development', HOST: '127.0.0.1', PORT: '0', STRAPI_TELEMETRY_DISABLED: 'true',
+    APP_KEYS: 'org-section-one,org-section-two', ADMIN_JWT_SECRET: 'org-section-admin',
+    JWT_SECRET: 'org-section-jwt', API_TOKEN_SALT: 'org-section-api', TRANSFER_TOKEN_SALT: 'org-section-transfer',
+    ENCRYPTION_KEY: 'org-section-encryption', DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'db.sqlite'),
+  });
+  for (const key of ['CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'CMS_TOKEN', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
+  fs.mkdirSync(path.join(work, 'public/uploads'), { recursive: true });
+  app = require('@strapi/strapi').createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
+  app.dirs.static.public = path.join(work, 'public');
+  await app.load();
+  app.config.set('admin.autoOpen', false);
+  await app.listen();
+  base = `http://127.0.0.1:${app.server.httpServer.address().port}`;
+
+  const role = await app.service('admin::role').findOne({ code: 'strapi-super-admin' });
+  await app.service('admin::user').create({ email, password, firstname: 'Org', lastname: 'Editor', isActive: true, preferedLanguage: 'ru', roles: [role.id] });
+
+  const pages = app.documents('api::page.page');
+  await pages.create({ status: 'published', data: {
+    title: 'Сведения об организации', slug: organizationSlug, legacy_id: organizationSlug,
+    body: 'Вводный текст', seo: { seo_title: 'Сведения SEO', seo_description: 'Описание сведений' },
+    organization_sections: [
+      { anchor: 'about', title: 'Основные сведения', kind: 'basic', visible: true, body: '', details: [{ label: 'Адрес', value: 'Санкт-Петербург' }] },
+      { anchor: 'education', title: 'Образование', kind: 'education', visible: true, body: '', programs: [{ name: 'Психология', duration: '1 год', format: 'Очно' }] },
+    ],
+  } });
+  await pages.create({ status: 'published', data: {
+    title: 'Политика конфиденциальности', slug: 'politika-konfidencialnosti', legacy_id: 'politika-konfidencialnosti',
+    body: validPrivacyText, seo: { seo_title: 'Политика SEO', seo_description: 'Описание политики' },
+  } });
+
+  const { chromium } = createRequire(path.join(cmsRoot, '../web/package.json'))('playwright');
+  browser = await chromium.launch();
+}, { timeout: 360_000 });
+
+after(async () => {
+  await browser?.close();
+  await app?.destroy();
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
+async function login() {
+  const page = await browser.newPage({ locale: 'ru-RU', colorScheme: 'dark' });
+  page.setDefaultTimeout(10_000);
+  await page.goto(`${base}/admin/auth/login`);
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole('button', { name: /войти|login/i }).click();
+  await page.waitForURL(/\/admin(?!\/auth)/);
+  return page;
+}
+
+async function openOrganization(page) {
+  await page.goto(`${base}/admin/content-manager/collection-types/site-organization-pages`);
+  await page.getByRole('heading', { name: 'Сведения и политика' }).waitFor();
+  await choosePage(page, organizationSlug, 'Сведения об организации');
+  await page.getByText('Основные сведения', { exact: true }).first().waitFor();
+}
+
+async function choosePage(page, slug, label) {
+  const selector = page.getByRole('combobox', { name: 'Страница' });
+  if (await selector.evaluate((element) => element.tagName === 'SELECT')) {
+    await selector.selectOption(slug);
+    return;
+  }
+  await selector.click();
+  await page.getByRole('option', { name: label, exact: true }).click();
+}
+
+async function inputByValue(page, value) {
+  const inputs = page.locator('input');
+  const index = await inputs.evaluateAll((nodes, expected) => nodes.findIndex((node) => node.value === expected), value);
+  assert.notEqual(index, -1, `expected a text input with value ${value}`);
+  return inputs.nth(index);
+}
+
+async function inputCountByValue(page, value) {
+  return page.locator('input').evaluateAll((nodes, expected) => nodes.filter((node) => node.value === expected).length, value);
+}
+
+test('overview adds a new section and edits one section at a time while keeping the page draft', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await openOrganization(page);
+    await page.getByText('Основные сведения', { exact: true }).first().waitFor();
+    await page.getByText('Образование', { exact: true }).first().waitFor();
+
+    await page.getByRole('button', { name: 'Добавить раздел', exact: true }).click();
+    await page.getByRole('button', { name: 'К разделам', exact: true }).waitFor();
+    const newTitle = await inputByValue(page, 'Новый раздел');
+    await newTitle.waitFor();
+    assert.equal(await newTitle.inputValue(), 'Новый раздел');
+    assert.equal(await inputCountByValue(page, 'Новый раздел'), 1,
+      'the new section editor contains only the section being edited');
+    await newTitle.fill('Черновой новый раздел');
+    assert.equal(await inputCountByValue(page, 'Черновой новый раздел'), 1,
+      'the new section editor contains only the section being edited');
+    await page.getByRole('button', { name: 'К разделам', exact: true }).click();
+    await page.getByText('Черновой новый раздел', { exact: true }).first().waitFor();
+
+    await page.getByRole('button', { name: 'Редактировать', exact: true }).nth(0).click();
+    await page.getByRole('button', { name: 'К разделам', exact: true }).waitFor();
+    const title = await inputByValue(page, 'Основные сведения');
+    await title.waitFor();
+    assert.equal(await title.inputValue(), 'Основные сведения');
+    assert.equal(await inputCountByValue(page, 'Основные сведения'), 1,
+      'editing a section must not render other sections in this form');
+    assert.equal(await inputCountByValue(page, 'Образование'), 0,
+      'editing one section must not render another section title field');
+    await title.fill('Основные сведения — правка');
+    await page.getByRole('button', { name: 'К разделам', exact: true }).click();
+    await page.getByText('Основные сведения — правка', { exact: true }).first().waitFor();
+    await page.getByText('Образование', { exact: true }).first().waitFor();
+
+    await page.getByRole('button', { name: 'Редактировать', exact: true }).nth(1).click();
+    await page.getByRole('button', { name: 'К разделам', exact: true }).waitFor();
+    assert.equal(await (await inputByValue(page, 'Образование')).inputValue(), 'Образование');
+    assert.equal(await inputCountByValue(page, 'Основные сведения — правка'), 0,
+      'the second section editor must not include the first section title field');
+    await page.getByRole('button', { name: 'К разделам', exact: true }).click();
+    await page.getByText('Основные сведения — правка', { exact: true }).first().waitFor();
+    await page.getByText('Черновой новый раздел', { exact: true }).first().waitFor();
+  } finally { await page.close(); }
+});
+
+test('switching to policy confirms discarding edits, cancel keeps draft and publish is disabled', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await openOrganization(page);
+    await page.getByRole('button', { name: 'Редактировать', exact: true }).first().click({ timeout: 10_000 });
+    const title = await inputByValue(page, 'Основные сведения');
+    await title.waitFor();
+    await title.fill('Несохранённое название');
+
+    const publish = page.getByRole('button', { name: /опубликовать/i });
+    assert.equal(await publish.isDisabled(), true, 'publishing must stay disabled while the draft is dirty');
+
+    let confirmation = '';
+    page.once('dialog', async (dialog) => {
+      confirmation = dialog.message();
+      await dialog.dismiss();
+    });
+    await choosePage(page, 'politika-konfidencialnosti', 'Политика конфиденциальности');
+    assert.match(confirmation, /несохран|изменени|правк/i, 'switching pages asks before discarding unsaved edits');
+    const selector = page.getByRole('combobox', { name: 'Страница' });
+    const selected = await selector.evaluate((element) => element.tagName === 'SELECT' ? element.value : element.textContent);
+    assert.match(selected, /Сведения об организации/, 'cancel leaves the organization page selected');
+    assert.equal(await title.inputValue(), 'Несохранённое название', 'cancel leaves the section edit intact');
+  } finally { await page.close(); }
+});
+
+test('saving and publishing still use the organization page draft endpoints', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await openOrganization(page);
+    const title = await inputByValue(page, 'Сведения об организации');
+    await title.fill('Сведения: проверка API');
+
+    const saveRequest = page.waitForRequest((request) => request.url().endsWith(`/admin/organization-pages/${organizationSlug}/draft`) && request.method() === 'PUT');
+    const saveResponse = page.waitForResponse((response) => response.url().endsWith(`/admin/organization-pages/${organizationSlug}/draft`) && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: /сохранить черновик/i }).click();
+    const [request, response] = await Promise.all([saveRequest, saveResponse]);
+    const savedBody = await response.json();
+    assert.equal(response.status(), 200, JSON.stringify(savedBody));
+    const payload = request.postDataJSON();
+    assert.equal(payload.title, 'Сведения: проверка API');
+    assert.ok(Array.isArray(payload.sections));
+    assert.deepEqual(Object.keys(payload.sections[0]).sort(), ['anchor', 'bodyText', 'details', 'documentIds', 'id', 'kind', 'legacyAnchor', 'programs', 'title', 'visible'].sort());
+    assert.match(request.headers()['if-match'] ?? '', /^".+"$/);
+    const savedRevision = savedBody.page.revision;
+
+    page.once('dialog', (dialog) => dialog.accept());
+    const publishRequest = page.waitForRequest((candidate) => candidate.url().endsWith(`/admin/organization-pages/${organizationSlug}/publish`) && candidate.method() === 'POST');
+    const publishResponse = page.waitForResponse((candidate) => candidate.url().endsWith(`/admin/organization-pages/${organizationSlug}/publish`) && candidate.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Опубликовать запись CMS', exact: true }).click();
+    const [publishedRequest, publishedResponse] = await Promise.all([publishRequest, publishResponse]);
+    const publishedBody = await publishedResponse.json();
+    assert.equal(publishedResponse.status(), 200, JSON.stringify(publishedBody));
+    assert.deepEqual(publishedRequest.postDataJSON(), {});
+    assert.equal(publishedRequest.headers()['if-match'], `"${savedRevision}"`);
+  } finally { await page.close(); }
+});
