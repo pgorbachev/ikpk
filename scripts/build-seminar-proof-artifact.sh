@@ -30,7 +30,7 @@ for type in site-document site-document-version; do
   path="cms/src/api/$type/content-types/$type/schema.json"
   if git cat-file -e "HEAD:$path" 2>/dev/null; then required+=("$path"); fi
 done
-for optional in cms/src/lib/{book-seller,privacy-disclosures}.ts; do
+for optional in cms/src/lib/{book-seller,privacy-disclosures}.ts cms/src/api/page/organization-page-markdown.ts; do
   if git cat-file -e "HEAD:$optional" 2>/dev/null; then required+=("$optional"); fi
 done
 for path in "${required[@]}"; do

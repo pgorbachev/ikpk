@@ -1281,7 +1281,8 @@ def production_projector_node_version() -> str:
 
 
 OCCURRENCE_CLOCK_MODULE = "cms/src/seminar-management/occurrence-time.js"
-MANAGED_CONTENT_VALIDATORS = ("cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts")
+MANAGED_CONTENT_VALIDATORS = ("cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
+                              "cms/src/api/page/organization-page-markdown.ts")
 
 
 def production_projector_contract(projector_sha: str, schema_sha: str) -> str:

@@ -5127,6 +5127,7 @@ SEMINAR_PROOF_MANAGED_PDF_SCHEMAS = {f"cms/src/api/{name}/content-types/{name}/s
                                      for name in ("site-document", "site-document-version")}
 SEMINAR_PROOF_MANAGED_CONTENT = SEMINAR_PROOF_MANAGED_PDF_SCHEMAS | {
     "cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
+    "cms/src/api/page/organization-page-markdown.ts",
 }
 
 
