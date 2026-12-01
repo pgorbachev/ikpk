@@ -2375,13 +2375,14 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
           : originalExpected;
         const columns = candidate.prepare(`PRAGMA table_xinfo(${quote(table)})`).all();
         const actual = columns.map(({ name }) => name);
-        const pageSuccessorColumns = table === 'pages' ? [
-          ...(transforms.bookSeller ? BOOK_PAGE_SUCCESSOR_ADDITIONS.map(({ name }) => name) : []),
-          ...(transforms.organizationSeed ? ORGANIZATION_SEED_PAGE_COLUMNS.map(({ name }) => name) : []),
-        ].filter(name => candidateSchema.pages?.some(column => column.name === name)) : [];
-        const supportedSchemas = table === 'pages' && pageSuccessorColumns.length
-          ? [expected, [...new Set([...expected, ...pageSuccessorColumns])]]
-          : [expected];
+        const supportedSchemas = [expected];
+        if (table === 'pages') {
+          const successor = [...expected, ...BOOK_PAGE_SUCCESSOR_ADDITIONS.map(({ name }) => name)];
+          supportedSchemas.push(successor);
+          if (transforms.organizationSeed) {
+            supportedSchemas.push([...successor, ...ORGANIZATION_SEED_PAGE_COLUMNS.map(({ name }) => name)]);
+          }
+        }
         if (!supportedSchemas.some((schemaColumns) => exactColumnSet(actual, schemaColumns))
             || columns.some(({ hidden }) => Number(hidden) !== 0)) {
           differences.push({ table, kind: 'book-page-schema-mismatch', schemaSha256: sha(Buffer.from(json(actual))) });
