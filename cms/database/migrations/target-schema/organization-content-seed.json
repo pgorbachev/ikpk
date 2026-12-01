@@ -1,0 +1,1184 @@
+{
+  "version": 1,
+  "evidence": {
+    "sourceCommitSha": "b38ac36392b8b059ecbdcb3d6f134bd3a21aadec",
+    "sourceDdlSha256": "5a71f7b75f57447d1fc698d41e678952712a4af8853ae706178b671a695bf003",
+    "successorCommitSha": "c88ac9be67ccc9b9114f09b18924043e6d3b13e8",
+    "successorDdlSha256": "9215cd53ed9d3db09740a138ca65db5a90ec70d6f28d7025cf50726ea8d9c4e2"
+  },
+  "addedTables": [
+    "components_organization_detail_rows",
+    "components_organization_programs",
+    "components_organization_sections",
+    "components_organization_sections_cmps",
+    "components_organization_sections_documents_lnk",
+    "pages_privacy_previous_edition_lnk",
+    "site_document_versions",
+    "site_document_versions_document_lnk",
+    "site_documents",
+    "site_documents_active_version_lnk"
+  ],
+  "tables": {
+    "components_organization_detail_rows": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "label",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "value",
+          "type": "TEXT",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "phone_source",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "definitions": [
+        {
+          "type": "table",
+          "name": "components_organization_detail_rows",
+          "tbl_name": "components_organization_detail_rows",
+          "sql": "CREATE TABLE `components_organization_detail_rows` (`id` integer not null primary key autoincrement, `label` varchar(255) null, `value` text null, `phone_source` varchar(255) null)"
+        }
+      ]
+    },
+    "components_organization_programs": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "name",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "duration",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "format",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "definitions": [
+        {
+          "type": "table",
+          "name": "components_organization_programs",
+          "tbl_name": "components_organization_programs",
+          "sql": "CREATE TABLE `components_organization_programs` (`id` integer not null primary key autoincrement, `name` varchar(255) null, `duration` varchar(255) null, `format` varchar(255) null)"
+        }
+      ]
+    },
+    "components_organization_sections": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "anchor",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "legacy_anchor",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "title",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "visible",
+          "type": "boolean",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "kind",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "indexes": [],
+      "definitions": [
+        {
+          "type": "table",
+          "name": "components_organization_sections",
+          "tbl_name": "components_organization_sections",
+          "sql": "CREATE TABLE `components_organization_sections` (`id` integer not null primary key autoincrement, `anchor` varchar(255) null, `legacy_anchor` varchar(255) null, `title` varchar(255) null, `visible` boolean null, `kind` varchar(255) null, `body` text null)"
+        }
+      ]
+    },
+    "components_organization_sections_cmps": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "entity_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "cmp_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "component_type",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "field",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "order",
+          "type": "float",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "components_organization_sections",
+          "from": "entity_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "components_organization_sections",
+          "from": "entity_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "component_type"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "entity_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "field"
+          ]
+        },
+        {
+          "unique": 1,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "entity_id",
+            "cmp_id",
+            "field",
+            "component_type"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "components_organization_sections_component_type_idx",
+          "tbl_name": "components_organization_sections_cmps",
+          "sql": "CREATE INDEX `components_organization_sections_component_type_idx` on `components_organization_sections_cmps` (`component_type`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_entity_fk",
+          "tbl_name": "components_organization_sections_cmps",
+          "sql": "CREATE INDEX `components_organization_sections_entity_fk` on `components_organization_sections_cmps` (`entity_id`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_field_idx",
+          "tbl_name": "components_organization_sections_cmps",
+          "sql": "CREATE INDEX `components_organization_sections_field_idx` on `components_organization_sections_cmps` (`field`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_uq",
+          "tbl_name": "components_organization_sections_cmps",
+          "sql": "CREATE UNIQUE INDEX `components_organization_sections_uq` on `components_organization_sections_cmps` (`entity_id`, `cmp_id`, `field`, `component_type`)"
+        },
+        {
+          "type": "table",
+          "name": "components_organization_sections_cmps",
+          "tbl_name": "components_organization_sections_cmps",
+          "sql": "CREATE TABLE \"components_organization_sections_cmps\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `entity_id` integer NULL, `cmp_id` integer NULL, `component_type` varchar(255) NULL, `field` varchar(255) NULL, `order` float NULL, CONSTRAINT `components_organization_sections_entity_fk` FOREIGN KEY (`entity_id`) REFERENCES `components_organization_sections` (`id`) ON DELETE CASCADE, CONSTRAINT `components_organization_sections_entity_fk` FOREIGN KEY (`entity_id`) REFERENCES `components_organization_sections` (`id`) ON DELETE CASCADE)"
+        }
+      ]
+    },
+    "components_organization_sections_documents_lnk": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "section_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_ord",
+          "type": "float",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "components_organization_sections",
+          "from": "section_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "components_organization_sections",
+          "from": "section_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "section_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_ord"
+          ]
+        },
+        {
+          "unique": 1,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "section_id",
+            "site_document_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "components_organization_sections_documents_lnk_fk",
+          "tbl_name": "components_organization_sections_documents_lnk",
+          "sql": "CREATE INDEX `components_organization_sections_documents_lnk_fk` on `components_organization_sections_documents_lnk` (`section_id`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_documents_lnk_ifk",
+          "tbl_name": "components_organization_sections_documents_lnk",
+          "sql": "CREATE INDEX `components_organization_sections_documents_lnk_ifk` on `components_organization_sections_documents_lnk` (`site_document_id`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_documents_lnk_ofk",
+          "tbl_name": "components_organization_sections_documents_lnk",
+          "sql": "CREATE INDEX `components_organization_sections_documents_lnk_ofk` on `components_organization_sections_documents_lnk` (`site_document_ord`)"
+        },
+        {
+          "type": "index",
+          "name": "components_organization_sections_documents_lnk_uq",
+          "tbl_name": "components_organization_sections_documents_lnk",
+          "sql": "CREATE UNIQUE INDEX `components_organization_sections_documents_lnk_uq` on `components_organization_sections_documents_lnk` (`section_id`, `site_document_id`)"
+        },
+        {
+          "type": "table",
+          "name": "components_organization_sections_documents_lnk",
+          "tbl_name": "components_organization_sections_documents_lnk",
+          "sql": "CREATE TABLE \"components_organization_sections_documents_lnk\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `section_id` integer NULL, `site_document_id` integer NULL, `site_document_ord` float NULL, CONSTRAINT `components_organization_sections_documents_lnk_fk` FOREIGN KEY (`section_id`) REFERENCES `components_organization_sections` (`id`) ON DELETE CASCADE, CONSTRAINT `components_organization_sections_documents_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE, CONSTRAINT `components_organization_sections_documents_lnk_fk` FOREIGN KEY (`section_id`) REFERENCES `components_organization_sections` (`id`) ON DELETE CASCADE, CONSTRAINT `components_organization_sections_documents_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE)"
+        }
+      ]
+    },
+    "pages_privacy_previous_edition_lnk": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "page_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "pages",
+          "from": "page_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "pages",
+          "from": "page_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "page_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_id"
+          ]
+        },
+        {
+          "unique": 1,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "page_id",
+            "site_document_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "pages_privacy_previous_edition_lnk_fk",
+          "tbl_name": "pages_privacy_previous_edition_lnk",
+          "sql": "CREATE INDEX `pages_privacy_previous_edition_lnk_fk` on `pages_privacy_previous_edition_lnk` (`page_id`)"
+        },
+        {
+          "type": "index",
+          "name": "pages_privacy_previous_edition_lnk_ifk",
+          "tbl_name": "pages_privacy_previous_edition_lnk",
+          "sql": "CREATE INDEX `pages_privacy_previous_edition_lnk_ifk` on `pages_privacy_previous_edition_lnk` (`site_document_id`)"
+        },
+        {
+          "type": "index",
+          "name": "pages_privacy_previous_edition_lnk_uq",
+          "tbl_name": "pages_privacy_previous_edition_lnk",
+          "sql": "CREATE UNIQUE INDEX `pages_privacy_previous_edition_lnk_uq` on `pages_privacy_previous_edition_lnk` (`page_id`, `site_document_id`)"
+        },
+        {
+          "type": "table",
+          "name": "pages_privacy_previous_edition_lnk",
+          "tbl_name": "pages_privacy_previous_edition_lnk",
+          "sql": "CREATE TABLE \"pages_privacy_previous_edition_lnk\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `page_id` integer NULL, `site_document_id` integer NULL, CONSTRAINT `pages_privacy_previous_edition_lnk_fk` FOREIGN KEY (`page_id`) REFERENCES `pages` (`id`) ON DELETE CASCADE, CONSTRAINT `pages_privacy_previous_edition_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE, CONSTRAINT `pages_privacy_previous_edition_lnk_fk` FOREIGN KEY (`page_id`) REFERENCES `pages` (`id`) ON DELETE CASCADE, CONSTRAINT `pages_privacy_previous_edition_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE)"
+        }
+      ]
+    },
+    "site_document_versions": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "document_id",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "version_number",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "sha_256",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "storage_key",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "legacy_aliases",
+          "type": "json",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "original_name",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "mime_type",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "file_size",
+          "type": "bigint",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "published_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "created_by_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "updated_by_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "locale",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "admin_users",
+          "from": "created_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "created_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "updated_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "updated_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "created_by_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "document_id",
+            "locale",
+            "published_at"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "updated_by_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "site_document_versions_created_by_id_fk",
+          "tbl_name": "site_document_versions",
+          "sql": "CREATE INDEX `site_document_versions_created_by_id_fk` on `site_document_versions` (`created_by_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_document_versions_documents_idx",
+          "tbl_name": "site_document_versions",
+          "sql": "CREATE INDEX `site_document_versions_documents_idx` on `site_document_versions` (`document_id`, `locale`, `published_at`)"
+        },
+        {
+          "type": "index",
+          "name": "site_document_versions_updated_by_id_fk",
+          "tbl_name": "site_document_versions",
+          "sql": "CREATE INDEX `site_document_versions_updated_by_id_fk` on `site_document_versions` (`updated_by_id`)"
+        },
+        {
+          "type": "table",
+          "name": "site_document_versions",
+          "tbl_name": "site_document_versions",
+          "sql": "CREATE TABLE \"site_document_versions\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `version_number` integer NULL, `sha_256` varchar(255) NULL, `storage_key` varchar(255) NULL, `legacy_aliases` json NULL, `original_name` varchar(255) NULL, `mime_type` varchar(255) NULL, `file_size` bigint NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `locale` varchar(255) NULL, CONSTRAINT `site_document_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_document_versions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_document_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_document_versions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)"
+        }
+      ]
+    },
+    "site_document_versions_document_lnk": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "site_document_version_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_version_ord",
+          "type": "float",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "site_document_versions",
+          "from": "site_document_version_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_document_versions",
+          "from": "site_document_version_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_version_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_version_ord"
+          ]
+        },
+        {
+          "unique": 1,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_version_id",
+            "site_document_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "site_document_versions_document_lnk_fk",
+          "tbl_name": "site_document_versions_document_lnk",
+          "sql": "CREATE INDEX `site_document_versions_document_lnk_fk` on `site_document_versions_document_lnk` (`site_document_version_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_document_versions_document_lnk_ifk",
+          "tbl_name": "site_document_versions_document_lnk",
+          "sql": "CREATE INDEX `site_document_versions_document_lnk_ifk` on `site_document_versions_document_lnk` (`site_document_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_document_versions_document_lnk_oifk",
+          "tbl_name": "site_document_versions_document_lnk",
+          "sql": "CREATE INDEX `site_document_versions_document_lnk_oifk` on `site_document_versions_document_lnk` (`site_document_version_ord`)"
+        },
+        {
+          "type": "index",
+          "name": "site_document_versions_document_lnk_uq",
+          "tbl_name": "site_document_versions_document_lnk",
+          "sql": "CREATE UNIQUE INDEX `site_document_versions_document_lnk_uq` on `site_document_versions_document_lnk` (`site_document_version_id`, `site_document_id`)"
+        },
+        {
+          "type": "table",
+          "name": "site_document_versions_document_lnk",
+          "tbl_name": "site_document_versions_document_lnk",
+          "sql": "CREATE TABLE \"site_document_versions_document_lnk\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `site_document_version_id` integer NULL, `site_document_id` integer NULL, `site_document_version_ord` float NULL, CONSTRAINT `site_document_versions_document_lnk_fk` FOREIGN KEY (`site_document_version_id`) REFERENCES `site_document_versions` (`id`) ON DELETE CASCADE, CONSTRAINT `site_document_versions_document_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE, CONSTRAINT `site_document_versions_document_lnk_fk` FOREIGN KEY (`site_document_version_id`) REFERENCES `site_document_versions` (`id`) ON DELETE CASCADE, CONSTRAINT `site_document_versions_document_lnk_ifk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE)"
+        }
+      ]
+    },
+    "site_documents": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "document_id",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "name",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "purpose",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "migration_identity",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "published_at",
+          "type": "datetime",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "created_by_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "updated_by_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "locale",
+          "type": "varchar(255)",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "admin_users",
+          "from": "created_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "created_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "updated_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "table": "admin_users",
+          "from": "updated_by_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "SET NULL",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "created_by_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "document_id",
+            "locale",
+            "published_at"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "updated_by_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "site_documents_created_by_id_fk",
+          "tbl_name": "site_documents",
+          "sql": "CREATE INDEX `site_documents_created_by_id_fk` on `site_documents` (`created_by_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_documents_documents_idx",
+          "tbl_name": "site_documents",
+          "sql": "CREATE INDEX `site_documents_documents_idx` on `site_documents` (`document_id`, `locale`, `published_at`)"
+        },
+        {
+          "type": "index",
+          "name": "site_documents_updated_by_id_fk",
+          "tbl_name": "site_documents",
+          "sql": "CREATE INDEX `site_documents_updated_by_id_fk` on `site_documents` (`updated_by_id`)"
+        },
+        {
+          "type": "table",
+          "name": "site_documents",
+          "tbl_name": "site_documents",
+          "sql": "CREATE TABLE \"site_documents\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `name` varchar(255) NULL, `purpose` varchar(255) NULL, `description` text NULL, `migration_identity` varchar(255) NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `locale` varchar(255) NULL, CONSTRAINT `site_documents_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_documents_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_documents_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `site_documents_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)"
+        }
+      ]
+    },
+    "site_documents_active_version_lnk": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "defaultValue": null,
+          "pk": 1
+        },
+        {
+          "name": "site_document_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        },
+        {
+          "name": "site_document_version_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "defaultValue": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "table": "site_document_versions",
+          "from": "site_document_version_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_document_versions",
+          "from": "site_document_version_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "table": "site_documents",
+          "from": "site_document_id",
+          "to": "id",
+          "onUpdate": "NO ACTION",
+          "onDelete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_id"
+          ]
+        },
+        {
+          "unique": 0,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_version_id"
+          ]
+        },
+        {
+          "unique": 1,
+          "origin": "c",
+          "partial": 0,
+          "columns": [
+            "site_document_id",
+            "site_document_version_id"
+          ]
+        }
+      ],
+      "definitions": [
+        {
+          "type": "index",
+          "name": "site_documents_active_version_lnk_fk",
+          "tbl_name": "site_documents_active_version_lnk",
+          "sql": "CREATE INDEX `site_documents_active_version_lnk_fk` on `site_documents_active_version_lnk` (`site_document_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_documents_active_version_lnk_ifk",
+          "tbl_name": "site_documents_active_version_lnk",
+          "sql": "CREATE INDEX `site_documents_active_version_lnk_ifk` on `site_documents_active_version_lnk` (`site_document_version_id`)"
+        },
+        {
+          "type": "index",
+          "name": "site_documents_active_version_lnk_uq",
+          "tbl_name": "site_documents_active_version_lnk",
+          "sql": "CREATE UNIQUE INDEX `site_documents_active_version_lnk_uq` on `site_documents_active_version_lnk` (`site_document_id`, `site_document_version_id`)"
+        },
+        {
+          "type": "table",
+          "name": "site_documents_active_version_lnk",
+          "tbl_name": "site_documents_active_version_lnk",
+          "sql": "CREATE TABLE \"site_documents_active_version_lnk\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `site_document_id` integer NULL, `site_document_version_id` integer NULL, CONSTRAINT `site_documents_active_version_lnk_fk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE, CONSTRAINT `site_documents_active_version_lnk_ifk` FOREIGN KEY (`site_document_version_id`) REFERENCES `site_document_versions` (`id`) ON DELETE CASCADE, CONSTRAINT `site_documents_active_version_lnk_fk` FOREIGN KEY (`site_document_id`) REFERENCES `site_documents` (`id`) ON DELETE CASCADE, CONSTRAINT `site_documents_active_version_lnk_ifk` FOREIGN KEY (`site_document_version_id`) REFERENCES `site_document_versions` (`id`) ON DELETE CASCADE)"
+        }
+      ]
+    }
+  },
+  "columns": {
+    "pages": [
+      {
+        "name": "organization_seed_sha_256",
+        "type": "varchar(255)"
+      },
+      {
+        "name": "privacy_seed_sha_256",
+        "type": "varchar(255)"
+      }
+    ],
+    "teachers": [
+      {
+        "name": "hidden_from_listings",
+        "type": "boolean"
+      }
+    ]
+  }
+}

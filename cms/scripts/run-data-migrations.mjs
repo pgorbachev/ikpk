@@ -478,10 +478,14 @@ function resolvePlan(artifactDir, { fingerprint = true } = {}) {
     if (!['strapi-native', 'data'].includes(step.kind)) fail(`unsupported migration step kind for ${step.id}`);
     if (step.kind === 'strapi-native' && step.phase !== 'before-sync') fail(`native Strapi migration must be before-sync: ${step.id}`);
     if (step.kind === 'data' && step.phase !== 'after-sync') fail(`explicit data migration must be after-sync: ${step.id}`);
-    if (step.kind === 'data' && !['site-phones', 'occurrence-start-time', 'student-document-form', 'book-seller', 'classification', 'normalize-documents-state', 'content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content', 'organization-content-seed'].includes(step.handler)) fail(`unsupported data migration handler for ${step.id}`);
+    if (step.kind === 'data' && !['site-phones', 'occurrence-start-time', 'student-document-form', 'book-seller', 'book-seller-normalize', 'classification', 'normalize-documents-state', 'content-admin-permissions', 'reviewed-schedule', 'reviewed-documents', 'reviewed-content', 'organization-content-seed'].includes(step.handler)) fail(`unsupported data migration handler for ${step.id}`);
     if (step.handler === 'organization-content-seed'
         && (step.id !== 'organization-content-seed-v1' || step.phase !== 'after-sync' || step.kind !== 'data'
-          || step.path !== 'data-steps/organization-content-seed.mjs')) fail('unsupported organization content seed step identity');
+          || step.path !== 'data-steps/organization-content-seed.json')) fail('unsupported organization content seed step identity');
+    if (step.handler === 'book-seller-normalize'
+        && (step.id !== 'book-seller-normalize-v1' || step.phase !== 'after-sync' || step.kind !== 'data'
+          || step.path !== 'data-steps/book-seller-normalize.mjs'
+          || step.sha256 !== '2afda93b12f84c4b946dbbf8849f40cfb925297a7b169901bf82d37795d9f3e8')) fail('unsupported normalized book seller step identity');
     if ((step.handler === 'occurrence-start-time' || step.id === 'occurrence-start-time-v1' || step.path === 'data-steps/occurrence-start-time.mjs')
         && !isOccurrenceTimeStep(step)) fail('unsupported occurrence time step identity');
     if (typeof step.path !== 'string' || !step.path || isAbsolute(step.path) || step.path.split(/[\\/]/).includes('..')) fail(`invalid migration payload path for ${step.id}`);
@@ -885,11 +889,24 @@ function hasAdmittedProgramSchema(plan, receipt) {
 function preservationAudit(receipt, plan) {
   receipt.candidatePostMigrationSha256 = hash(readFileSync(receipt.candidateDbPath));
   receipt.candidatePostMigrationFileFingerprint = sourceFileFingerprint(receipt.candidateDbPath);
+  let organizationSeed = null, privateDocumentsDirectory = null;
+  if (plan.steps.some(step => step.handler === 'organization-content-seed')) {
+    const binding = receipt.organizationSeed?.binding;
+    if (!binding || binding.operationId !== receipt.operationId) fail('organization seed preservation audit is missing its operation-bound input receipt');
+    organizationSeed = readOrganizationSeedManifest({
+      directory: abs(binding.directory, 'organization seed directory'),
+      expectedSeedSha256: binding.seedSha256,
+      operationId: receipt.operationId,
+    });
+    privateDocumentsDirectory = privateDirectory(abs(binding.privateDocumentsDirectory, 'private documents directory'), 'private documents directory');
+  }
   const result = auditMigration({
     sourceDbPath: receipt.sourceDbPath,
     candidateDbPath: receipt.candidateDbPath,
     plan: { ...plan, manifestPath: plan.manifestPath },
     receipt,
+    organizationSeed,
+    privateDocumentsDirectory,
     allowPlanProgramSchema: hasAdmittedProgramSchema(plan, receipt),
   });
   receipt.preservation = {
@@ -1015,7 +1032,7 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
   const organizationSeedInputsSupplied = rawOrganizationSeedDirectory !== undefined
     || expectedOrganizationSeedSha256 !== undefined;
   if (!organizationSeedInputsSupplied) {
-    release = { ...release, steps: release.steps.filter(step => step.handler !== 'organization-content-seed') };
+    release = { ...release, steps: release.steps.filter(step => !['organization-content-seed', 'book-seller-normalize'].includes(step.handler)) };
   }
   const organizationSeedStep = release.steps.find(step => step.handler === 'organization-content-seed');
   let organizationSeed = null;
@@ -1100,7 +1117,8 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
       if ((receipt.stageSnapshotDir ?? null) !== stageSnapshotDir) fail('stage snapshot directory differs from the operation receipt');
       if (organizationSeed && JSON.stringify(receipt.organizationSeed?.binding ?? null) !== JSON.stringify({
         operationId, seedSha256: organizationSeed.seedSha256, evidence: organizationSeed.evidence,
-        documents: organizationSeed.documentDigests,
+        documents: organizationSeed.documentDigests, directory: organizationSeed.directory,
+        privateDocumentsDirectory,
       })) fail('organization seed manifest differs from the original operation receipt');
       verifyPlanAndReceipt(release, receipt);
       if (resolve(receipt.candidateDbPath) !== candidateDbPath || resolve(receipt.sourceDbPath) !== sourceDbPath) fail('candidate or source path differs from the durable operation receipt');
@@ -1210,7 +1228,8 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         lifecycle: [],
         ...(organizationSeed ? { organizationSeed: { binding: {
           operationId, seedSha256: organizationSeed.seedSha256, evidence: organizationSeed.evidence,
-          documents: organizationSeed.documentDigests,
+          documents: organizationSeed.documentDigests, directory: organizationSeed.directory,
+          privateDocumentsDirectory,
         } } } : {}),
         stageSnapshotDir,
         stageSnapshots: {},
@@ -1333,23 +1352,42 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
         try {
           if (step.handler === 'organization-content-seed') {
             if (!organizationSeed || typeof adapter.runOrganizationSeed !== 'function') fail('organization seed requires its trusted closed Strapi lifecycle adapter');
+            let initializedTeachers = 0;
             const result = await adapter.runOrganizationSeed({
               candidateDbPath, operationId, seed: organizationSeed.seed, privateDirectory: privateDocumentsDirectory,
               onCheckpoint: stepCheckpoint,
-              recordCompletion: (trx, applied) => recordStepInKnex(trx, { operationId, lineageId, step, result: {
+              recordCompletion: async (trx, applied) => {
+                const nullTeacherRows = await trx('teachers').whereNull('hidden_from_listings').count({ count: '*' });
+                initializedTeachers = Number(nullTeacherRows[0]?.count ?? 0);
+                await trx('teachers').whereNull('hidden_from_listings').update({ hidden_from_listings: false });
+                return recordStepInKnex(trx, { operationId, lineageId, step, result: {
                 ...applied,
                 operationId,
                 seedManifestSha256: organizationSeed.seedSha256,
                 evidence: organizationSeed.evidence,
                 documents: organizationSeed.documentDigests,
-              } }),
+                initializedTeachers,
+              } });
+              },
             });
-            receipt.organizationSeed.effects = result;
+            receipt.organizationSeed.effects = { ...result, initializedTeachers };
             atomicJson(receiptPath, receipt);
           } else {
             const runDataStep = adapter.runDataStep ?? defaultRunDataStep;
+            let admittedOrganizationSeed;
+            if (step.handler === 'book-seller-normalize') {
+              const seedBinding = receipt.organizationSeed?.binding;
+              const effects = receipt.organizationSeed?.effects;
+              if (!seedBinding || seedBinding.operationId !== operationId || !effects
+                  || !['applied', 'already-applied'].includes(effects.status) || !HASH.test(effects.seedSha256 ?? '')) {
+                fail('book seller normalization requires a completed organization seed for this operation');
+              }
+              admittedOrganizationSeed = { operationId, manifestSha256: seedBinding.seedSha256, seedSha256: effects.seedSha256 };
+            }
             await runDataStep({
               step, candidateDbPath, operationId, reviewedStepBinding: binding,
+              admittedOrganizationSeed,
+              ...(admittedOrganizationSeed ? { sellerTuple: organizationSeed?.seed?.sellerTuple ?? null } : {}),
               onCheckpoint: stepCheckpoint,
               recordCompletion: (dbForTransaction, result) => recordStep(dbForTransaction, { operationId, lineageId, step, result }),
             });
@@ -1478,14 +1516,17 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
 function linkExclusive(source, destination) {
   require('node:fs').linkSync(source, destination);
 }
-async function defaultRunDataStep({ step, candidateDbPath, recordCompletion, reviewedStepBinding }) {
+function jsonSafeMigrationResult(value) {
+  return JSON.parse(JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item));
+}
+async function defaultRunDataStep({ step, candidateDbPath, recordCompletion, reviewedStepBinding, admittedOrganizationSeed, sellerTuple }) {
   if (step.handler === 'organization-content-seed') fail('organization seed is data-only and must use the trusted closed Strapi lifecycle adapter');
   const helperPath = step.absolutePath ?? resolve(CMS_ROOT, 'database/migrations', step.path);
   const module = await import(pathToFileURL(helperPath).href);
   if (typeof module.apply !== 'function') fail(`data helper ${step.path} does not export apply(db,{onApplied})`);
   const db = openDatabase(candidateDbPath);
   try {
-    module.apply(db, { ...reviewedStepBinding, onApplied: (sameDb, result) => recordCompletion(sameDb, result) });
+    module.apply(db, { ...reviewedStepBinding, ...(admittedOrganizationSeed ? { admittedOrganizationSeed, sellerTuple } : {}), onApplied: (sameDb, result) => recordCompletion(sameDb, jsonSafeMigrationResult(result)) });
   } finally { db.close(); }
 }
 
@@ -1497,6 +1538,38 @@ export function getMigrationStatus({ candidateDbPath: rawCandidateDbPath, operat
   if (resolve(receipt.candidateDbPath) !== candidateDbPath) fail('candidate path differs from the operation receipt');
   const state = readCandidateState(candidateDbPath, receipt);
   return publicStatus(receipt, state);
+}
+
+/** Reprove a prepared organization seed candidate without changing the receipt or database. */
+export function verifyPreparedOrganizationSeed({ candidateDbPath: rawCandidateDbPath, artifactDir: rawArtifactDir, receiptPath: rawReceiptPath, operationId }) {
+  const candidateDbPath = abs(rawCandidateDbPath, 'candidateDbPath');
+  const artifactDir = abs(rawArtifactDir, 'artifactDir');
+  const receiptPath = abs(rawReceiptPath, 'receiptPath');
+  const receipt = receiptFrom(receiptPath, operationId);
+  if (receipt.phase !== 'prepared') fail(`organization seed verification requires a prepared operation (phase ${receipt.phase})`);
+  if (resolve(receipt.candidateDbPath) !== candidateDbPath) fail('candidate path differs from the operation receipt');
+  if (!receipt.organizationSeed?.binding || receipt.organizationSeed.binding.operationId !== operationId) fail('operation has no matching organization seed binding');
+  const info = lstatSync(candidateDbPath);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || realpathSync(candidateDbPath) !== candidateDbPath
+      || existsSync(`${candidateDbPath}-wal`) || existsSync(`${candidateDbPath}-shm`)) {
+    fail('candidate SQLite database must be a regular single-link closed file without WAL or SHM sidecars');
+  }
+  const plan = resolvePlan(artifactDir);
+  const release = receipt.organizationSeed.binding ? plan : { ...plan, steps: plan.steps.filter(step => step.handler !== 'organization-content-seed') };
+  verifyPlanAndReceipt(release, receipt);
+  const privateRoot = privateDirectory(abs(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, 'IKPK_PRIVATE_DOCUMENTS_ROOT'), 'private documents directory');
+  if (privateRoot !== receipt.organizationSeed.binding.privateDocumentsDirectory) fail('private documents mount differs from the operation-bound directory');
+  const audit = preservationAudit(receipt, release);
+  if (existsSync(`${candidateDbPath}-wal`) || existsSync(`${candidateDbPath}-shm`)) fail('candidate SQLite database acquired WAL or SHM sidecars during read-only verification');
+  const candidateDatabaseSha256 = hash(readFileSync(candidateDbPath));
+  return {
+    passed: true,
+    operationId,
+    seedSha256: receipt.organizationSeed.binding.seedSha256,
+    candidateDatabaseSha256,
+    audit: { sourceSchemaFingerprint: audit.source?.schemaFingerprint, candidateSchemaFingerprint: audit.candidate?.schemaFingerprint,
+      transformationCounts: audit.transformations, differenceCount: audit.differences.length },
+  };
 }
 
 function verifySandbox(sandboxRoot, paths) {
@@ -1543,7 +1616,7 @@ function atomicSymlink(target, linkPath) {
 function verifyCandidatePlan(receipt, codeRelease) {
   let release = resolvePlan(codeRelease);
   if (!receipt.organizationSeed?.binding) {
-    release = { ...release, steps: release.steps.filter(step => step.handler !== 'organization-content-seed') };
+    release = { ...release, steps: release.steps.filter(step => !['organization-content-seed', 'book-seller-normalize'].includes(step.handler)) };
   }
   verifyPlanAndReceipt(release, receipt);
   return release;
@@ -1667,7 +1740,7 @@ export function rollbackMigration({ operationId, receiptPath: rawReceiptPath, ac
 function parseArgs(argv) {
   if (argv.includes('--help') || argv.length === 0) return { command: 'help' };
   const [command, ...tokens] = argv;
-  if (!['prepare', 'status', 'activate', 'rollback'].includes(command)) fail(`unknown command: ${command}`);
+  if (!['prepare', 'status', 'verify-organization-seed', 'activate', 'rollback'].includes(command)) fail(`unknown command: ${command}`);
   const options = {};
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
@@ -1687,6 +1760,7 @@ function usage(writeOutput) {
     '    For the composed audit: --composition-review-file PATH --composition-file-sha256 SHA --composition-contract-digest SHA',
     '    Reviewed seminar steps also require --source-commit-sha SHA from trusted release admission.',
     '  node cms/scripts/run-data-migrations.mjs status --candidate-db PATH --receipt PATH --operation-id ID',
+    '  node cms/scripts/run-data-migrations.mjs verify-organization-seed --candidate-db PATH --artifact-dir PATH --receipt PATH --operation-id ID',
     '  node cms/scripts/run-data-migrations.mjs activate --candidate-db PATH --code-release PATH --active-pair PATH --sandbox-root PATH --receipt PATH --operation-id ID',
     '  node cms/scripts/run-data-migrations.mjs rollback --active-pair PATH --sandbox-root PATH --receipt PATH --operation-id ID',
     '',
@@ -1717,6 +1791,9 @@ export async function main(argv = process.argv.slice(2), writeOutput = process.s
       : undefined,
   });
   else if (command === 'status') result = getMigrationStatus({ ...common, candidateDbPath: options.candidateDb });
+  else if (command === 'verify-organization-seed') result = verifyPreparedOrganizationSeed({
+    ...common, candidateDbPath: options.candidateDb, artifactDir: options.artifactDir,
+  });
   else if (command === 'activate') result = await activateMigration({
     ...common, candidateDbPath: options.candidateDb, codeRelease: options.codeRelease,
     activePairPath: options.activePair, sandboxRoot: options.sandboxRoot,

@@ -19,12 +19,13 @@ function stable(value) {
   }
   return value;
 }
-function fingerprint(seed) {
+export function organizationContentSeedFingerprint(seed) {
   const identity = {
     source: seed.source,
     documents: seed.documents.map(({ key, name, purpose, sourceSha256, sha256, originalName, aliases }) => ({ key, name, purpose, sourceSha256, sha256, originalName, aliases })),
     organization: seed.organization,
     privacy: seed.privacy,
+    ...(seed.sellerTuple === undefined ? {} : { sellerTuple: seed.sellerTuple }),
   };
   return sha256(Buffer.from(JSON.stringify(stable(identity))));
 }
@@ -33,6 +34,13 @@ function validate(seed, maxBytes) {
   if (!seed || typeof seed !== 'object' || Array.isArray(seed)) fail('input must be a normalized seed object');
   if (!seed.source || !HASH.test(seed.source.signedSha256 ?? '') || !HASH.test(seed.source.unsignedSha256 ?? '')
       || seed.source.signedSha256 === seed.source.unsignedSha256) fail('signed and unsigned source SHA-256 values must be valid and different');
+  if (seed.sellerTuple !== undefined && seed.sellerTuple !== null) {
+    const tuple = seed.sellerTuple;
+    if (!tuple || typeof tuple !== 'object' || Array.isArray(tuple) || typeof tuple.seller_name !== 'string'
+        || !tuple.seller_name.trim() || typeof tuple.seller_inn !== 'string' || !/^\d{10}(?:\d{2})?$/.test(tuple.seller_inn)
+        || typeof tuple.seller_ogrnip !== 'string' || !/^\d{15}$/.test(tuple.seller_ogrnip)) fail('optional Books seller tuple is invalid');
+    if (Object.keys(tuple).some(key => !['seller_name','seller_inn','seller_ogrnip'].includes(key))) fail('optional Books seller tuple has unsupported fields');
+  }
   if (!Array.isArray(seed.documents) || !seed.documents.length) fail('documents must be a non-empty source-mapped list');
   const documents = new Map();
   const purposeHashes = new Map();
@@ -150,7 +158,7 @@ export async function applyOrganizationContentSeed(seed, { repository, privateFi
       || typeof repository.createDocument !== 'function' || typeof repository.createVersion !== 'function'
       || typeof repository.setActiveVersion !== 'function' || typeof repository.savePageState !== 'function') fail('CMS repository adapter is incomplete');
   if (!privateFiles || typeof privateFiles.store !== 'function') fail('private PDF store adapter is required');
-  const seedSha256 = fingerprint(seed);
+  const seedSha256 = organizationContentSeedFingerprint(seed);
   const [organizationPageRead, privacyPageRead] = await Promise.all([
     repository.getPage(ORGANIZATION_SLUG), repository.getPage(PRIVACY_SLUG),
   ]);

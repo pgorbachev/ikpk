@@ -551,11 +551,20 @@
         "strapiVersion": "5.51.2",
         "schema": {
           "engine": "sqlite",
-          "requiredTables": [
-            "pages",
-            "site_documents",
-            "site_document_versions"
-          ]
+          "requiredColumns": {
+            "pages": [
+              "id",
+              "document_id",
+              "title",
+              "slug",
+              "body",
+              "legacy_id",
+              "published_at"
+            ],
+            "teachers": [
+              "id"
+            ]
+          }
         }
       },
       "preconditions": {
@@ -567,10 +576,47 @@
       "readback": {
         "kind": "organization-seed-operation-ledger-and-private-file-hash-readback"
       }
+    },
+    {
+      "id": "book-seller-normalize-v1",
+      "phase": "after-sync",
+      "kind": "data",
+      "handler": "book-seller-normalize",
+      "path": "data-steps/book-seller-normalize.mjs",
+      "sha256": "2afda93b12f84c4b946dbbf8849f40cfb925297a7b169901bf82d37795d9f3e8",
+      "source": {
+        "strapiVersion": "5.51.2",
+        "schema": {
+          "engine": "sqlite",
+          "requiredColumns": {
+            "pages": [
+              "id",
+              "document_id",
+              "slug",
+              "legacy_id",
+              "body",
+              "published_at"
+            ]
+          }
+        }
+      },
+      "preconditions": {
+        "identity": "The exact organization seed is admitted for this operation; Books has one published/draft pair and any seller tuple is absent."
+      },
+      "postconditions": {
+        "data": "Normalize each Books version independently from its own exact legacy seller marker; strip only the recognized legacy Cooperation block after a compatible Books seller is configured; preserve unrelated rows and fields."
+      },
+      "readback": {
+        "kind": "operation-bound-books-and-cooperation-row-hash-audit"
+      }
     }
   ],
   "integrity": {
     "files": [
+      {
+        "path": "database/migrations/data-steps/book-seller-normalize.mjs",
+        "sha256": "2afda93b12f84c4b946dbbf8849f40cfb925297a7b169901bf82d37795d9f3e8"
+      },
       {
         "path": "database/migrations/data-steps/book-seller.mjs",
         "sha256": "6e66be02dbf9650539f9c0f4dafa79aed4f94689006fbada23a1bef06582612a"
@@ -592,6 +638,10 @@
         "sha256": "ca79bd56bd2e9b15a82d096f80bbb7d5842f148509be1f7828bea71119cd6182"
       },
       {
+        "path": "database/migrations/target-schema/organization-content-seed.json",
+        "sha256": "abcbb82a136fb97a95e2459900e33ca8490c141c9f93d71aab4b5bd68d29b2d9"
+      },
+      {
         "path": "database/migrations/target-schema/seminar.json",
         "sha256": "34aa09e7ede1643b1514408f1306b245aca0f75a75aec680b664b88032b29b25"
       },
@@ -601,7 +651,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "540f31508accb873cb20d75cbb75a4a424a250b241fc4ac7102af30f34ba900a"
+        "sha256": "b03efb953b1537b2571f081dfe8ef7d942ca5aef3e69d395fc1d5b0154b4b088"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -681,11 +731,11 @@
       },
       {
         "path": "scripts/organization-content-seed-writer.mjs",
-        "sha256": "058ba957b6490605fd129bdf1e85698bf7fdc8a11c62bf288f7439502e582865"
+        "sha256": "9e333a54d1cb75f952651950703fdbc05da329f4c8867886f365c69d2b75867a"
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "1d0fd7d489f7503b85c8378dbd41cdad74ebb35f3389f019b627429fbc43de8b"
+        "sha256": "e1c41e8240bed6a47d70e142c5b00c58dff87d6b54b6812d88d14a2f0adaf92d"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",
