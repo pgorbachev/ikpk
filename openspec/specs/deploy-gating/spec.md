@@ -8,325 +8,161 @@
 ## Requirements
 ### Requirement: Публикация только после успешного прогона тестов
 
-Система SHALL публиковать содержимое на боевой сайт только после того, как автоматический
-прогон тестов для публикуемого коммита завершился успешно. Прогон, завершившийся неудачей,
-отменой или пропуском, SHALL NOT приводить к публикации.
-
-Успешный прогон — условие необходимое, но не достаточное: публикация происходит, только
-пока проверенный коммит остаётся вершиной основной ветки (см. требование про устаревший
-результат). Успех прогона сам по себе не обязывает опубликовать.
-
-**Исключения для ручной публикации больше нет.** Прежняя редакция объявляла ручной путь
-названным исключением, не требующим подтверждения прогона: пока содержимое целиком лежало в
-репозитории, цена исключения ограничивалась непроверенным коммитом. С контентом из внешней
-базы то же исключение выложило бы непроверенное **содержимое**, потому что сборка тянула бы
-живое состояние базы, — и инвариант «публикуется только проверенное» перестал бы
-существовать. Ручной путь сохраняется как способ выложить сайт, когда событийный путь
-недоступен, но выкладывает проверенную пару «коммит и снимок»; его условия описаны отдельным
-требованием ниже.
+Успешный canonical push `Tests` run является необходимым свидетельством, но SHALL NOT запускать публикацию. Каждая публикация требует явной команды оператора вне GitHub Actions. CI SHALL NOT иметь host credentials. Для ordinary production публикации команда принимает только exact full SHA на canonical `main`, текущую main head и успешный run, где все обязательные jobs завершились успешно без `skipped` или `cancelled`. Отдельный approved `initial-prod` профиль использует тот же gate для exact current `main`, но закреплён за одним protected operation ID и production destination и становится permanently unavailable после commit. Для paired rehearsal staging194 по умолчанию выбирается exact full SHA текущего canonical `main`; оператор может явно выбрать полный SHA, остающийся предком canonical `main`. Для выбранного SHA обязательны успешные четыре canonical push CI workflow с записанными run/attempt; GitHub Release и `release-preflight` не требуются. Выбранный SHA фиксируется за operation, CMS и static outputs используют его один; дальнейшее продвижение `main` само по себе не отменяет операцию, но потеря ancestry SHALL приводить к отказу. Совместимость миграции проверяется на candidate после fence и проверенного backup; при отсутствии подтверждения переключение SHALL NOT выполняться, а fenced recovery state сохраняется. Owner-approved staging194 static-only mode (`194.226.99.10`) requires exact current canonical `main` full SHA and successful push runs for `Tests`, `Lint and Typecheck`, `Security`, and `Lighthouse CI`, including successful required jobs without `skipped` or `cancelled`. For the shared tag-based production-static operator workflow (`--release-tag` plus validated in-memory Release admission), the default source is the green exact full SHA on canonical `main` at operation start; an operator may explicitly select an older stable published GitHub Release when the same four push workflows pass for that exact SHA and existing compatibility checks pass. The workflow records applicable run/attempt and Release evidence and continues with its tag-admitted SHA if `main` advances later. The legacy direct production-static `static-main` path without `--release-tag` retains its current-main pre-switch check. Both modes update only static output; production-static uses separate config, state, and capture namespaces. Run ID и attempt фиксируются. Артефакты canonical push `Tests` run, на которых держится operator admission (`publication-ci-counts`, `cms-candidate-<run>-<attempt>`, `host-helper-<run>-<attempt>`), хранятся 30 дней; истёкший артефакт admission SHALL отказывать и SHALL NOT заменять Release asset'ом или артефактом другого run того же SHA, кроме более нового schedule run на текущей вершине `main` для ordinary production. Срок совпадает с окном повторного запуска GitHub, поэтому полный повторный запуск того же push run (новый attempt) возможен только до истечения срока; после него выход оператора — новый SHA на `main` с собственным run. Для всех режимов у назначенной публикации записываются соответствующие SHA, CI evidence и digests. Перед ordinary production release CMS/static source tree SHALL совпадать после curated squash в `main`, но новый main SHA требует собственного canonical `Tests` run. GitHub Release и `release-preflight` SHALL завершиться до production deployment.
 
 #### Scenario: тесты прошли и коммит остаётся вершиной
 
-- **WHEN** прогон тестов для коммита в основной ветке завершился успешно и этот коммит
-  остаётся вершиной ветки к моменту выкладки
-- **THEN** публикация выполняется и содержимое сайта обновляется
+- **WHEN** canonical обязательный run успешен для текущего source SHA
+- **THEN** публикация не запускается до явной локальной команды
+
+#### Scenario: staging194 paired uses an explicitly selected revision without Release
+
+- **WHEN** the operator selects a full SHA that remains on canonical `main` and its four exact-SHA push workflows succeeded
+- **THEN** paired staging194 admits and pins that SHA without a GitHub Release or `release-preflight`
+- **AND** a later advance of `main` does not replace the pinned SHA
+- **AND** missing ancestry, CI or compatible artifact evidence causes refusal before fencing
+- **AND** migration compatibility is checked after fence and verified backup; absent evidence refuses activation and preserves fenced recovery
 
 #### Scenario: тесты прошли, но коммит уже перекрыт
 
-- **WHEN** прогон тестов завершился успешно, но к моменту выкладки вершиной стал другой
-  коммит
-- **THEN** публикация не выполняется — это не отказ, а работа требования про устаревший
-  результат; свежий коммит опубликуется по своему прогону
+- **WHEN** source SHA is no longer the current canonical head at command time in a source-selection mode that requires a current head (ordinary production, initial-prod, staging194 static-only, or legacy direct production-static without `--release-tag`)
+- **THEN** команда отказывает до host mutation
 
 #### Scenario: тесты упали
 
-- **WHEN** прогон тестов для коммита в основной ветке завершился неудачей
-- **THEN** публикация не запускается, и на сайте остаётся предыдущее опубликованное
-  состояние
+- **WHEN** обязательный run завершился неуспехом
+- **THEN** публикация не запускается
 
 #### Scenario: прогон отменён
 
-- **WHEN** прогон тестов был отменён и не имеет результата «успех»
-- **THEN** публикация не запускается
+- **WHEN** run или обязательный job отменён либо пропущен
+- **THEN** команда отказывает
 
 #### Scenario: ручной запуск не обходит прогон
 
-- **WHEN** публикация запущена вручную
-- **THEN** выкладывается пара «коммит и снимок», для которой прогон тестов завершился
-  успешно, а содержимое, не прошедшее прогон, не публикуется
+- **WHEN** оператор запускает публикацию вручную без точного успешного run
+- **THEN** команда отказывает до исполнения candidate code
+
+#### Scenario: только exact source и полный зелёный run допускают команду
+
+- **WHEN** оператор выбирает ordinary production SHA, fixed initial-prod SHA, staging194 paired rehearsal SHA, staging194 static-only main SHA, production-static SHA through the tag-based operator workflow, or a production-static SHA through the legacy direct no-tag path
+- **THEN** команда подтверждает назначенный canonical ref (including the selected Release tag where applicable), exact full SHA, run/attempt и успех всех обязательных jobs без пропусков или отмен
+- **AND** несовпадение отказывает до исполнения candidate code или host mutation
 
 ### Requirement: Публикуется только проверенное содержимое
 
-Опубликованное содержимое SHALL соответствовать паре «коммит и снимок контента», для
-которой прогон тестов завершился успешно. Система SHALL NOT публиковать содержимое, которое
-этим прогоном не проверялось, — ни содержимое коммитов, появившихся в ветке после его
-начала, ни контент, изменённый в системе управления после того, как снимок зафиксирован.
-
-Идентичность снимка определена в capability `cms-content-source` и включает опорную дату:
-без неё «тот же снимок» не означает «тот же сайт», потому что часть вывода зависит от
-календарной даты сборки.
-
-До появления системы управления проверенность выводилась из одного коммита: содержимое
-целиком лежало в репозитории, и «тот же коммит» означало «тот же сайт». С контентом из
-внешней базы это перестаёт быть верным — один и тот же коммит при другом состоянии базы
-даёт другой сайт, — поэтому проверяемой единицей становится пара.
-
-Требование SHALL NOT зависеть от площадки публикации и не перечисляет её свойств: оно о том,
-какая единица проверена, а не о том, кто раздаёт файлы. Перенос раздачи на другую площадку
-контракт пары не меняет — меняется только то, куда попадает уже собранный вывод.
-
-Это требование отвечает на вопрос «что публикуется», а не «публиковать ли вообще». Второй
-вопрос решает требование про устаревший результат ниже, и вместе они дают один инвариант:
-**публикация происходит, только пока проверенный коммит остаётся вершиной основной ветки, и
-публикуется ровно та пара «коммит и снимок», которая проверена.**
+Опубликованная пара SHALL содержать CMS-снимок, собранный из точного допущенного source SHA и
+опорной даты. Успешный canonical push `Tests` подтверждает source SHA и обязательные CI jobs;
+локальные проверки оператора и browser checks подтверждают собранную запечатанную пару
+CMS/static. Browser checks SHALL читать те же sealed static bytes, которые будут обслуживать
+сайт; они выполняются off-host на машине оператора, вне CI, и не используют deployment credentials. Перед переключением
+команда повторно проверяет admission. Если CMS изменилась после capture, текущая команда
+отказывает: новое содержимое требует нового capture и проверок, автоматическая публикация не
+запускается.
 
 #### Scenario: во время прогона в ветку приехал новый коммит
 
-- **WHEN** прогон тестов для коммита A завершился успешно, но к моменту выгрузки голова
-  основной ветки уже указывает на коммит B
-- **THEN** содержимое B не публикуется ни при каких условиях — ни как результат прогона A,
-  ни вместо него; будет ли опубликован сам A, определяет требование про устаревший результат
-
-**Сценарий «проверенный коммит остаётся вершиной» сохранён под прежним именем с изменённым
-исходом:** в него добавлен снимок S — публикуется не «содержимое A», а содержимое, собранное из
-A и S. Помечено по той же причине, что и в требовании о ручной публикации: `MODIFIED` заменяет
-требование целиком, и без пометки правка сценария в диффе неотличима от недосмотра.
+- **WHEN** canonical run прошёл для source SHA A, но к моменту локальной команды назначенный ref уже указывает на B
+- **THEN** команда отказывает до host mutation; CI не публикует A или B
 
 #### Scenario: проверенный коммит остаётся вершиной
 
-- **WHEN** прогон тестов для коммита A со снимком контента S завершился успешно и A остаётся
-  вершиной основной ветки на момент публикации
-- **THEN** публикуется содержимое, собранное из A и S
+- **WHEN** exact admitted SHA остаётся вершиной, canonical run успешен, и локальные проверки включая browser checks прошли для sealed CMS/static pair
+- **THEN** команда обслуживает только эту пару; browser checks использовали те же static bytes, которые будут обслуживаться
 
 #### Scenario: во время прогона изменён контент
 
-- **WHEN** прогон тестов для коммита A со снимком S завершился успешно, но к моменту
-  публикации контент в системе управления отличается от S
-- **THEN** этот прогон не публикует более свежее содержимое: он собрал и проверил только S
-- **AND** его выкладка отменяется как устаревшая, а более свежее состояние публикуется своим
-  прогоном
+- **WHEN** live CMS content отличается от sealed snapshot перед переключением
+- **THEN** команда отказывает до публикации; новое содержимое требует нового capture и проверок
 
 ### Requirement: Устаревший результат не откатывает сайт
 
-Система SHALL NOT начинать выкладку коммита, который к моменту **последней сверки перед
-выкладкой** уже перекрыт в основной ветке более новым. Повторный запуск давнего прогона
-тестов SHALL завершаться без публикации.
-
-**Единственное исключение — подтверждённый откат**, описанный требованием про ручную
-публикацию: участник с правом записи явно называет проверенную пару и подтверждает, что
-публикует состояние, не соответствующее вершине ветки. Без этого исключения ручной откат был
-бы обещанием, которое данное требование запрещает: у последней проверенной пары коммит как раз
-перекрыт, иначе для вершины пара нашлась бы. Исключение узкое: оно требует явного указания
-пары и подтверждения, и SHALL NOT применяться к событийному пути.
-
-Контракт намеренно привязан к моменту сверки, а не к моменту завершения выкладки:
-сериализуются публикации, а не изменения основной ветки, и атомарного «сравни и выложи»
-платформа не даёт. Формулировка «актуален к моменту выкладки» была бы обещанием, которое
-механизм не выполняет.
-
-Актуальность SHALL проверяться непосредственно перед выкладкой, а не только в начале
-работы: между проверкой и выкладкой проходит сборка, и за это время вершина ветки может
-сдвинуться. Проверка в начале отвечает на вопрос «стоило ли начинать», а не «можно ли
-публиковать сейчас».
-
-**Остаточное окно допускается явно.** Между последней сверкой и завершением выкладки
-коммит может приехать в ветку, и тогда опубликованным окажется уже перекрытый коммит.
-Это внутри контракта, а не нарушение его.
-
-**Изменено: сериализация выкладок и место остаточного окна названы для новой площадки.**
-Одновременные выкладки SHALL быть сериализованы: две выкладки, идущие вместе, переключают
-один и тот же действующий релиз, и порядок переключений не определён порядком проверок.
-Ожидающая выкладка SHALL NOT вытесняться следующей — иначе проверенный и актуальный коммит
-исчезает без всякого сигнала, а сайт остаётся на предыдущем.
-
-Остаточное окно на новой площадке **сужается, но не исчезает, и лежит в другом месте**.
-Переключение действующего релиза — неделимое действие (см. требование об атомарности), поэтому
-окно между последней сверкой и переключением не содержит длительных шагов: содержимое уже
-загружено. Обещать его отсутствие всё равно нельзя — между сверкой и переключением коммит
-может приехать, — но утверждение «сравни и выложи невозможно атомарно, потому что этого не
-даёт платформа» к новой площадке относится иначе: неделимо здесь именно переключение, а не
-сверка вместе с ним.
-
-**Сходимость к вершине НЕ гарантируется этим требованием.** Опубликованное состояние
-догонит ветку, только когда для более нового коммита пройдёт свой успешный прогон и
-случится своя публикация. Если этого не произойдёт — прогон упал, был отменён следующим
-push, или событие не пришло, — сайт останется на перекрытом коммите неопределённо долго.
-Механизма, который сам заметил бы расхождение и исправил его, здесь нет; он записан
-отдельным долгом и в объём этого требования не входит.
-
-**Оговорка «неопределённо долго» сужена требованием о календарном прогоне** и оставлена в
-тексте только потому, что относится к этому требованию, а не к способности в целом.
-Календарный прогон идёт на вершине основной ветки независимо от изменений контента, поэтому
-при зелёной вершине сайт сходится к ней в пределах названного там отставания. Неопределённо
-долгим расхождение остаётся ровно в том случае, когда прогон вершины **не** проходит, — тогда
-публиковать нечего, и долг про самостоятельное обнаружение расхождения остаётся в силе.
+An operator publication command whose source-selection mode requires the current canonical head SHALL recheck that its exact SHA remains that head immediately before the atomic switch; a stale run SHALL NOT publish. This includes the legacy direct production-static `static-main` path without `--release-tag`. The shared tag-based production-static workflow (`--release-tag` plus validated in-memory Release admission) fixes its source SHA at operation start and SHALL NOT recheck whether that SHA remains current before switching. State-changing publication, deploy, restore, cleanup, and CMS refresh commands for a target site SHALL use its same existing host flock as the single shared writer gate; journal-specific locks protect journal integrity and do not replace this gate. GET and status requests SHALL NOT wait for a busy shared writer gate or mutate operation/site state while another state-changing operation holds it. An existing nonblocking probe MAY acquire the gate briefly to diagnose an unresolved same-process Restore. This does not promise availability while an existing journal-specific lock is held. Each state-changing command SHALL acquire the flock before inspecting durable operation state for admission. If the shared flock is busy, each state-changing command SHALL refuse without changing site state; a cleanup refusal SHALL leave its request retryable through the existing timer. Read-only cleanup-profile selection is not admission and SHALL NOT require the writer gate. Admission SHALL fail closed when durable state shows an active or unfinished operation, except for an already-supported continuation or recovery that verifies the existing operation identity where one is defined. Cleanup MAY complete an already-confirmed terminal cleanup-pending operation under the lock; admission relies on that verified terminal state, never on deleting or resetting its marker or journal. Cleanup under the lock SHALL preserve `current` and rollback targets protected by the existing contract or an unfinished operation. A process restart or released OS flock does not by itself clear unfinished state. Operations whose existing contract requires a storage-space preflight SHALL complete it before their first mutation; this requirement does not add a space preflight to restore or cleanup. Preserve existing rollback confirmation, target checks, and verified backup requirements. If the source advances after the final applicable head check, the selected release remains identifiable by its exact SHA and the site is not automatically changed again. Returning to the new head requires a new explicit local command and the checks applicable to that source-selection mode. An older production pair remains available only through the separately confirmed rollback path; its original CI and artifact evidence must remain valid. The tag-based production-static workflow's explicit older stable Release selection is governed by its exact-SHA CI and compatibility checks above.
 
 #### Scenario: вершина сдвинулась, пока шла сборка
 
-- **WHEN** на момент начала работы проверенный коммит был вершиной, но к моменту
-  последней сверки перед выкладкой вершиной стал другой коммит
-- **THEN** выкладка не начинается
+- **WHEN** the admitted SHA is no longer the canonical head at the final pre-switch check for a source-selection mode that requires a current head
+- **THEN** publication refuses before switching
 
 #### Scenario: вершина сдвинулась после последней сверки
 
-- **WHEN** проверенный коммит был вершиной на момент последней сверки, но ветка сдвинулась
-  во время самой выкладки
-- **THEN** выкладка завершается, и на сайте оказывается уже перекрытый коммит — это
-  допускается контрактом; возврат к вершине произойдёт только со следующей успешной
-  публикацией и данным требованием не гарантируется
+- **WHEN** the canonical branch advances during the atomic switch after the last successful check
+- **THEN** the served release remains one identified candidate; no automatic follow-up publication occurs
 
 #### Scenario: перезапуск старого прогона
 
-- **WHEN** заново запускается прогон тестов для коммита, который больше не является
-  вершиной основной ветки, и он завершается успешно
-- **THEN** публикация не выполняется, и опубликованное состояние сайта не меняется
+- **WHEN** a successful test run is restarted for a SHA that is no longer the admitted head in a source-selection mode that requires a current head
+- **THEN** the local command refuses to publish it
 
 #### Scenario: подтверждённый откат на перекрытый коммит
 
-- **WHEN** участник с правом записи вручную запускает публикацию, явно называя проверенную
-  пару, коммит которой перекрыт, и подтверждая откат
-- **THEN** выкладка выполняется, и факт зафиксирован как откат
+- **WHEN** an operator explicitly selects a retained older pair, supplies a reason, and confirms rollback
+- **THEN** the local command verifies the original CI and artifact evidence and records the rollback
 
 #### Scenario: событийный путь исключением не пользуется
 
-- **WHEN** событийный прогон готов опубликовать пару, коммит которой перекрыт
-- **THEN** выкладка не начинается: исключение доступно только ручному пути с подтверждением
+- **WHEN** an automated CI or CMS event requests publication of a superseded pair
+- **THEN** no publication occurs; only the separate confirmed operator rollback path can select an older pair
 
 ### Requirement: Ручная публикация остаётся доступной
 
-Система SHALL сохранять возможность публикации по явной команде участника с правом записи
-в репозиторий, независимо от событийного пути.
+Публикация доступна только явной локальной команде доверенного оператора. GitHub `workflow_dispatch`, `workflow_run`, CMS webhook и календарное событие SHALL NOT публиковать сайт. Команда SHALL закрепить назначение и source до исполнения candidate code, проверить admission по предыдущему требованию, построить static candidate на сервере из admitted SHA как непривилегированный пользователь, выполнить local candidate checks для sealed snapshot и записать их исход вместе с source, snapshot и digest. Browser checks SHALL use the same sealed static bytes later served; canonical CI run proves the source SHA, а local checks prove the captured content pair. Для paired staging194 rehearsal CMS update и static publication используют один operation ID и fence; global commit разрешён только после приёмки обоих. До commit разрешена только явная recovery; после commit восстановление старой DB запрещено. Существующие production rules для provenance, freshness и подтверждённого rollback сохраняются за пределами scoped staging194 исключений.
 
-Требование намеренно не обещает «только владелец»: ручной запуск доступен любому участнику
-с правом записи, и сужение этого круга — отдельная задача про права доступа, а не про гейт
-публикации.
-
-Ручная публикация SHALL выкладывать **проверенную пару «коммит и снимок»** — тот же
-проверенный артефакт, что публикует событийный путь, — и SHALL NOT собирать сайт из
-текущего состояния системы управления. Непроверенное содержимое SHALL NOT публиковаться.
-
-Для одной вершины проверенных пар может быть **несколько**: снимок того же коммита, снятый
-вчера и сегодня, проверен в обоих случаях, но опорная дата у них разная, поэтому календарные
-страницы различаются. Поэтому ручная публикация SHALL выкладывать **новейшую** проверенную пару
-этой вершины — новизна определяется ревизией контента, а при равной ревизии опорной датой
-снимка, — и SHALL называть выложенную пару. Проверки «пара существует» недостаточно: без выбора
-ручной путь мог бы опубликовать вчерашнее календарное состояние, не объявив это откатом.
-
-**Новейшая проверенная пара — не всегда публикуемая.** Если ревизия её контента ниже высшей
-достигнутой отметки, действует требование «Более старое состояние контента не публикуется поверх
-более нового», и ручной путь исключением из него SHALL NOT быть: выкладка SHALL отказать с
-указанием, что содержимое системы управления новее последней проверенной пары. Опубликовать
-такую пару можно только явно подтверждённым откатом, описанным ниже.
-
-Случай назван отдельно, потому что он **обычный, а не редкий**: отметка растёт по записи
-журнала происхождения, то есть по правке контента, а не по успеху прогона. Значит любой упавший
-прогон нового содержимого оставляет систему ровно в этом состоянии — вершина на месте,
-проверенная пара есть, но она отстала. Без оговорки ручной путь молча вернул бы посетителю
-содержимое, которое редактор уже изменил, и не объявил бы это откатом; два требования при этом
-давали бы противоположные ответы об одном действии.
-
-Если для вершины основной ветки проверенной пары нет, ручная публикация SHALL отказать с
-указанием причины. Повторная выкладка **более старой** проверенной пары остаётся возможной,
-но только как **явно подтверждённый откат**: запускающий указывает идентификатор снимка, и
-подтверждает, что публикует состояние, не соответствующее ни вершине ветки, ни новейшей
-проверенной паре.
-
-Возможность эта **ограничена названным сроком хранения снимка** (capability
-`cms-content-source`): байты медиа хранятся конечное время, и за его пределами пара
-невоспроизводима. Поэтому запрос на выкладку пары старше срока SHALL получать отказ с указанием,
-что снимок больше не хранится, — обещание без границы было бы невыполнимо ровно тогда, когда за
-него хватаются.
-
-Эта оговорка нужна, потому что требование про устаревший результат запрещает публиковать
-коммит, перекрытый в основной ветке, — а у последней проверенной пары коммит как раз
-перекрыт, иначе для вершины пара нашлась бы. Без названного исключения ручной путь обещал бы
-то, что другое требование запрещает; с ним откат остаётся осознанным действием, а не побочным
-следствием отказа.
-
-Подтверждённый откат SHALL фиксироваться: кто выложил, какую пару и почему вершина ветки не
-публикуется.
-
-Прежняя редакция этого требования делала ручной путь названным исключением из требования
-про проверенное содержимое: он публиковал вершину ветки, не требуя успешного прогона. С
-контентом из внешней базы такое исключение перестаёт быть локальным — оно выложило бы
-непроверенное **содержимое**, а не только непроверенный коммит, потому что сборка тянула бы
-живое состояние базы.
-
-**Смысл ручного пути сохраняется НЕ полностью, и сузился он именно здесь.** Прежде он покрывал
-любой отказ событийного пути, включая недоступный или красный прогон. Теперь проверенная пара —
-условие, поэтому уцелел только случай «прогон прошёл, а событие или сама выкладка не
-сработали». Случай «прогона нет вовсе, а сайт выложить надо» ручным путём больше не
-закрывается, и подменять его нечем: любое такое средство публиковало бы непроверенное
-содержимое, то есть отменяло бы главный инвариант этого change. Это **известное отклонение**, а
-не недосмотр: аварийного пути публикации данная capability не даёт. Первая редакция обещала
-«смысл сохраняется полностью» — обещание было неверным.
-
-Требование про устаревший результат распространяется на ручной путь полностью.
-
-**Сценарий «ручной запуск, вершина не сдвинулась» сохранён под прежним именем, но его исход
-заменён на противоположный.** В основной спеке он утверждал ровно то, что здесь отменяется:
-публикация выкладывает состояние ветки, «не требуя события о завершении прогона тестов».
-Описываемая им ситуация никуда не делась — ручной запуск при несдвинувшейся вершине случается
-и обязан быть определён, — поэтому правка здесь не удаление сценария, а замена его исхода:
-выкладывается новейшая проверенная пара этой вершины, а не текущее состояние ветки. Сказано
-это явно, потому что `MODIFIED` заменяет требование целиком: без пометки смена исхода в диффе
-неотличима от недосмотра.
-
-Первая редакция сценарий **удаляла**, заменяя двумя новыми. Так делать нельзя, и строгая
-валидация об этом молчит: она проверяет структуру `MODIFIED`, а исчезновение сценария из
-основной спеки ловит только применение дельты — при архивировании оно отказывает
-(«current spec contains scenario(s) not present in the modified block»). Проверено
-применением в одноразовом worktree.
+Для staging194 static-only и production-static команда использует свежий read-only CMS/content/media capture и выполняет необходимые локальные и browser checks той же static-кандидатуры. Она SHALL switch только `currentStatic`; CMS release/symlink, service, environment, DB/WAL, uploads и CMS identities SHALL оставаться неизменными. Режим не требует CMS-кандидата, CMS-миграции, paired CMS/static SHA или writer fence; отдельный durable journal сохраняет старый static tree, а rollback требует явной причины и восстанавливает его только если pointer всё ещё указывает на принятый candidate. Production-static запрещает CMS-mutating commands. Paired staging194 rehearsal uses the source admission defined above; ordinary production admission remains unchanged.
 
 #### Scenario: ручной запуск, вершина не сдвинулась
 
-- **WHEN** публикация запущена вручную участником с правом записи, вершина основной ветки к
-  моменту выкладки не изменилась, для неё существует одна или несколько пар «коммит и снимок» с
-  успешным прогоном, и ревизия новейшей из них не ниже высшей достигнутой отметки
-- **THEN** публикуется **новейшая** из них, её идентификатор назван, обращения к системе
-  управления не происходит
-- **AND** событие о завершении прогона тестов не требуется, но сам успешный прогон для
-  выкладываемой пары — требуется
+- **WHEN** оператор запускает проверенную пару для допущенного source
+- **THEN** локальная команда проверяет admission и candidate; hosted workflow не публикует
 
 #### Scenario: новейшая проверенная пара отстала от контента
 
-- **WHEN** публикация запущена вручную, вершина не сдвинулась, но ревизия новейшей проверенной
-  пары ниже высшей достигнутой отметки — например прогон нового содержимого завершился неудачей
-- **THEN** выкладка отказывает с указанием, что содержимое системы управления новее последней
-  проверенной пары
-- **AND** опубликовать эту пару можно только явно подтверждённым откатом
+- **WHEN** production provenance показывает более новое состояние контента
+- **THEN** команда отказывает, кроме явно подтверждённого rollback
+
+#### Scenario: staging194 static-only main preserves CMS
+
+- **WHEN** exact current `main` SHA has successful `Tests`, `Lint and Typecheck`, `Security`, and `Lighthouse CI` runs and the read-only CMS/content/media capture plus static candidate checks pass
+- **THEN** the operator command atomically serves the candidate static tree on staging194
+- **AND** the existing CMS code, service, environment, DB/WAL, uploads, roles, and users remain unchanged without a writer fence or paired CMS update
+- **AND** explicit rollback restores the exact prior static tree only while the current pointer still identifies this candidate
+
+#### Scenario: production-static source preserves CMS
+
+- **WHEN** the shared tag-based workflow's current-main SHA fixed at operation start, or explicitly selected stable older Release SHA, passes all four required workflows for that exact SHA and production-static capture plus candidate checks pass; or the legacy direct no-tag path's exact current-main SHA passes all four required workflows, remains current through its pre-switch check, and production-static capture plus candidate checks pass
+- **THEN** the operator atomically serves only the candidate static tree on production
+- **AND** CMS code, service, environment, DB/WAL, uploads, roles, and users remain unchanged
+- **AND** CMS-mutating actions refuse before host mutation and explicit rollback uses the separate production-static journal
 
 #### Scenario: для вершины проверенной пары нет
 
-- **WHEN** публикация запущена вручную без запроса на подтверждённый откат, а для вершины
-  основной ветки проверенной пары нет
-- **THEN** публикация отказывает с указанием причины
-- **AND** содержимое, не прошедшее прогон, не публикуется
+- **WHEN** нет проверенной пары для выбранной production вершины
+- **THEN** команда отказывает
 
 #### Scenario: подтверждённый откат на более старую проверенную пару
 
-- **WHEN** запускающий явно указывает более старую проверенную пару и подтверждает откат
-- **THEN** эта пара выкладывается, несмотря на то что её коммит перекрыт в основной ветке
-- **AND** факт зафиксирован в записи: кто, какая пара, почему не вершина
+- **WHEN** оператор выбирает сохранённую ранее проверенную пару, указывает причину и подтверждает rollback
+- **THEN** локальная команда проверяет исходное свидетельство, целостность артефакта и применимость назначения
 
 #### Scenario: пара старше срока хранения не выкладывается
 
-- **WHEN** запрошена повторная выкладка проверенной пары, снимок которой старше названного срока
-  хранения
-- **THEN** выкладка отказывает с указанием, что снимок больше не хранится
+- **WHEN** требуемый production snapshot или media уже истёк
+- **THEN** команда отказывает
+
+#### Scenario: CI-артефакты старше срока хранения не допускаются
+
+- **WHEN** у выбранного SHA истекли артефакты push run `Tests`, на которых держится admission
+- **THEN** команда отказывает до изменения состояния хоста
 
 #### Scenario: откат без подтверждения не выполняется
 
-- **WHEN** ручная публикация указывает более старую проверенную пару, но подтверждения отката
-  не даёт
-- **THEN** ничего не публикуется: указания пары без подтверждения недостаточно
+- **WHEN** более старая production pair запрошена без причины или явного подтверждения
+- **THEN** команда отказывает
 
 #### Scenario: ручной запуск, вершина сдвинулась во время сборки
 
-- **WHEN** публикация запущена вручную, но к моменту выкладки вершиной основной ветки
-  стал другой коммит
-- **THEN** выкладка не начинается — требование про устаревший результат действует на
-  ручной путь наравне с событийным, включая ту же оговорку про остаточное окно
+- **WHEN** source identity меняется во время подготовки candidate
+- **THEN** команда отказывает до host mutation
 
 ### Requirement: Код из стороннего репозитория не исполняется привилегированно
 
@@ -468,100 +304,45 @@ push, или событие не пришло, — сайт останется �
 
 ### Requirement: Объём гейта назван явно
 
-Документация процесса публикации SHALL называть, какие проверки входят в условие
-публикации, а какие нет. Проверки, не входящие в гейт, SHALL NOT создавать впечатление,
-что они блокируют публикацию.
-
-Единица, в которой называется объём, — **workflow**, а не отдельная проверка внутри него:
-условие публикации подписано на завершение workflow целиком. Отсюда следствие, которое
-документация обязана удерживать: перенос проверки из обязательного прогона в собственный
-workflow выводит её из гейта, даже если сам перечень при этом остаётся правдивым.
+Documentation SHALL list the checks required before an operator publication. A check outside the canonical `Tests` workflow does not block a command only when all mandatory CI jobs passed and the local checks for the exact candidate pair pass. The local command SHALL record its gate results; moving a required check outside the canonical workflow without updating this list is not allowed.
 
 #### Scenario: проверка вне гейта завершилась неудачей
 
-- **WHEN** проверка, не входящая в условие публикации, завершилась неудачей, а прогон
-  тестов прошёл успешно
-- **THEN** публикация выполняется, и это поведение описано в документации процесса как
-  ожидаемое
+- **WHEN** a check outside the canonical CI gate fails, the exact mandatory run succeeds, and an operator starts publication with a candidate that passes local checks
+- **THEN** that check does not block publication, and the process documentation identifies it as outside the gate; CI success alone still does not publish
 
 ### Requirement: Опубликованное состояние сайта одно
 
-Путь публикации боевого сайта SHALL быть ровно один. При переносе публикации на другую
-площадку прежний путь SHALL прекращать публиковать **тем же изменением**, которым вводится
-новый, и его права на прежнюю площадку SHALL быть удалены.
-
-Довод не в аккуратности, а в том, что два опубликованных состояния хуже одного устаревшего.
-Прежняя площадка, продолжающая публиковаться, даёт зелёный сигнал о сайте, которого никто не
-смотрит, — и наблюдение за публикацией начинает отвечать про неё, а не про раздачу, где
-сайт живёт. Расхождение при этом ничем не сигналится: обе публикации успешны, и обе честны
-относительно своей площадки.
-
-Перечень путей публикации SHALL быть объявлен в одном месте, и проверка SHALL сверять с
-этим перечнем шаги автоматизации, фактически передающие содержимое сборки за пределы
-прогона — на площадку публикации или на хост раздачи. Расхождение в любую сторону SHALL
-приводить к отказу: необъявленный найденный шаг и объявленный, но не найденный, — оба
-отказ.
-
-Отбирать шаги тем же признаком, которым потом утверждается их число, SHALL NOT допускаться:
-признак «путь публикации» — свойство того, что шаг делает (передаёт содержимое наружу), а не
-нашего обозначения этого шага. Отбор по обозначению не увидел бы ровно тот случай, ради
-которого проверка существует, — забытый путь, который перестали называть путём публикации,
-но который продолжает публиковать.
-
-Проверка SHALL утверждать **число** таких шагов и SHALL падать при любом числе, кроме
-одного. Ноль — тоже отказ: «путей публикации не найдено» есть
-«проверить не удалось», а не «лишних путей нет».
-
-**Переход SHALL NOT оставлять ноль достижимых опубликованных состояний.** Прежний путь
-прекращает публиковать в том же изменении — но **не раньше**, чем новая раздача подтверждена
-достижимой. Порядок здесь несущий, а не организационный: требование «ровно один путь» само по
-себе выполняется и нулём, а ноль означает, что выложенного сайта нет нигде, и проверить работу
-переезда нечем. Достижимость новой раздачи SHALL быть условием остановки прежней, а не
-следствием её.
-
-**«Отвечает» признаком достижимости SHALL NOT считаться.** Ответ отдают и страница ошибки, и
-конфигурация по умолчанию, и посторонний сайт на том же хосте, и прежний релиз — то есть по
-факту ответа условие выполняется в каждом состоянии, которое оно должно было отсеять.
-Признаком SHALL быть тот же, которым выкладка уже проверяет себя: конечный ответ 200 по имени
-раздачи **без смены имени хоста** по пути, и объявленный на раздаче коммит релиза, равный
-ожидаемому. Первое отсеивает страницу ошибки и чужой сайт, второе — прежний релиз и чужую
-выкладку. Ни одно из двух по отдельности не достаточно.
-
-Наблюдение за публикацией SHALL относиться к той площадке, на которую идёт публикация.
-Наблюдение, оставленное на прежней площадке, требованию не удовлетворяет, даже если оно
-зелёное — точнее, именно потому, что оно зелёное.
+Для production SHALL быть один доверенный локальный operator entrypoint; CI и hosted workflows
+не публикуют и не получают host deployment credentials. При переходе со старого пути он может
+оставаться доступен только до проверки новой раздачи. Старый путь и его права отключаются после
+того, как запрос по имени целевой раздачи вернул 200 без смены hostname и раздача объявила
+ожидаемый `release.json` commit. Наблюдение SHALL проверять именно целевую раздачу.
 
 #### Scenario: прежний путь публикации остался
 
-- **WHEN** введён новый путь публикации, а прежний продолжает публиковать на старую
-  площадку
-- **THEN** проверка падает и называет оба пути
+- **WHEN** операторский entrypoint не стал единственным production-путём после проверки новой раздачи
+- **THEN** старый путь и его права отключаются; hosted publication отказывает
 
 #### Scenario: путей публикации не найдено
 
-- **WHEN** проверка не находит в автоматизации ни одного объявленного пути публикации
-- **THEN** проверка падает как «проверить не удалось», а не проходит
+- **WHEN** целевой operator entrypoint отсутствует
+- **THEN** приёмка отказывает, а отсутствие публикации не считается успешной проверкой
 
 #### Scenario: наблюдение осталось на прежней площадке
 
-- **WHEN** публикация идёт на новую площадку, а наблюдение за опубликованным состоянием
-  спрашивает прежнюю
-- **THEN** это состояние проверкой не считается пройденным: предмет наблюдения не совпадает
-  с предметом публикации
+- **WHEN** наблюдение не проверяет целевую раздачу и её ожидаемый `release.json` commit
+- **THEN** публикация не принимается как проверенная
 
 #### Scenario: новая раздача ещё не подтверждена достижимой
 
-- **WHEN** новый путь публикации введён, но подтверждения нет: конечный ответ по имени
-  раздачи не 200, либо запрос уводит на другое имя хоста, либо объявленный коммит релиза не
-  равен ожидаемому
-- **THEN** прежний путь публикации не останавливается
+- **WHEN** целевая раздача не возвращает ожидаемый ответ и release commit
+- **THEN** прежний путь не отключается
 
 #### Scenario: раздача отвечает, но не тем
 
-- **WHEN** новая раздача отвечает страницей ошибки, конфигурацией по умолчанию или прежним
-  релизом
-- **THEN** это не считается подтверждением достижимости, и прежний путь публикации не
-  останавливается
+- **WHEN** целевая раздача отдаёт ошибку, другой hostname или неожиданный release commit
+- **THEN** новая публикация не считается подтверждённой и прежний путь остаётся доступным
 
 ### Requirement: Опубликованный коммит наблюдаем на самой раздаче
 
@@ -830,242 +611,88 @@ NOT иметь способа эту проверку отключить. Ожи
 
 ### Requirement: Более старое состояние контента не публикуется поверх более нового
 
-Снимок SHALL нести **ревизию контента**, определённую журналом происхождения в capability
-`cms-content-source`. Система SHALL сравнивать ревизию публикуемого снимка с **высшей
-достигнутой отметкой** и SHALL NOT публиковать ревизию ниже неё без явного подтверждения
-участником с правом записи.
+Production SHALL compare the snapshot content revision with the provenance high-water mark. A revision below the mark SHALL require explicit operator confirmation and a local command. Distinguish stale capture (a journal record newer than the snapshot's observed record) from restore regression (observed record is latest but revision is below the mark): stale capture always refuses and is recorded; it cannot be overridden by confirming the old snapshot. Tests may run on the latest state, but SHALL NOT publish it automatically. A local publication command checks the current source/snapshot pair; failed checks leave the site unchanged.
 
-Сравнение идёт с отметкой, а не с ревизией последнего опубликованного состояния: опубликовано
-могло быть не самое новое известное состояние — например после подтверждённого отката, — и
-тогда сравнение с ним пропустило бы второй откат подряд. Отметка отвечает на вопрос «самое
-новое, что система когда-либо видела».
-
-**Ревизия ниже отметки означает два разных события, и смешивать их нельзя.**
-
-- **Снимок устарел:** в журнале есть запись новее **наблюдённой записи снимка** (capability
-  `cms-content-source`), то есть контент изменился после того, как снимок сняли. Такая выкладка
-  SHALL быть **отменена без участия человека** и отмена SHALL быть записана; для состояния
-  последней записи SHALL быть гарантирован **прогон**. Требовать здесь подтверждения нельзя:
-  пять правок подряд быстрее одного прогона — обычный режим работы редактора, и человек
-  оказался бы в цикле подтверждений при полностью исправной системе.
-- **Регресс:** наблюдённая запись — последняя, а ревизия контента всё равно ниже отметки, то есть
-  содержимое вернулось к прежнему (восстановление базы). Здесь и только здесь SHALL требоваться
-  явное подтверждение участником с правом записи.
-
-Сравнивать устаревание по **ревизии** нельзя, и первая редакция этого требования на этом ломалась:
-восстановление базы само создаёт запись журнала, поэтому «есть запись новее ревизии» верно и для
-него — восстановление уходило в устаревание и отменялось без подтверждения, а ветка регресса
-становилась недостижимой. Гейт от регресса при этом оставался формально включённым.
-
-**Гарантируется прогон, а не выкладка.** Новое состояние может не пройти обязательные проверки —
-редактор способен сохранить и опубликовать содержимое, ломающее сборку, — а требование ниже
-запрещает публиковать непроверенное. Поэтому обязательство здесь такое: событие не теряется и
-получает свой прогон; публикация происходит **при успехе** этого прогона, а при неуспехе сайт
-остаётся на прежнем опубликованном состоянии, и расхождение видно как непубликуемое изменение.
-
-Подтверждение SHALL записывать в журнал происхождения запись с маркером «принятие состояния»
-(capability `cms-content-source`), после чего принятое содержимое имеет ревизию **на уровне новой
-отметки**. Это относится к случаю, когда принимается **состояние системы управления** —
-восстановленная база. Ручная выкладка более старой проверенной пары состояние системы управления
-не меняет, поэтому записи «принятие состояния» она SHALL NOT создавать: иначе журнал объявил бы
-текущим содержимое, которого в базе нет, а следующая сверка либо удерживала бы сайт на нём, либо
-требовала лишнего подтверждения. Такая выкладка фиксируется записью об откате, которую требует
-требование о ручной публикации («кто выложил, какую пару и почему вершина ветки не публикуется»), —
-второго журнала здесь не вводится, и это важно: термин «журнал выкладок» в прежней редакции этого
-абзаца не был определён ни одним требованием. Её следствие
-SHALL быть названо прямо: поскольку содержимое системы управления не менялось, следующий обычный
-прогон вернёт сайт к состоянию системы управления — ручной откат сайта временный по построению.
-
-**С названным суточным расписанием у «временного» появилась граница попытки, а не границы
-результата.** Календарный прогон гарантирует **попытку** вернуться к вершине не позже чем через
-сутки (см. требование о календарном прогоне) — но не её успех: то же требование «Гарантируется
-прогон, а не выкладка» выше распространяется и на этот прогон. Если он не пройдёт обязательные
-проверки, сайт останется в состоянии отката дольше названного срока, и это не нарушение
-контракта, а тот же случай «неопределённо долго», сужение которого календарным прогоном уже
-оговорено требованием «Устаревший результат не откатывает сайт». Обещать безусловную отмену
-отката было бы обещанием, которое механизм не выполняет: до появления частоты «временный» не
-обещал даже попытки, теперь обещает попытку не позже чем через сутки — не более того.
-Без этого подтверждение однажды означало бы ручной режим навсегда: содержимое после отката не
-меняется, поэтому каждый следующий календарный прогон и каждая правка кода давали бы ту же
-ревизию ниже отметки и снова требовали человека. Разрешения на будущие откаты это не даёт —
-движение вперёд получает только то состояние, которое человек подтвердил, и только этим
-действием.
-
-Сравнение идёт по ревизии, а не по идентификатору снимка: идентификатор включает опорную дату,
-поэтому вчерашняя база, восстановленная сегодня, дала бы новый идентификатор при старом
-содержимом. Момент снятия снимка не годится по той же причине.
-
-Требование покрывает два случая: гонку прогонов (снимок, снятый раньше, завершился позже) и
-восстановление базы из резервной копии. Без сравнения обычный прогон опубликовал бы
-восстановленное прошлое состояние как текущее, и ничто не сообщило бы, что это регресс, а не
-новая правка.
+Confirming a restored CMS state SHALL append the existing acceptance event and advance the provenance mark. Publishing an older saved site release SHALL record the rollback but SHALL NOT mark CMS content accepted, because the database did not change. After that rollback, calendar or content checks do not return the site automatically; the accepted older site remains until a separate local command publishes the checked current CMS state. Each later restore below the mark requires its own confirmation. This rule preserves the production journal and high-water-mark contract; the staging194 frozen-capture exception is scoped by `cms-content-source`.
 
 #### Scenario: устаревший снимок отменяется без участия человека
 
-- **WHEN** прогон готов опубликовать снимок, а в журнале есть запись новее наблюдённой записи
-  этого снимка
-- **THEN** выкладка отменяется, отмена записана, подтверждения человека не требуется
-- **AND** для состояния последней записи журнала запущен прогон
+- **WHEN** operator candidate snapshot has a journal record newer than its observed record
+- **THEN** the local command refuses and records the reason; confirming the old snapshot cannot override staleness
 
 #### Scenario: новое состояние не прошло проверки
 
-- **WHEN** прогон состояния последней записи журнала завершился неуспехом
-- **THEN** ничего не публикуется, сайт остаётся на прежнем опубликованном состоянии
-- **AND** изменение не считается опубликованным и видно как расхождение
+- **WHEN** checks for the latest journal state fail
+- **THEN** the site remains unchanged and the unpublishable state is reported
 
 #### Scenario: восстановление базы не считается устареванием
 
-- **WHEN** база восстановлена из резервной копии, и снимок снят после этого — наблюдённая запись
-  последняя, а ревизия контента ниже отметки
-- **THEN** случай классифицируется как регресс и требует подтверждения, а не отменяется молча
+- **WHEN** a restored DB snapshot observes the latest journal record but its content revision is below the mark
+- **THEN** it is classified as restore regression and requires explicit confirmation
 
 #### Scenario: база восстановлена из резервной копии
 
-- **WHEN** база системы управления восстановлена в прошлое состояние и запускается обычный
-  прогон
-- **THEN** снимок получает ревизию ниже высшей достигнутой отметки, публикация не выполняется
-  до явного подтверждения участником с правом записи
+- **WHEN** a DB backup is restored and a check runs
+- **THEN** the snapshot is below the high-water mark and no publication occurs before confirmation and a local command
 
 #### Scenario: явное подтверждение разрешает публикацию
 
-- **WHEN** участник с правом записи подтверждает публикацию ревизии ниже отметки
-- **THEN** публикация выполняется, и подтверждение зафиксировано вместе с ревизией и отметкой
+- **WHEN** a trusted operator confirms a restored state below the mark and starts the local command
+- **THEN** acceptance is recorded with the revision and mark, and the current checked pair may publish
 
 #### Scenario: ручная выкладка старой пары не пишет в журнал происхождения
 
-- **WHEN** участник с правом записи выкладывает более старую проверенную пару с подтверждением
-- **THEN** записи «принятие состояния» в журнале происхождения не появляется
-- **AND** факт зафиксирован записью об откате (кто, какая пара, почему не вершина), а следующий
-  обычный прогон публикует состояние системы управления
+- **WHEN** an operator explicitly rolls back to an older saved site pair
+- **THEN** the rollback is recorded, but no CMS acceptance event is added; restoring current CMS content later requires another local command
 
 #### Scenario: после принятого отката обычные прогоны не требуют подтверждения
 
-- **WHEN** после подтверждённой публикации ревизии ниже отметки запускается календарный прогон
-  на том же неизменном контенте
-- **THEN** публикация выполняется без подтверждения, потому что принятое состояние получило
-  ревизию на уровне отметки
+- **WHEN** a calendar check runs after an accepted rollback on unchanged content
+- **THEN** the site does not change automatically; another local command is required to publish
 
 #### Scenario: второй откат подряд снова требует подтверждения
 
-- **WHEN** после принятого отката база восстановлена в ещё более старое состояние
-- **THEN** публикация снова останавливается до явного подтверждения
-
-### Requirement: Изменение состояния сайта по календарю публикуется без правки контента
-
-Часть вывода зависит от опорной даты, а не от контента: семинар перестаёт быть
-запланированным, когда его последнее событие завершилось. Система SHALL выполнять
-публикующий прогон **по расписанию**, независимо от изменений в системе управления, и SHALL
-NOT оставлять такое изменение до следующей посторонней правки.
-
-Расписание SHALL задавать максимальное отставание опубликованного состояния от календаря, и
-это отставание SHALL быть названо. Часовой пояс, в котором определяется опорная дата, SHALL
-быть задан явно и SHALL NOT зависеть от настроек машины, выполняющей прогон.
-
-Названное отставание — **сутки** плюс длительность самого прогона: расписание суточное
-(решение владельца Q23, `docs/demo-2026-08-19-decisions.md:33`, `| Q23 | Свежесть данных |`).
-Число названо требованием, а не оставлено настройкой прогона, потому что от него производен
-порог, при котором опубликованное состояние считается протухшим. Изменённая частота делает
-такой порог неверным, ничем этого не обнаружив: наблюдатель продолжает отвечать «свежо» на
-сайте, отставшем от календаря.
-
-Причина: перечень событий, приводящих к публикации, закрыт изменениями контента. Без
-календарного прогона завершившийся семинар оставался бы «запланированным» неопределённо
-долго — а это утверждение о продукте, которое сайт делает от своего имени.
-
-#### Scenario: завершившийся семинар перестаёт быть запланированным без правок
-
-- **WHEN** последнее событие семинара завершилось, и в системе управления никто ничего не
-  менял
-- **THEN** в пределах названного отставания выполняется публикующий прогон, и семинар
-  показан незапланированным
-
-#### Scenario: опорная дата не зависит от машины
-
-- **WHEN** прогон выполняется на машине с иным часовым поясом
-- **THEN** опорная дата снимка вычисляется в заданном для проекта поясе
-
-### Requirement: Изменение контента приводит к публикации через обязательный прогон
-
-Изменение опубликованного контента в системе управления SHALL приводить к прогону
-обязательных проверок на текущей вершине основной ветки с актуальным снимком контента, и к
-публикации при его успехе. Неуспешный прогон SHALL NOT публиковать — на сайте остаётся
-предыдущее состояние.
-
-Изменением, приводящим к прогону, SHALL считаться: публикация записи, изменение
-опубликованной записи, снятие записи с публикации, удаление записи и изменение медиафайла,
-на который ссылается опубликованный контент. Перечень закрыт по смыслу «опубликованное
-состояние сайта перестало соответствовать контенту»: без снятия и удаления запись,
-убранная редактором, оставалась бы на сайте до чьей-то посторонней правки.
-
-Серия изменений SHALL сходиться к публикации последнего состояния: система SHALL NOT терять
-изменение и SHALL NOT требовать по одной публикации на каждое изменение.
-
-Потерянное оповещение SHALL восстанавливаться сверкой: система SHALL обнаруживать
-расхождение между опубликованным состоянием и текущим контентом без участия оповещения и
-SHALL приводить их в соответствие. Оповещение по сети — доставка без гарантии, и
-рассчитывать на неё как на единственный путь означает оставлять сайт расходящимся с
-контентом на неопределённый срок.
-
-#### Scenario: изменение публикуется
-
-- **WHEN** редактор публикует изменение записи и обязательный прогон завершается успешно
-- **THEN** сайт переопубликован, и изменение видно посетителю
-
-#### Scenario: снятие с публикации приводит к прогону
-
-- **WHEN** редактор снимает запись с публикации или удаляет её
-- **THEN** запускается обязательный прогон, и при успехе сайт переопубликован без этой
-  записи
-
-#### Scenario: изменение медиафайла приводит к прогону
-
-- **WHEN** редактор заменяет медиафайл, на который ссылается опубликованный контент
-- **THEN** запускается обязательный прогон, и при успехе сайт переопубликован с новым файлом
-
-#### Scenario: серия изменений сходится к последнему состоянию
-
-- **WHEN** редактор публикует пять изменений подряд быстрее, чем занимает один прогон
-- **THEN** опубликованный сайт содержит состояние после пятого изменения
-
-#### Scenario: изменение во время прогона не теряется
-
-- **WHEN** редактор публикует изменение, пока идёт прогон с предыдущим снимком
-- **THEN** выкладка идущего прогона отменяется как устаревшая, без участия человека
-- **AND** изменение публикуется следующим прогоном, и его публикация обеспечена
-
-#### Scenario: оповещение потеряно
-
-- **WHEN** оповещение об изменении не доставлено, и опубликованное состояние разошлось с
-  контентом
-- **THEN** расхождение обнаруживается сверкой без участия оповещения, и состояния
-  приводятся в соответствие
-
-#### Scenario: неуспешный прогон не публикует
-
-- **WHEN** обязательный прогон после изменения контента завершается неудачей
-- **THEN** публикация не выполняется, на сайте остаётся предыдущее состояние
+- **WHEN** the CMS database is restored to a still older state after a prior acceptance
+- **THEN** publication stops until the operator separately confirms that restore
 
 ### Requirement: Внешний триггер не выбирает, что собирать
 
-Запрос на пересборку, пришедший из системы управления, SHALL быть аутентифицирован, и
-SHALL NOT определять, какая ветка, какой коммит и какое содержимое собираются. Такой запрос
-сообщает только сам факт изменения контента.
-
-Неаутентифицированный запрос SHALL игнорироваться и SHALL NOT приводить к прогону.
-
-Причина: событийный путь публикации исполняется с правом записи. Триггер, которому позволено
-назвать ref или источник, превращается в способ выложить произвольное содержимое от имени
-сайта.
+Аутентифицированное CMS оповещение MAY запросить только проверки canonical source; оно SHALL NOT выбирать ref, SHA, назначение или candidate и SHALL NOT публиковать сайт. Неаутентифицированный запрос игнорируется. Даже успешная проверка требует отдельной локальной команды оператора для публикации.
 
 #### Scenario: запрос без действительной аутентификации игнорируется
 
-- **WHEN** приходит запрос на пересборку без действительной аутентификации
-- **THEN** прогон не запускается и публикация не выполняется
+- **WHEN** приходит CMS оповещение без действительной аутентификации
+- **THEN** проверки не запускаются и сайт не меняется
 
 #### Scenario: параметры запроса не влияют на собираемое
 
-- **WHEN** аутентифицированный запрос на пересборку содержит указание другой ветки, коммита
-  или источника контента
-- **THEN** собираются текущая вершина основной ветки и контент из настроенной системы
-  управления, а указанное в запросе не используется
+- **WHEN** аутентифицированное оповещение содержит ref, SHA или назначение
+- **THEN** параметры игнорируются, CMS может запросить только проверки canonical source, и публикация не происходит
+
+### Requirement: Host helper is installed from a provenance-bound release artifact
+
+The host helper SHALL be packaged as `host-helper.tar.gz` from the existing installer, modules, and configuration templates. For each use, its CI evidence SHALL bind it to the exact SHA admitted by that mode and the successful canonical `main` `Tests` push run and attempt for that SHA. Staging194 static-only SHALL retain its current-head requirement; paired staging194 SHALL retain its selected eligible ancestor revision without a GitHub Release; production SHALL retain the existing current-head or explicitly selected older stable Release rules for the applicable operator path. Artifact retrieval SHALL reuse the existing CMS artifact admission checks: exactly one artifact for the run, unexpired, bound to its workflow run/head SHA, GitHub's digest for the downloaded ZIP verified, and exactly the expected helper payload in that ZIP. The verified payload SHA-256 SHALL be recorded for the operation. CI SHALL upload the artifact without host credentials. Staging194 may use the exact-SHA CI artifact without a GitHub Release; production SHALL use the same payload bytes attached to the GitHub Release, and SHALL verify the Release asset SHA-256 matches the verified CI payload SHA-256. Destination configurations remain separate. Installation SHALL use the existing installer and SHALL NOT replace installed lock/configuration state, weaken admission gates, or introduce a new delivery service or transport. The existing operator has no self-update behavior. Installation SHALL proceed only over an existing channel proven to be permitted for the destination; an unknown or forbidden channel SHALL cause refusal before installation. Calling the installed helper remotely is not by itself evidence that helper-update delivery is available.
+
+#### Scenario: staging194 static-only installs the exact current-head CI artifact
+
+- **WHEN** the exact current canonical `main` head SHA, successful `Tests` push run/attempt, unique unexpired run-bound artifact, downloaded ZIP GitHub digest, and exact expected helper payload all verify, and an existing delivery channel is proven permitted
+- **THEN** the existing explicit staging194 publication command obtains/verifies that CI artifact, invokes the existing installer through the proven channel, and continues the existing publication flow
+- **AND** staging194-specific configuration remains separate
+- **AND** acceptance verifies the actually served release and required routes
+
+#### Scenario: paired staging194 uses an eligible ancestor artifact without a Release
+
+- **WHEN** paired staging194 admits an eligible ancestor SHA under its existing source and CI gates, the helper artifact is bound to that exact SHA and its successful canonical `main` `Tests` run/attempt, artifact integrity checks pass, and a permitted delivery channel is evidenced
+- **THEN** the existing paired operation can use the CI artifact without requiring a GitHub Release
+- **AND** the admitted SHA remains pinned under the existing paired-operation rules
+
+#### Scenario: production reuses the CI artifact in a GitHub Release
+
+- **WHEN** the verified CI helper payload for a SHA admitted by the existing production mode (including an eligible explicitly selected older stable Release) is attached to its GitHub Release, the canonical `main` push run/attempt is successful for that exact SHA, the Release asset SHA-256 matches the verified CI payload SHA-256, and an existing delivery channel is proven permitted
+- **THEN** production installs those same artifact bytes through the existing installer with production-specific configuration
+
+#### Scenario: artifact channel is not permitted
+
+- **WHEN** the artifact channel is forbidden or unknown for the destination, the exact-SHA/CI/integrity evidence is missing, or the production Release asset digest differs from the verified CI payload
+- **THEN** the existing publication command refuses before installation or changing installed helper, lock, or configuration state; if no permitted delivery channel can be evidenced, the change remains blocked on that concrete channel decision
 
