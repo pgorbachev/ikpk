@@ -20,7 +20,14 @@ function fingerprint(path) {
   });
   return sha(Buffer.from(JSON.stringify(parts)));
 }
-function fixture(path) {
+function addOrganizationFields(db) {
+  db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN organization_anchor_history json;`);
+}
+function fixture(path, withOrganizationFields = false) {
   const db = new Database(path);
   db.exec(`CREATE TABLE pages (
       id INTEGER PRIMARY KEY, document_id varchar(255), title varchar(255), slug varchar(255), body TEXT,
@@ -31,6 +38,7 @@ function fixture(path) {
     INSERT INTO pages VALUES (7,'other','Other','elsewhere','Untouched','elsewhere',1,1,1,NULL,NULL,NULL,NULL,NULL,NULL);
     INSERT INTO components_shared_seos VALUES (9,'Other SEO','Other description',0);
     INSERT INTO pages_cmps VALUES (11,7,9,'shared.seo','seo',NULL);`);
+  if (withOrganizationFields) addOrganizationFields(db);
   db.close();
 }
 function legacyFixtureWithoutPhones(path) {
@@ -99,6 +107,94 @@ test('independent preservation audit permits only seeded Page, SEO component, li
   const rejected = audit();
   assert.equal(rejected.passed, false);
   assert.ok(rejected.differences.some(({ table, kind }) => table === 'pages' && kind === 'row-content'));
+});
+
+test('independent audit accepts the exact five-column Page successor added by schema sync', async () => {
+  const sourceDbPath = join(dir, 'successor-source.db'), candidateDbPath = join(dir, 'successor-candidate.db');
+  fixture(sourceDbPath);
+  copyFileSync(sourceDbPath, candidateDbPath);
+  const step = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url), 'utf8'))
+    .steps.find(({ id }) => id === 'book-seller-page-v1');
+  const manifestPath = join(dir, 'successor-plan.json');
+  writeFileSync(manifestPath, JSON.stringify({ version: 1, steps: [step] }) + '\n');
+  const plan = { manifestPath, planSha256: sha(readFileSync(manifestPath)), steps: [step] };
+  const candidate = new Database(candidateDbPath), binding = addLedger(candidate);
+  addOrganizationFields(candidate);
+  const { apply } = await import('../database/migrations/data-steps/book-seller.mjs');
+  apply(candidate, { onApplied(db, row) {
+    db.prepare('INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,1)').run(binding.lineage, binding.operation, step.id, step.sha256, JSON.stringify(row));
+  } });
+  candidate.close();
+  const receipt = {
+    sourceDbPath, candidateDbPath, planSha256: plan.planSha256, steps: [step], operationId: binding.operation,
+    source: { sourceFileFingerprint: fingerprint(sourceDbPath), snapshotSha256: binding.snapshot, schemaFingerprint: binding.schema },
+    lifecycle: [
+      { event: 'closed-load-started', at: '2026-11-27T09:00:00.000Z' },
+      { event: 'strapi-load-complete', at: '2026-11-27T09:01:00.000Z' },
+    ],
+    candidatePostMigrationSha256: sha(require('node:fs').readFileSync(candidateDbPath)),
+    candidatePostMigrationFileFingerprint: fingerprint(candidateDbPath),
+  };
+  const result = auditMigration({ sourceDbPath, candidateDbPath, plan, receipt });
+  assert.equal(result.passed, true, JSON.stringify(result.differences));
+
+  const changedCandidate = new Database(candidateDbPath);
+  changedCandidate.exec('ALTER TABLE pages DROP COLUMN organization_anchor_history');
+  changedCandidate.close();
+  receipt.candidatePostMigrationSha256 = sha(require('node:fs').readFileSync(candidateDbPath));
+  receipt.candidatePostMigrationFileFingerprint = fingerprint(candidateDbPath);
+  const missingSuccessorColumn = auditMigration({ sourceDbPath, candidateDbPath, plan, receipt });
+  assert.equal(missingSuccessorColumn.passed, false);
+  assert.ok(missingSuccessorColumn.differences.some(({ table, kind }) => table === 'pages' && kind === 'book-page-schema-mismatch'),
+    JSON.stringify(missingSuccessorColumn.differences));
+});
+
+test('independent audit accepts both exact historical book hashes on the exact organization Page successor schema', async () => {
+  const legacyShas = [
+    '870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1',
+    '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21',
+  ];
+  const verify = async (digest) => {
+    const sourceDbPath = join(dir, `legacy-book-source-${digest}.db`);
+    const candidateDbPath = join(dir, `legacy-book-candidate-${digest}.db`);
+    fixture(sourceDbPath, true);
+    const step = JSON.parse(readFileSync(new URL('../database/migrations/plan.json', import.meta.url), 'utf8'))
+      .steps.find(({ id }) => id === 'book-seller-page-v1');
+    const manifestPath = join(dir, `legacy-book-plan-${digest}.json`);
+    writeFileSync(manifestPath, JSON.stringify({ version: 1, steps: [step] }) + '\n');
+    const plan = { manifestPath, planSha256: sha(readFileSync(manifestPath)), steps: [step] };
+    const source = new Database(sourceDbPath), binding = addLedger(source);
+    const { apply } = await import('../database/migrations/data-steps/book-seller.mjs');
+    apply(source, { onApplied(db, row) {
+      db.prepare('INSERT INTO ikpk_data_migration_history VALUES (?,?,?,?,?,1)')
+        .run(binding.lineage, binding.operation, step.id, step.sha256, JSON.stringify(row));
+    } });
+    source.prepare(`INSERT INTO ikpk_migration_operations
+      (operation_id,lineage_id,source_snapshot_sha256,source_schema_sha256,created_at) VALUES (?,?,?,?,1)`)
+      .run('book-seller-prior-operation', binding.lineage, sha('prior snapshot'), sha('prior schema'));
+    source.prepare(`UPDATE ikpk_data_migration_history SET operation_id=?,payload_sha256=?,completed_at=? WHERE step_id=?`)
+      .run('book-seller-prior-operation', digest, '2026-01-01T00:00:00.000Z', step.id);
+    source.close();
+    copyFileSync(sourceDbPath, candidateDbPath);
+
+    const receipt = {
+      sourceDbPath, candidateDbPath, planSha256: plan.planSha256, steps: [step], operationId: binding.operation,
+      source: { sourceFileFingerprint: fingerprint(sourceDbPath), snapshotSha256: binding.snapshot, schemaFingerprint: binding.schema },
+      lifecycle: [
+        { event: 'closed-load-started', at: '2026-11-27T09:00:00.000Z' },
+        { event: 'strapi-load-complete', at: '2026-11-27T09:01:00.000Z' },
+      ],
+      candidatePostMigrationSha256: sha(require('node:fs').readFileSync(candidateDbPath)),
+      candidatePostMigrationFileFingerprint: fingerprint(candidateDbPath),
+    };
+    return auditMigration({ sourceDbPath, candidateDbPath, plan, receipt });
+  };
+
+  for (const digest of legacyShas) {
+    const result = await verify(digest);
+    assert.equal(result.passed, true, `${digest}: ${JSON.stringify(result.differences)}`);
+  }
+  await assert.rejects(verify(sha('unlisted historical book helper')), /book Page migration history is not bound to the verified source lineage/);
 });
 
 test('a valid inherited book ledger preserves editorial text and SEO independently of documentId', async () => {

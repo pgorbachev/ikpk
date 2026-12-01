@@ -85,6 +85,14 @@ test('refuses missing or extra page columns without inserting any book records',
   generated.exec('ALTER TABLE pages ADD COLUMN generated_extra TEXT GENERATED ALWAYS AS (id + 1) VIRTUAL');
   assert.throws(() => apply(generated, { onApplied() {} }), /unsupported Strapi postimage schema for pages/);
   assert.equal(generated.prepare("SELECT count(*) AS n FROM pages WHERE slug='knigi-i-uchebnye-materialy'").get().n, 0);
+
+  const incompleteSuccessor = database(t);
+  incompleteSuccessor.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
+    ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;`);
+  assert.throws(() => apply(incompleteSuccessor, { onApplied() {} }), /unsupported Strapi postimage schema for pages/);
+  assert.equal(incompleteSuccessor.prepare("SELECT count(*) AS n FROM pages WHERE slug='knigi-i-uchebnye-materialy'").get().n, 0);
 });
 
 test('initializes an unseeded legacy Page with the supported seller fields without changing other rows', async (t) => {
@@ -93,7 +101,8 @@ test('initializes an unseeded legacy Page with the supported seller fields witho
   db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
     ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
     ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
-    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;`);
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN organization_anchor_history json;`);
   const before = read(db);
 
   assert.deepEqual(apply(db, { onApplied() {} }), { createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 });
@@ -105,7 +114,7 @@ test('initializes an unseeded legacy Page with the supported seller fields witho
   const seeded = post.pages.filter((row) => row.slug === 'knigi-i-uchebnye-materialy');
   assert.equal(seeded.length, 2);
   assert.ok(seeded.every((row) => row.seller_name === null && row.seller_inn === null
-    && row.seller_ogrnip === null && row.show_privacy_previous_edition === null));
+    && row.seller_ogrnip === null && row.show_privacy_previous_edition === 1 && row.organization_anchor_history === null));
 });
 
 test('continues refusing unknown columns beyond the supported seller fields', async (t) => {
@@ -114,7 +123,8 @@ test('continues refusing unknown columns beyond the supported seller fields', as
   db.exec(`ALTER TABLE pages ADD COLUMN seller_name varchar(255);
     ALTER TABLE pages ADD COLUMN seller_inn varchar(255);
     ALTER TABLE pages ADD COLUMN seller_ogrnip varchar(255);
-    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean;
+    ALTER TABLE pages ADD COLUMN show_privacy_previous_edition boolean DEFAULT '1';
+    ALTER TABLE pages ADD COLUMN organization_anchor_history json;
     ALTER TABLE pages ADD COLUMN unexpected TEXT;`);
   const before = read(db);
 

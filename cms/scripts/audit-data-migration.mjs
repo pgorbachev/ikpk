@@ -61,7 +61,10 @@ const KNOWN_RENAMES = new Map([
 ]);
 const CONTACT_PHONES = { center_phone: '+7 (812) 646-54-50', manager_phone: '+7 981 038-77-97' };
 const STUDENT_DOCUMENT_FORM_URL = 'https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/?telemetry_sign=v1%3A6%3Adirect_link.2b373ae14476af8c466795c40598e242f26f55b15de21454f4c9dcb4d5acb8c4';
-const LEGACY_BOOK_SELLER_SHA = '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21';
+const LEGACY_BOOK_SELLER_SHAS = new Set([
+  '870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1',
+  '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21',
+]);
 const BOOK_PAGE = {
   slug: 'knigi-i-uchebnye-materialy',
   title: 'Книги и учебные материалы',
@@ -77,6 +80,13 @@ const BOOK_SEED_COLUMNS = {
   components_shared_seos: ['id', 'seo_title', 'seo_description', 'noindex'],
   pages_cmps: ['id', 'entity_id', 'cmp_id', 'component_type', 'field', 'order'],
 };
+const BOOK_PAGE_SUCCESSOR_ADDITIONS = [
+  { name: 'seller_name', type: 'varchar(255)' },
+  { name: 'seller_inn', type: 'varchar(255)' },
+  { name: 'seller_ogrnip', type: 'varchar(255)' },
+  { name: 'show_privacy_previous_edition', type: 'boolean', defaultValue: "'1'", rowValue: { integer: '1' } },
+  { name: 'organization_anchor_history', type: 'json' },
+];
 const BOOK_SEED_SEO_ADDITIONS = ['og_title', 'og_description'];
 const CURRENT_CONTENT_ADDITIONS = {
   promotions: { name: 'type', type: 'varchar(255)' },
@@ -281,7 +291,8 @@ function normalizeAddedTableDefinition(definition, table, column) {
   if (definition.type !== 'table') return definition;
   const quoted = `(?:"${column.name}"|\`${column.name}\`|\\[${column.name}\\]|${column.name})`;
   const columnType = column.type.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const normalized = definition.sql.replace(new RegExp(`,\\s*${quoted}\\s+${columnType}(?:\\s+null)?(?=\\s*,|\\s*\\)$)`, 'i'), '');
+  const defaultValue = column.defaultValue == null ? '' : `\\s+default\\s+${column.defaultValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
+  const normalized = definition.sql.replace(new RegExp(`,\\s*${quoted}\\s+${columnType}(?:\\s+null)?${defaultValue}(?=\\s*,|\\s*\\)$)`, 'i'), '');
   return { ...definition, sql: normalized };
 }
 function deriveKnownTransforms(sourceDb, plan, receipt) {
@@ -379,7 +390,7 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
         try { legacyResult = JSON.parse(rawHistory.result_json); } catch { legacyResult = null; }
         const legacyHashAccepted = step.id === 'book-seller-page-v1' && step.phase === 'after-sync' && step.kind === 'data'
           && step.handler === 'book-seller' && step.path === 'data-steps/book-seller.mjs'
-          && rawHistory.payload_sha256 === LEGACY_BOOK_SELLER_SHA && rawHistory.operation_id !== receipt?.operationId
+          && LEGACY_BOOK_SELLER_SHAS.has(rawHistory.payload_sha256) && rawHistory.operation_id !== receipt?.operationId
           && (json(legacyResult) === json({ createdPages: 0, createdSeoComponents: 0, createdPageLinks: 0 })
             || json(legacyResult) === json({ createdPages: 2, createdSeoComponents: 2, createdPageLinks: 2 }))
           && Number.isFinite(Date.parse(rawHistory.completed_at ?? ''));
@@ -422,6 +433,13 @@ function deriveKnownTransforms(sourceDb, plan, receipt) {
 }
 function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidateColumns = columns) {
   const rows = collectRows(sourceDb, sourceTable, columns).map(({ keyed }) => ({ ...keyed }));
+  if (sourceTable === 'pages' && transforms.bookSeller) {
+    for (const addition of BOOK_PAGE_SUCCESSOR_ADDITIONS) {
+      if (!columns.some(({ name }) => name === addition.name) && candidateColumns.some(({ name }) => name === addition.name)) {
+        for (const row of rows) row[addition.name] = addition.rowValue ?? null;
+      }
+    }
+  }
   if (sourceTable === 'components_shared_seos') {
     for (const name of BOOK_SEED_SEO_ADDITIONS) {
       if (!columns.some(({ name: existing }) => existing === name) && candidateColumns.some(({ name: candidate }) => candidate === name)) {
@@ -452,6 +470,7 @@ function expectedTableRows(sourceDb, sourceTable, columns, transforms, candidate
         body: BOOK_PAGE.body, legacy_id: BOOK_PAGE.slug, created_at: int(BOOK_PAGE.createdAt),
         updated_at: int(published ? BOOK_PAGE.publishedAt : BOOK_PAGE.createdAt),
         published_at: published ? int(BOOK_PAGE.publishedAt) : null,
+        show_privacy_previous_edition: int(1),
       }, candidateColumns));
     } else if (sourceTable === 'components_shared_seos') {
       const id = next('components_shared_seos');
@@ -1353,7 +1372,9 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
   if (ledger.length !== expectedDataSteps.length) differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-set-mismatch' });
   for (const step of expectedDataSteps) {
     const row = ledger.find(({ step_id }) => step_id === step.id);
-    const legacyBookSeller = row?.step_id === 'book-seller-page-v1' && row.payload_sha256 === LEGACY_BOOK_SELLER_SHA
+    const legacyBookSeller = step.id === 'book-seller-page-v1' && step.phase === 'after-sync' && step.kind === 'data'
+      && step.handler === 'book-seller' && step.path === 'data-steps/book-seller.mjs'
+      && row?.step_id === 'book-seller-page-v1' && LEGACY_BOOK_SELLER_SHAS.has(row.payload_sha256)
       && row.operation_id !== receipt.operationId && sourceLedger.some(old => old.step_id === row.step_id && json(valueKey(old)) === json(valueKey(row)));
     if (!row || (row.payload_sha256 !== step.sha256 && !legacyBookSeller) || !operations.some(({ operation_id }) => operation_id === row.operation_id)) {
       differences.push({ table: 'ikpk_data_migration_history', kind: 'ledger-step-mismatch', stepId: step.id });
@@ -1503,7 +1524,11 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
           : originalExpected;
         const columns = candidate.prepare(`PRAGMA table_xinfo(${quote(table)})`).all();
         const actual = columns.map(({ name }) => name);
-        if (!exactColumnSet(actual, expected) || columns.some(({ hidden }) => Number(hidden) !== 0)) {
+        const supportedSchemas = table === 'pages'
+          ? [expected, [...expected, ...BOOK_PAGE_SUCCESSOR_ADDITIONS.map(({ name }) => name)]]
+          : [expected];
+        if (!supportedSchemas.some((schemaColumns) => exactColumnSet(actual, schemaColumns))
+            || columns.some(({ hidden }) => Number(hidden) !== 0)) {
           differences.push({ table, kind: 'book-page-schema-mismatch', schemaSha256: sha(Buffer.from(json(actual))) });
         }
       }
@@ -1524,6 +1549,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       const formAddition = table === 'pages' && transforms.studentDocumentForm
         && !before.some(({ name }) => name === STUDENT_FORM_FIELD)
         ? { name: STUDENT_FORM_FIELD, type: 'varchar(255)' } : null;
+      const bookPageAdditions = table === 'pages' && transforms.bookSeller
+        ? BOOK_PAGE_SUCCESSOR_ADDITIONS.filter(({ name }) => !before.some((column) => column.name === name)
+          && after.some((column) => column.name === name)) : [];
+      expected.push(...bookPageAdditions.map((column) => ({ ...column, notnull: 0, defaultValue: column.defaultValue ?? null, pk: 0 })));
       const occurrenceColumns = table === 'schedule_entries' && transforms.occurrence?.addingColumns
         ? OCCURRENCE_COLUMNS.map(name => ({ name, type: 'varchar(255)' })) : [];
       expected.push(...occurrenceColumns.map(column => ({ ...column, notnull: 0, defaultValue: null, pk: 0 })));
@@ -1557,6 +1586,8 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, a
       }
       if (formAddition) afterRelations.definitions = afterRelations.definitions
         .map(item => normalizeAddedTableDefinition(item, table, formAddition));
+      for (const column of bookPageAdditions) afterRelations.definitions = afterRelations.definitions
+        .map((item) => normalizeAddedTableDefinition(item, table, column));
       if (acceptedAddition) afterRelations = {
         ...afterRelations,
         definitions: afterRelations.definitions.map((item) => normalizeAddedTableDefinition(item, table, addition)),

@@ -17,7 +17,10 @@ const MODULE_PATH = fileURLToPath(import.meta.url);
 const CMS_ROOT = resolve(dirname(MODULE_PATH), '..');
 const require = createRequire(join(CMS_ROOT, 'package.json'));
 const LEDGER_TABLE = 'ikpk_data_migration_history';
-const LEGACY_BOOK_SELLER_SHA = '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21';
+const LEGACY_BOOK_SELLER_SHAS = new Set([
+  '870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1',
+  '645ec7800d64cd531f54c4a24945c6f1fbd31512052165b84f17bbf6427a7f21',
+]);
 const LINEAGE_TABLE = 'ikpk_migration_lineage';
 const STEP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]+$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -621,7 +624,7 @@ function bindOperationToSource(db, { operationId, lineageId, sourceSnapshotSha25
 function verifiedLegacyBookSeller(db, row, lineageId, step, operationId) {
   if (step.id !== 'book-seller-page-v1' || step.phase !== 'after-sync' || step.kind !== 'data'
       || step.handler !== 'book-seller' || step.path !== 'data-steps/book-seller.mjs'
-      || row.payload_sha256 !== LEGACY_BOOK_SELLER_SHA || !row.operation_id || row.operation_id === operationId) return false;
+      || !LEGACY_BOOK_SELLER_SHAS.has(row.payload_sha256) || !row.operation_id || row.operation_id === operationId) return false;
   let result;
   try { result = JSON.parse(row.result_json); } catch { return false; }
   const validResult = JSON.stringify(result) === JSON.stringify({ createdPages: 0, createdSeoComponents: 0, createdPageLinks: 0 })

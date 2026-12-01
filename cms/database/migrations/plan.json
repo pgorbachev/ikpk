@@ -427,7 +427,7 @@
       "kind": "data",
       "handler": "book-seller",
       "path": "data-steps/book-seller.mjs",
-      "sha256": "870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1",
+      "sha256": "6e66be02dbf9650539f9c0f4dafa79aed4f94689006fbada23a1bef06582612a",
       "source": {
         "strapiVersion": "5.51.2",
         "schema": {
@@ -463,7 +463,7 @@
         "identity": "No matching Page exists, or one exact published/draft seed pair exists with current-site published text and SEO."
       },
       "postconditions": {
-        "data": "Create only the confirmed Page pair and its SEO components and links; preserve a confirmed existing pair."
+        "data": "Create only the confirmed Page pair and its SEO components and links; preserve a confirmed existing pair. The Page postimage allows either the exact prior columns or those columns plus exactly seller_name, seller_inn, seller_ogrnip, show_privacy_previous_edition, and organization_anchor_history."
       },
       "readback": {
         "kind": "independent-page-component-link-and-ledger-audit"
@@ -545,7 +545,7 @@
     "files": [
       {
         "path": "database/migrations/data-steps/book-seller.mjs",
-        "sha256": "870bda38b4c160446d9b91a606e26b9ab28f0d63fa8b8a1b8edc137e10fd96e1"
+        "sha256": "6e66be02dbf9650539f9c0f4dafa79aed4f94689006fbada23a1bef06582612a"
       },
       {
         "path": "database/migrations/data-steps/reviewed-schedule-v2.mjs",
@@ -561,7 +561,7 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "524a3de4cff5b647d7eefc96691fed620a5f7fec6e4b03ae8674e7613d5df8de"
+        "sha256": "0f015adbccd19741487f23d4ea78265427912de331e4b4b4589230ce955a228f"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -629,7 +629,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "02431afbcf9a2bfe7cb08a1352443806fabb26ad05127f3f4ed2ba67d4c9c948"
+        "sha256": "873065a2c9579df37e8a706d0264695e56442b188beeada0992adf1381059920"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",
