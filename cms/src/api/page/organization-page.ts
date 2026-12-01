@@ -1,3 +1,5 @@
+import { privacyDisclosureError } from '../../lib/privacy-disclosures';
+import { htmlToText } from './organization-page-markdown';
 import { errors } from '@strapi/utils';
 import { BOOK_PAGE_SLUG, checkBookSellerDetails } from '../../lib/book-seller';
 import { isTrustedImport } from '../../seminar-management/rules.js';
@@ -74,7 +76,7 @@ export function organizationAnchorHistory(pageValue: {
 async function pageVersion(strapi, documentId: string, published: boolean) {
   return strapi.db.query(PAGE_UID).findOne({
     where: { documentId, publishedAt: published ? { $notNull: true } : { $null: true } },
-    populate: { organization_sections: { populate: ['details'] }, privacy_previous_edition: true },
+    populate: { organization_sections: { populate: ['details', 'documents'] }, privacy_previous_edition: true },
   });
 }
 
@@ -101,19 +103,30 @@ export function registerOrganizationPageDocuments(strapi) {
       if (slug !== 'politika-konfidencialnosti') return next();
     }
 
+    const isPublishing = context.action === 'publish' || context.params?.status === 'published';
+    const showPrevious = Object.prototype.hasOwnProperty.call(data, 'show_privacy_previous_edition')
+      ? data.show_privacy_previous_edition : current?.show_privacy_previous_edition;
     const validationError = await organizationPageValidationError(strapi, {
       slug,
       body: Object.prototype.hasOwnProperty.call(data, 'body') ? data.body : current?.body,
       sections: slug === ORGANIZATION_SLUG
         ? (Object.prototype.hasOwnProperty.call(data, 'organization_sections') ? data.organization_sections : current?.organization_sections)
         : undefined,
+      requirePrivacyDocument: isPublishing && showPrevious === true,
       privacyPreviousEdition: slug === 'politika-konfidencialnosti'
         ? (Object.prototype.hasOwnProperty.call(data, 'privacy_previous_edition') ? data.privacy_previous_edition : current?.privacy_previous_edition)
         : undefined,
     });
     if (validationError) throw new ValidationError(validationError);
 
-    if (slug !== ORGANIZATION_SLUG) return next();
+    if (slug !== ORGANIZATION_SLUG) {
+      if (isPublishing) {
+        const error = privacyDisclosureError(htmlToText(Object.prototype.hasOwnProperty.call(data, 'body') ? data.body : current?.body));
+        if (error) throw new ValidationError(error);
+      }
+      return next();
+    }
+
 
     const hasSections = Object.prototype.hasOwnProperty.call(data, 'organization_sections');
     const currentSections = draft?.organization_sections ?? published?.organization_sections ?? [];

@@ -37,7 +37,8 @@ function newSection(sections: Section[], reservedAnchors: string[]): Section {
 }
 
 function knownLinkedSection(section: Section) {
-  return ['section-2', 'section-3', '2', '3'].includes(section.anchor) || ['2', '3'].includes(section.legacyAnchor);
+  return section.kind === 'pedagogical_staff' ||
+    ['section-2', 'section-3', '2', '3'].includes(section.anchor) || ['2', '3'].includes(section.legacyAnchor);
 }
 
 function moveRow<T>(items: T[], index: number, offset: number) {
@@ -168,7 +169,7 @@ export default function SiteOrganizationPages() {
               <select id={`section-kind-${index}`} value={section.kind} disabled={busy} onChange={(event) => updateSection(index, { kind: event.currentTarget.value })}>
                 {kindOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              {section.kind !== 'basic' && section.kind !== 'education' && section.kind !== 'pedagogical_staff' && <textarea aria-label={`Текст раздела ${section.title}`} value={section.bodyText} disabled={busy} rows={6} onChange={(event) => updateSection(index, { bodyText: event.currentTarget.value })} />}
+              <textarea aria-label={`Текст раздела ${section.title}`} value={section.bodyText} disabled={busy} rows={6} onChange={(event) => updateSection(index, { bodyText: event.currentTarget.value })} />
               {section.kind === 'basic' && <Flex direction="column" alignItems="stretch" gap={2}>
                 <Typography variant="delta" tag="h4">Основные сведения</Typography>
                 {section.details.map((detail, row) => <Flex key={row} direction="column" alignItems="stretch" gap={2} padding={3} background="neutral100">

@@ -26,6 +26,8 @@ import Breadcrumbs from '../components/Breadcrumbs.astro';
 import RichContent from '../components/RichContent.astro';
 import { cleanBodyHtml, getPage, managedPdfHref } from '../lib/data';
 import { renderRichText } from '../lib/rich-text-render';
+import { privacyDisclosureError } from '../../../cms/src/lib/privacy-disclosures.ts';
+import { htmlToText } from '../../../cms/src/api/page/organization-page-markdown.ts';
 
 const page = getPage('politika-konfidencialnosti');
 const managed = Boolean(page);
@@ -34,8 +36,9 @@ const description = page?.seo_description || 'Условия использов�
 const managedBody = managed && typeof page?.body_html === 'string'
   ? cleanBodyHtml(renderRichText(page.body_html), { type: 'static_page', id: 'politika-konfidencialnosti', path: Astro.url.pathname, includeLegacyPanels: false })
   : undefined;
-if (managed && !managedBody?.html.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/[\s\u00a0]/g, '').trim()) {
-  throw new Error('В опубликованной записи политики отсутствует действующий текст.');
+if (managed) {
+  const error = privacyDisclosureError(htmlToText(managedBody?.html));
+  if (error) throw new Error(error);
 }
 if (managed && page?.show_privacy_previous_edition !== undefined && typeof page.show_privacy_previous_edition !== 'boolean') {
   throw new Error('Признак размещения предыдущей редакции политики должен быть логическим.');

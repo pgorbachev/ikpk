@@ -9,12 +9,38 @@ const LEGACY_SIGNED_OFFER = '/documents/publichnaya-oferta-s-pechatyu.pdf';
 const PDF_STORAGE_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Row = Record<string, any>;
 
-function relationId(value: unknown): number | null {
-  const relation = typeof value === 'object' && value !== null ? value as Row : null;
-  const operationValue = relation?.connect ?? relation?.set;
-  const operation = Array.isArray(operationValue) ? operationValue[0] : operationValue;
-  const id = relation?.id ?? (typeof operation === 'object' && operation !== null ? (operation as Row).id : operation) ?? value;
-  return Number.isInteger(Number(id)) && Number(id) > 0 ? Number(id) : null;
+function documentReferences(value: unknown): (number | string)[] {
+  if (Array.isArray(value)) return value.flatMap(documentReferences);
+  if (value && typeof value === 'object') {
+    const relation = value as Row;
+    return documentReferences(relation.set ?? relation.connect ?? relation.id ?? relation.documentId);
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return [value];
+  if (typeof value !== 'string' || !value.trim()) return [];
+  return /^\d+$/.test(value) ? [Number(value)] : [value];
+}
+
+async function documentPlacementError(strapi: any, references: (number | string)[], privacy: boolean): Promise<string | null> {
+  if (!references.length) return null;
+  const ids = references.filter((id) => typeof id === 'number');
+  const documentIds = references.filter((id) => typeof id === 'string');
+  const documents: Row[] = await strapi.db.query(DOCUMENT_UID).findMany({
+    where: { $or: [{ id: { $in: ids } }, { documentId: { $in: documentIds } }] }, populate: ['active_version'],
+  });
+  const byId = new Map<number | string, Row>(documents.flatMap((document) => [
+    [document.id, document], [document.documentId, document],
+  ]));
+  for (const reference of references) {
+    const document = byId.get(reference);
+    if (document?.purpose === 'payment_offer_signed') {
+      return 'Подписанная оферта доступна только в форме оплаты.';
+    }
+    if (!document?.name?.trim() || !document.active_version?.id || (privacy && document.purpose !== 'general')) {
+      return privacy ? 'Выберите именованный действующий PDF предыдущей редакции с общим назначением.'
+        : 'К разделу можно привязать только именованный действующий PDF.';
+    }
+  }
+  return null;
 }
 
 function normalizePublicHref(value: string): string | null {
@@ -73,15 +99,25 @@ export async function organizationPageValidationError(strapi: any, input: {
   body: unknown;
   sections?: unknown;
   privacyPreviousEdition?: unknown;
+  requirePrivacyDocument?: boolean;
 }): Promise<string | null> {
-  const signedHrefs = await signedOfferHrefSet(strapi);
   const values = [input.body, ...sectionTextValues(input.sections)];
-  if (values.some((value) => hrefsFromRichText(value).some((href) => signedHrefs.has(href)))) {
-    return 'Обычная ссылка на оферту с печатью и её старые адреса запрещены. Используйте ссылку формы оплаты.';
+  const links = values.flatMap(hrefsFromRichText);
+  if (links.length) {
+    const signedHrefs = await signedOfferHrefSet(strapi);
+    const signedLink = links.find((href) => signedHrefs.has(href));
+    if (signedLink) {
+      return `Ссылка ${signedLink} ведёт на оферту с печатью. Для неё предусмотрена ссылка в форме оплаты.`;
+    }
   }
-  if (input.slug === PRIVACY_SLUG && relationId(input.privacyPreviousEdition) !== null) {
-    const relation = await strapi.db.query(DOCUMENT_UID).findOne({ where: { id: relationId(input.privacyPreviousEdition) } });
-    if (relation?.purpose === 'payment_offer_signed') return 'Подписанная оферта не может быть предыдущей редакцией политики.';
+  if (input.slug === PRIVACY_SLUG) {
+    const references = documentReferences(input.privacyPreviousEdition);
+    if (input.requirePrivacyDocument && references.length === 0) {
+      return 'Выберите действующий PDF предыдущей редакции или отключите его показ.';
+    }
+    return documentPlacementError(strapi, references, true);
   }
-  return null;
+  const sections = Array.isArray(input.sections) ? input.sections : [];
+  return documentPlacementError(strapi, sections.flatMap((section: Row) =>
+    documentReferences(section?.documents ?? section?.documentIds)), false);
 }

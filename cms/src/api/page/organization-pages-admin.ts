@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Strapi's dynamically registered admin routes are not typed. */
+import { privacyDisclosureError } from '../../lib/privacy-disclosures';
 import { createHash } from 'node:crypto';
 import { htmlForEditorValue, htmlToText, MAX_BODY_LENGTH, textToHtml } from './organization-page-markdown';
 import { organizationPageValidationError } from './organization-page-validation';
@@ -109,9 +110,10 @@ function revisionOf(draft: Row, published: Row): string {
   return createHash('sha256').update(JSON.stringify([stablePage(draft), stablePage(published)])).digest('hex');
 }
 
-function protectedDraftProjection(row: Row) {
+function protectedDraftProjection(row: Row, seo: Row | null | undefined) {
   return [row.slug, row.legacy_id, row.center_phone, row.manager_phone, row.student_document_form_url,
-    row.seller_name, row.seller_inn, row.seller_ogrnip];
+    row.seller_name, row.seller_inn, row.seller_ogrnip,
+    seo?.og_title ?? null, seo?.og_description ?? null, seo?.noindex === true, relationId(seo?.og_image)];
 }
 
 async function loadPayload(strapi: any) {
@@ -168,38 +170,6 @@ function badPageBody(body: Row, slug: string): string | null {
   return null;
 }
 
-function policyPublishError(bodyText: string, page: Row): string | null {
-  const text = htmlToText(bodyText).replace(/\s+/g, ' ');
-  if (text.replace(/\s/g, '').length < 2000 || !/персональн/i.test(text)) return 'Добавьте полный текст действующей политики и сведения о персональных данных.';
-  const section = (startMarker: string, endMarkers: string[]) => {
-    const start = text.toLocaleLowerCase('ru').indexOf(startMarker);
-    const ends = endMarkers.map((marker) => text.toLocaleLowerCase('ru').indexOf(marker, start + startMarker.length)).filter((index) => index > start);
-    const end = ends.length ? Math.min(...ends) : -1;
-    return start >= 0 ? text.slice(start, end > start ? end : undefined).toLocaleLowerCase('ru') : '';
-  };
-  const chat = section('1.1.4.', ['1.2.']);
-  const foreignCounter = section('1.4.2.', ['1.4.3.', '1.4.4.']);
-  const ownCounter = section('1.4.4.', ['1.4.5.']);
-  const chatData = /(?:^|[^а-яё])имя(?:$|[^а-яё])/i.test(chat) && /телефон|способ связи/i.test(chat) && /текст обращени/i.test(chat);
-  const chatRecipients = /битрикс|bitrix/i.test(chat)
-    && /(?:переписк|обращени|данн)[\s\S]{0,240}(?:через|по канал|поступ|переда)[\s\S]{0,180}(?:инфраструктур|оператор|платформ)/i.test(chat)
-    && /(?:инфраструктур|оператор|платформ)[\s\S]{0,240}(?:администрац|владельц сайта)/i.test(chat);
-  const chatTiming = /(?:загрузчик|платформ|чат)[\s\S]{0,160}(?:при открытии страницы|при загрузке страницы)/i.test(chat)
-    && /браузер[\s\S]{0,180}(?:платформ|чат)[\s\S]{0,120}до (?:действия|взаимодействия) пользователя/i.test(chat)
-    && (/(?:до отправки первого сообщени[яе])[\s\S]{0,120}согласие[\s\S]{0,100}виджет/i.test(chat)
-      || /согласие[\s\S]{0,120}до отправки первого сообщени[яе][\s\S]{0,100}виджет/i.test(chat));
-  const foreignCounterDisclosure = foreignCounter.includes('57020224')
-    && /метрик/i.test(foreignCounter) && /виджет/i.test(foreignCounter) && /отзыв/i.test(foreignCounter)
-    && /(?:получател|обработ|обрабат|переда|поступа)[\s\S]{0,100}яндекс/i.test(foreignCounter)
-    && /не (?:счётчик|счетчик)[\s\S]{0,100}(?:администрац|сайт)/i.test(foreignCounter);
-  const ownCounterDisclosure = ownCounter.includes('39506315') && /метрик/i.test(ownCounter)
-    && /администрац/i.test(ownCounter) && /получател[ья][\s\S]{0,100}яндекс/i.test(ownCounter);
-  if (!chatData || !chatRecipients || !chatTiming || !foreignCounterDisclosure || !ownCounterDisclosure) {
-    return 'Политика должна сохранять сведения о данных и потоке обращений через чат, его получателях и назначении обоих счётчиков. Проверьте разделы 1.1.4 и 1.4.';
-  }
-  if (page.show_privacy_previous_edition !== false && !relationId(page.privacy_previous_edition)) return 'Выберите действующий PDF предыдущей редакции или отключите его показ.';
-  return null;
-}
 
 function route(strapi: any, method: string, path: string, handler: (ctx: any) => Promise<void>) {
   strapi.admin?.routes?.admin?.routes?.push({
@@ -336,25 +306,20 @@ export function registerOrganizationPagesAdmin(strapi: any) {
           const rows = await trx('pages').select('id', 'slug', 'legacy_id', 'center_phone', 'manager_phone', 'student_document_form_url', 'seller_name', 'seller_inn', 'seller_ogrnip', 'published_at').where('document_id', pair.draft.documentId);
           const draftRow = rows.find((row: Row) => row.published_at === null);
           const publishedRow = rows.find((row: Row) => row.published_at !== null);
-          if (!draftRow || !publishedRow || JSON.stringify(protectedDraftProjection(draftRow)) !== JSON.stringify(protectedDraftProjection(publishedRow))) {
+          if (!draftRow || !publishedRow || JSON.stringify(protectedDraftProjection(draftRow, pair.draft.seo)) !== JSON.stringify(protectedDraftProjection(publishedRow, pair.published.seo))) {
             ctx.conflict('У черновика есть другие изменения страницы. Сначала согласуйте их в обычной записи CMS; редактор разделов их не опубликует.'); return;
           }
           const linkError = await organizationPageValidationError(strapi, {
             slug, body: pair.draft.body,
             sections: slug === ORGANIZATION_SLUG ? pair.draft.organization_sections : undefined,
             privacyPreviousEdition: slug === PRIVACY_SLUG ? pair.draft.privacy_previous_edition : undefined,
+            requirePrivacyDocument: slug === PRIVACY_SLUG && pair.draft.show_privacy_previous_edition !== false,
           });
           if (linkError) { ctx.badRequest(linkError); return; }
           if (slug === PRIVACY_SLUG) {
-            const error = policyPublishError(pair.draft.body ?? '', pair.draft);
+            const error = privacyDisclosureError(htmlToText(pair.draft.body));
             if (error) { ctx.badRequest(error); return; }
-            if (pair.draft.show_privacy_previous_edition !== false) {
-              const previousId = relationId(pair.draft.privacy_previous_edition);
-              const previous = previousId == null ? null : await strapi.db.query(DOCUMENT_UID).findOne({ where: { id: previousId }, populate: ['active_version'] });
-              if (!previous || previous.purpose !== 'general' || !previous.name?.trim() || !relationId(previous.active_version)) {
-                ctx.badRequest('Предыдущей редакцией может быть только именованный действующий PDF с общим назначением.'); return;
-              }
-            }
+
           }
           await strapi.documents(PAGE_UID).publish({ documentId: pair.draft.documentId });
           const updated = await versionsFor(strapi, slug);
