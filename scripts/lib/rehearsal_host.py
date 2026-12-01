@@ -5772,6 +5772,29 @@ def _capture_migration_pause(root: Path, operation_id: str, source_sha: str, *, 
         os.close(root_fd)
 
 
+def _verify_prepared_organization_seed(config: dict[str, Any], artifact: Path, dependencies: Path,
+                                       candidate: Path, receipt: Path, operation_id: str,
+                                       seed_dir: Path, seed_sha: str, vault: Path) -> None:
+    candidate_digest = sha256_file(candidate)
+    result = _run_as_cms(
+        config, artifact, [config.get("nodeBinary", "/usr/bin/node"),
+                           str(artifact / "scripts/run-data-migrations.mjs"), "verify-organization-seed",
+                           "--operation-id", operation_id, "--candidate-db", str(candidate),
+                           "--artifact-dir", str(artifact), "--receipt", str(receipt)],
+        timeout=300, read_only_path=[artifact, dependencies, seed_dir, vault, candidate, receipt],
+        environment={"IKPK_PRIVATE_DOCUMENTS_ROOT": str(vault)},
+    )
+    try:
+        proof = json.loads(result)
+    except ValueError as error:
+        raise HostFailure("prepared organization seed auditor returned invalid JSON") from error
+    if (not isinstance(proof, dict) or proof.get("passed") is not True
+            or proof.get("operationId") != operation_id or proof.get("seedSha256") != seed_sha
+            or proof.get("candidateDatabaseSha256") != candidate_digest
+            or sha256_file(candidate) != candidate_digest):
+        raise HostFailure("prepared organization seed audit differs from the admitted operation or database")
+
+
 def _install_migrated_database(config: dict[str, Any], source_root: Path, operation_id: str,
                                old_cms_root: Path, *, review_controls: Optional[list[dict]] = None,
                                provenance: Optional[dict] = None, current_review: Optional[dict] = None,
@@ -5889,6 +5912,9 @@ def _install_migrated_database(config: dict[str, Any], source_root: Path, operat
     finally:
         database.close()
     _assert_no_database_handles(candidate)
+    if organization_seed:
+        _verify_prepared_organization_seed(config, execution_artifact, dependencies, candidate, receipt,
+                                           operation_id, seed_dir, seed_sha, live.parent / LIVE_DIRECTORY)
     return candidate, artifact_dir, _cms_payload_sha256(artifact_dir, uploads_root, dependencies)
 
 
