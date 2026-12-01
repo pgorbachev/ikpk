@@ -14,6 +14,44 @@ from scripts.lib.rehearsal_state import RehearsalState
 
 
 class PairedProductionRecoveryTests(unittest.TestCase):
+    def test_incompatible_old_pair_recovers_by_verified_forward_commit_of_switched_candidate(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-paired-forward-recovery-") as temporary:
+            root = Path(temporary)
+            old_static = root / "old-static"
+            old_static.mkdir()
+            releases = root / "static-releases"
+            candidate = releases / ("a" * 40 + "-forward-recovery")
+            candidate.mkdir(parents=True)
+            current = root / "current-static"
+            current.symlink_to(candidate)
+            state_root = root / "state"
+            state_root.mkdir()
+            state = RehearsalState(state_root)
+            operation_id = "forward-recovery"
+            state.begin(operation_id, "a" * 40, {"staticPath": str(old_static),
+                "staticTreeSha256": rehearsal_host._tree_sha256(old_static),
+                "cmsPath": str(root / "cms-old")})
+            state.confirm_fence(operation_id, lambda: True)
+            state.mark_cms_activated(operation_id)
+            candidate_digest = rehearsal_host._tree_sha256(candidate)
+            state._append({"version": 1, "record": "paired-static-switch-intent",
+                "operationKind": "paired", "operationId": operation_id,
+                "sourceSha": "a" * 40, "candidateStaticPath": str(candidate.resolve()),
+                "staticTreeSha256": candidate_digest})
+            config = {"profile": "production-paired", "stateDir": str(state_root),
+                "currentStatic": str(current), "staticReleaseRoot": str(releases)}
+
+            with patch.object(rehearsal_host, "_assert_paired_automatic_rollback_pdf_compatible",
+                              side_effect=rehearsal_host.HostFailure("old pair is incompatible")), \
+                 patch.object(rehearsal_host, "_static_publish", return_value={
+                     "phase": "committed", "operationId": operation_id,
+                     "sourceSha": "a" * 40, "staticTreeSha256": candidate_digest}):
+                result = rehearsal_host._recover(config, state, operation_id)
+
+            self.assertEqual(result["phase"], "committed")
+            self.assertEqual(result["recoveryOutcome"], "verified-forward-commit")
+            self.assertEqual(current.resolve(), candidate.resolve())
+
     def test_host_cli_exposes_production_paired_recovery(self):
         calls = []
         with patch.object(rehearsal_host, "dispatch",

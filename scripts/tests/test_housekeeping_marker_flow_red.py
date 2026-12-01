@@ -135,6 +135,44 @@ class HostMarkerFlowTests(unittest.TestCase):
             self.assertEqual(host.dispatch(args)['phase'], 'recovered')
             self.assertFalse(self.marker.exists(), 'repeated recovery left marker')
 
+    def test_verified_forward_recovery_runs_terminal_cleanup_before_clearing_marker(self):
+        state = host.RehearsalState(self.state_dir)
+        state.begin('flow-one', 'a' * 40, {'staticPath': str(self.releases),
+                                           'staticTreeSha256': host._tree_sha256(self.releases),
+                                           'cmsPath': str(self.releases)})
+        self.marker.write_text(json.dumps({'version':1, 'operationId':'flow-one',
+                                          'profile':'staging194', 'phase':'active'}))
+        args = Namespace(profile='staging194', action='recover', operation_id='flow-one',
+                         backup_sha256=None, restore_fingerprint=None)
+        cleanup_calls = []
+        def cleanup(config, state, operation_id):
+            self.assertTrue(self.marker.exists(), 'marker removed before cleanup completed')
+            cleanup_calls.append(operation_id)
+            return {'removedCmsReleases': []}
+        with patch.object(host, '_recover', return_value={
+                    'phase':'committed', 'recoveryOutcome':'verified-forward-commit'}), \
+             patch.object(host, '_cleanup_after_commit', side_effect=cleanup):
+            result = host.dispatch(args)
+        self.assertEqual(result['phase'], 'committed')
+        self.assertEqual(cleanup_calls, ['flow-one'])
+        self.assertFalse(self.marker.exists(), 'verified forward recovery left a stale marker')
+
+    def test_cleanup_pending_forward_recovery_keeps_marker(self):
+        state = host.RehearsalState(self.state_dir)
+        state.begin('flow-one', 'a' * 40, {'staticPath': str(self.releases),
+                                           'staticTreeSha256': host._tree_sha256(self.releases),
+                                           'cmsPath': str(self.releases)})
+        self.marker.write_text(json.dumps({'version':1, 'operationId':'flow-one',
+                                          'profile':'staging194', 'phase':'active'}))
+        args = Namespace(profile='staging194', action='recover', operation_id='flow-one',
+                         backup_sha256=None, restore_fingerprint=None)
+        with patch.object(host, '_recover', return_value={
+                    'phase':'committed', 'recoveryOutcome':'verified-forward-commit'}), \
+             patch.object(host, '_cleanup_after_commit', return_value={'cleanupPending':True}):
+            result = host.dispatch(args)
+        self.assertTrue(result['cleanupPending'])
+        self.assertTrue(self.marker.exists(), 'cleanup-pending marker was removed')
+
 
     def test_successful_commit_closes_marker_only_after_durable_commit(self):
         state = host.RehearsalState(self.state_dir)
@@ -151,7 +189,7 @@ class HostMarkerFlowTests(unittest.TestCase):
         def cleanup(config, state, operation_id):
             self.assertIn('static-main-committed', [row['record'] for row in state._operation_rows(operation_id)])
             host._clear_site_publication_marker(config, operation_id)
-            return []
+            return {}
         with patch.object(host, '_static_main_commit', side_effect=commit), \
              patch.object(host, '_cleanup_site_releases', side_effect=cleanup):
             self.assertEqual(host.dispatch(self.args)['phase'], 'committed')

@@ -2037,6 +2037,22 @@ def _cleanup_after_commit(config: dict[str, Any], state: RehearsalState, operati
     return {**result, "cleanupPending": True, "cleanupError": workspace_error[:500]}
 
 
+def _finish_recovery_terminal(config: dict[str, Any], state: RehearsalState,
+                              operation_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    if result.get("phase") == "recovered":
+        marker = _read_site_publication_marker(config)
+        if marker and marker["operationId"] == operation_id:
+            _clear_site_publication_marker(config, operation_id)
+    elif (result.get("phase") == "committed"
+          and result.get("recoveryOutcome") == "verified-forward-commit"):
+        result.update(_cleanup_after_commit(config, state, operation_id))
+        if not result.get("cleanupPending"):
+            marker = _read_site_publication_marker(config)
+            if marker and marker["operationId"] == operation_id:
+                _clear_site_publication_marker(config, operation_id)
+    return result
+
+
 def _save_bytes(path: Path, payload: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.parent.is_symlink():
@@ -9533,9 +9549,12 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
                     # The accepted candidate already owns the public pointer. Finish B
                     # through the ordinary paired checks; never restore an old release
                     # whose managed routes have now been retired.
-                    return _static_publish(config, state, argparse.Namespace(
+                    result = _static_publish(config, state, argparse.Namespace(
                         operation_id=operation_id, source_sha=start["sourceSha"],
                         browser_digest=switch_intent["staticTreeSha256"]))
+                    if result.get("phase") != "committed":
+                        raise HostFailure("switched candidate did not complete its durable paired commit")
+                    return {**result, "recoveryOutcome": "verified-forward-commit"}
                 except Exception as error:
                     raise HostFailure(f"paired managed PDF rollback is incompatible and forward recovery of the switched candidate failed: {error}") from error
     live = Path(config["cmsDatabase"]).resolve(strict=True)
@@ -10112,19 +10131,11 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                                   expected_fingerprint=args.restore_fingerprint)
             else:
                 result = _recover(config, state, args.operation_id)
-            if result.get("phase") == "recovered":
-                marker = _read_site_publication_marker(config)
-                if marker and marker["operationId"] == args.operation_id:
-                    _clear_site_publication_marker(config, args.operation_id)
-            return result
+            return _finish_recovery_terminal(config, state, args.operation_id, result)
         if args.action == "finalize-recover":
             result = _recover(config, state, args.operation_id,
                               finalize_restore_fingerprint=args.restore_fingerprint)
-            if result.get("phase") == "recovered":
-                marker = _read_site_publication_marker(config)
-                if marker and marker["operationId"] == args.operation_id:
-                    _clear_site_publication_marker(config, args.operation_id)
-            return result
+            return _finish_recovery_terminal(config, state, args.operation_id, result)
         if args.action == "cms-update":
             return _cms_update(config, state, args)
         if args.action == "static-publish":

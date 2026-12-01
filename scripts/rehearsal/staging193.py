@@ -2864,6 +2864,11 @@ def report_static_cleanup(result: dict) -> None:
         print(f"warning: static source kept, remove by hand if unneeded: {path}", file=sys.stderr)
 
 
+def verified_forward_commit(result: dict) -> bool:
+    return (result.get("phase") == "committed"
+            and result.get("recoveryOutcome") == "verified-forward-commit")
+
+
 def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Optional[dict]:
     profile = getattr(args, "profile", "staging194")
     install_host_helper = getattr(args, "install_host_helper", False)
@@ -3234,6 +3239,9 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                 else:
                     if no_mutation.get("phase") == "recovered":
                         return
+                    if verified_forward_commit(no_mutation):
+                        report_static_cleanup(no_mutation)
+                        return
                     raise Refusal("production pre-activation recovery returned an unexpected phase")
         backup_dir = backup_root(args.backup_dir, profile)
         target = backup_dir / f"{args.operation_id}.tar"
@@ -3283,7 +3291,10 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                 restored = parse_host_json(ssh_remote(["restore", "--operation-id", args.operation_id,
                     "--backup-sha256", record["sha256"], "--restore-fingerprint", fingerprint],
                     profile=profile, input_bytes=payload))
-                if restored.get("phase") == "recovered" and restored.get("dataRestored") is False:
+                if ((restored.get("phase") == "recovered" and restored.get("dataRestored") is False)
+                        or verified_forward_commit(restored)):
+                    if verified_forward_commit(restored):
+                        report_static_cleanup(restored)
                     return
                 if restored.get("phase") != "restore-staged":
                     raise Refusal("production backup restore did not remain fenced for provenance")
@@ -3299,8 +3310,10 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
             # final post-fence backup and before any DB/code switch.
             result_bytes = ssh_remote(["recover", "--operation-id", args.operation_id], profile=profile)
         result = parse_host_json(result_bytes)
-        if result.get("phase") != "recovered":
+        if result.get("phase") != "recovered" and not verified_forward_commit(result):
             raise Refusal(f"explicit recovery did not complete: {result.get('phase')}")
+        if verified_forward_commit(result):
+            report_static_cleanup(result)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
