@@ -240,10 +240,9 @@ test('reloading after a conflict prevents further edits until the draft arrives'
     assert.equal(await page.getByRole('combobox', { name: 'Страница' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: /сохранить черновик/i }).isDisabled(), true);
     releaseReload();
-    await page.waitForFunction(() => {
-      const field = document.getElementById('page-title');
-      return field?.value === 'Сведения об организации' && !field.disabled;
-    });
+    const restoredTitle = page.locator('#page-title:enabled');
+    await restoredTitle.waitFor();
+    assert.equal(await restoredTitle.inputValue(), 'Сведения об организации');
   } finally {
     releaseReload();
     await page.close();
