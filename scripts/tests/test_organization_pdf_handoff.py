@@ -75,6 +75,50 @@ class OrganizationPdfHandoffTests(unittest.TestCase):
         self.assertEqual(self.current.resolve(), self.old)
         self.assertFalse((self.release_root / source.name).exists())
 
+    def test_bad_preflight_digest_keeps_legacy_serving_permissions(self):
+        source, _, _ = self.candidate(109)
+        self.root.chmod(0o2775)
+        self.release_root.chmod(0o2775)
+        with self.assertRaisesRegex(rehearsal_host.HostFailure, 'sealed release digest mismatch'):
+            rehearsal_host._activate_cms_pdf_release(self.config, {
+                'releaseId': source.name, 'expectedCurrent': 'releases/legacy-static', 'treeDigest': '9' * 64,
+            })
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertEqual(os.stat(self.root).st_mode & 0o7777, 0o2775)
+        self.assertEqual(os.stat(self.release_root).st_mode & 0o7777, 0o2775)
+
+    def test_protected_preflight_requires_the_dialog_link_before_switching(self):
+        source, _, _ = self.candidate(110)
+        (source / 'oplata/index.html').unlink()
+        with self.assertRaisesRegex(rehearsal_host.HostFailure, 'payment dialog'):
+            self.switch(source, 'releases/legacy-static')
+        self.assertEqual(self.current.resolve(), self.old)
+
+    def test_recovery_cancels_an_intent_interrupted_before_preparation_write(self):
+        source, _, _ = self.candidate(111)
+        session = rehearsal_host._static_main_managed_pdf_session(self.config)
+        publisher = rehearsal_host._PUBLICATION_REMOTE_MODULE
+        write_json = publisher.write_json
+        child = os.fork()
+        if child == 0:
+            try:
+                def interrupted(file, value):
+                    if file == session.preparation:
+                        os._exit(41)
+                    write_json(file, value)
+                publisher.write_json = interrupted
+                self.switch(source, 'releases/legacy-static')
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 41)
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertTrue(Path(session.pending).exists())
+        self.assertFalse(Path(session.preparation).exists())
+        self.assertEqual(rehearsal_host._activate_cms_pdf_release(self.config, {'recoverPending': True}),
+                         {'status': 'cancelled', 'releaseId': source.name})
+        self.assertFalse(Path(session.pending).exists())
+        self.assertEqual(self.current.resolve(), self.old)
+
     def test_restore_cannot_reopen_a_retired_url_through_the_privileged_handoff(self):
         first, retired, _ = self.candidate(103)
         self.switch(first, 'releases/legacy-static')
