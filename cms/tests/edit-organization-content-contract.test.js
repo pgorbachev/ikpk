@@ -40,9 +40,7 @@ test('privacy, books, and teacher editorial settings use the approved fields', (
   assert.equal(teacher.attributes.hidden_from_listings?.default, false);
 });
 
-test('document and version content types are distinct and represent PDF files and purpose', {
-  todo: 'Pending the private PDF storage workflow; versions intentionally have no public media field',
-}, () => {
+test('document versions describe private PDF metadata; the admin workflow remains separate', () => {
   const document = schema('api/site-document/content-types/site-document/schema.json');
   const version = schema('api/site-document-version/content-types/site-document-version/schema.json');
 
@@ -51,7 +49,11 @@ test('document and version content types are distinct and represent PDF files an
   assert.ok(Object.values(document.attributes).some((field) =>
     field.type === 'enumeration' && ['payment_offer_signed', 'organization_offer_unsigned', 'general']
       .every((purpose) => field.enum?.includes(purpose))));
-  assert.ok(Object.values(version.attributes).some((field) =>
-    field.type === 'media' && field.multiple === false && field.allowedTypes?.includes('files')),
-  'each version holds one file; PDF validation is enforced by the document workflow');
+  assert.equal(version.attributes.storage_key?.type, 'string');
+  assert.equal(version.attributes.storage_key?.private, true);
+  assert.equal(version.attributes.sha256?.type, 'string');
+  assert.equal(version.attributes.file_size?.type, 'biginteger');
+  assert.equal(version.attributes.mime_type?.default, 'application/pdf');
+  assert.equal(Object.values(version.attributes).some((field) => field.type === 'media'), false,
+    'private files stay outside Strapi public uploads/media; admin upload and version selection remain separate work');
 });

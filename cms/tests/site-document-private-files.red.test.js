@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
@@ -84,6 +84,21 @@ test('private PDF storage ingress exposes the approved helper contract', async (
     await assert.rejects(upload(storePrivatePdf, filePath, [pdf]), /directory|vault|path/i);
     assert.deepEqual(await readFile(filePath), sentinel);
     assert.equal((await stat(filePath)).isFile(), true);
+  });
+
+  await t.test('rejects non-canonical, symlinked, or broadly accessible vault directories', async (st) => {
+    const { root, directory } = await fixture(st);
+    const alias = join(root, 'vault-alias');
+    await symlink(directory, alias);
+
+    await assert.rejects(upload(storePrivatePdf, `${root}/missing/../vault`, [pdf]), /canonical/i);
+    await assert.rejects(upload(storePrivatePdf, alias, [pdf]), /directory|symlink|canonical/i);
+
+    await chmod(directory, 0o750);
+    await assert.rejects(upload(storePrivatePdf, directory, [pdf]), /private|accessible/i);
+    await chmod(directory, 0o700);
+
+    assert.deepEqual(await readdir(directory), []);
   });
 
   await t.test('removes partial output when the source stream fails', async (st) => {
