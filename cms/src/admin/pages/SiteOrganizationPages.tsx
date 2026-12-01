@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Box, Button, Checkbox, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Textarea, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
-import { useBlocker, useNavigate } from 'react-router-dom';
+import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { nextOrganizationSectionAnchor } from './organization-section-key';
 
 type Detail = { id?: number; label: string; valueText: string; phoneSource: string };
@@ -83,6 +83,7 @@ export default function SiteOrganizationPages() {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
   const requestInProgress = useRef(false);
+  const sectionViewRef = useRef<HTMLDivElement>(null);
 
   const savedPage = pages.find((page) => page.slug === selectedSlug);
   const isDirty = Boolean(draft && savedPage && JSON.stringify(draft) !== JSON.stringify(savedPage));
@@ -132,6 +133,10 @@ export default function SiteOrganizationPages() {
     if (window.confirm('Есть несохранённые изменения. Покинуть страницу и потерять их?')) blocker.proceed();
     else blocker.reset();
   }, [blocker]);
+
+  useEffect(() => {
+    if (isOrganization) sectionViewRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [activeSectionAnchor, isOrganization]);
 
   const editableDocuments = useMemo(() => documents.filter((document) => document.purpose !== 'payment_offer_signed'), [documents]);
   const filteredDocuments = useMemo(() => {
@@ -283,6 +288,7 @@ export default function SiteOrganizationPages() {
           <Textarea id="organization-intro" value={draft.bodyText} disabled={busy} rows={4} onChange={(event) => update({ bodyText: event.currentTarget.value })} />
         </Field.Root>
 
+        <div ref={sectionViewRef} style={{ scrollMarginTop: '8rem' }}>
         {!activeSection ? <>
           <Typography variant="beta" tag="h3">Разделы страницы</Typography>
           <Button variant="secondary" disabled={busy} onClick={addSection}>Добавить раздел</Button>
@@ -408,9 +414,10 @@ export default function SiteOrganizationPages() {
               const id = Number(value);
               if (id && !activeSection.documentIds.includes(id)) updateSection(activeSection.anchor, { documentIds: [...activeSection.documentIds, id] });
             }}>
-              {filteredDocuments.filter((document) => !activeSection.documentIds.includes(document.id)).map((document) => <SingleSelectOption key={document.id} value={document.id}>{documentLabel(document, editableDocuments)} · {document.purpose}</SingleSelectOption>)}
+              {filteredDocuments.filter((document) => !activeSection.documentIds.includes(document.id)).map((document) => <SingleSelectOption key={document.id} value={document.id}>{documentLabel(document, editableDocuments)}</SingleSelectOption>)}
             </SingleSelect>
           </Field.Root>
+          <Link to="/content-manager/collection-types/site-documents" target="_blank" rel="noopener noreferrer">Открыть документы организации</Link>
           <Typography>Подписанная оферта исключена из списка. Чтобы изменить ссылку, выберите действующий документ с опубликованным PDF.</Typography>
           <Flex gap={2} wrap="wrap">
             <Button variant="tertiary" disabled={busy || activeSectionIndex <= 0} onClick={() => update({ sections: moveRow(draft.sections, activeSectionIndex, -1) })}>Переместить раздел выше</Button>
@@ -422,6 +429,7 @@ export default function SiteOrganizationPages() {
             }}>Удалить раздел</Button>
           </Flex>
         </>}
+        </div>
       </>}
     </Flex></Box>
 
