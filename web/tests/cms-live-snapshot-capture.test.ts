@@ -1532,6 +1532,106 @@ describe('site phones through live capture and offline Astro build', () => {
   });
 });
 
+describe('редактируемое содержимое организации в живом снимке', () => {
+  it('публикует разделы организации, видимость преподавателя, реквизиты продавца и текст политики', async () => {
+    const source = dataset();
+    const pages = source.pages!.records;
+    const organization = pages.find((page) => page.slug === 'page-002')!;
+    Object.assign(organization, {
+      slug: organizationSlug,
+      legacy_id: organizationSlug,
+      title: 'Сведения об организации',
+      body: '<p>Вступительный текст страницы сведений.</p>',
+      organization_sections: [
+        {
+          anchor: 'about',
+          legacy_anchor: 'section-1',
+          title: 'Основные сведения',
+          visible: true,
+          kind: 'basic',
+          body: '<p>Текст раздела сведений.</p>',
+          details: [{ label: 'Лицензия', value: 'ЛИ-123', phone_source: null }],
+          programs: [],
+        },
+        {
+          anchor: 'education',
+          legacy_anchor: 'section-4',
+          title: 'Образование',
+          visible: true,
+          kind: 'education',
+          body: '<p>Текст раздела образования.</p>',
+          details: [],
+          programs: [{ name: 'Психология', duration: '3 года', format: 'Заочная' }],
+        },
+      ],
+    });
+
+    const books = pages.find((page) => page.slug === 'knigi-i-uchebnye-materialy')!;
+    Object.assign(books, {
+      seller_name: 'ИП Редакционный',
+      seller_inn: '781234567890',
+      seller_ogrnip: '321780000000001',
+    });
+
+    pages.push({
+      ...without(base('page', 5, 'Политика конфиденциальности'), 'name'),
+      slug: 'politika-konfidencialnosti',
+      legacy_id: 'politika-konfidencialnosti',
+      title: 'Политика конфиденциальности',
+      body: '<h2>Редакция политики</h2><p>Обновлённый текст и ссылки.</p>',
+      seo: seo('Политика конфиденциальности'),
+      center_phone: null,
+      manager_phone: null,
+      show_privacy_previous_edition: false,
+    });
+
+    const teachers = source.teachers!.records;
+    Object.assign(teachers[0]!, { hidden_from_listings: true });
+
+    const cms = await stub({ pages: { records: pages }, teachers: { records: teachers } });
+    const dir = outDir();
+    try {
+      const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir });
+
+      expect(run.status, `опубликованный снимок не собран:\n${run.output}`).toBe(0);
+
+      const types = typesOf(readSnapshot(dir));
+      const capturedPages = types.static_pages!;
+      const capturedOrganization = capturedPages.find((page) => page.slug === organizationSlug)!;
+      const sections = capturedOrganization.organization_sections as Record<string, unknown>[];
+      expect(sections.map(({ anchor, legacy_anchor }) => [anchor, legacy_anchor])).toEqual([
+        ['about', 'section-1'],
+        ['education', 'section-4'],
+      ]);
+      expect(sections[0]).toMatchObject({
+        title: 'Основные сведения',
+        kind: 'basic',
+        visible: true,
+        body_html: '<p>Текст раздела сведений.</p>',
+        details: [{ label: 'Лицензия', value: 'ЛИ-123', phone_source: null }],
+      });
+      expect(sections[1]).toMatchObject({
+        title: 'Образование',
+        kind: 'education',
+        programs: [{ name: 'Психология', duration: '3 года', format: 'Заочная' }],
+      });
+
+      expect(capturedPages.find((page) => page.slug === 'knigi-i-uchebnye-materialy')).toMatchObject({
+        body_html: defaultBookPage.body,
+        seller_name: 'ИП Редакционный',
+        seller_inn: '781234567890',
+        seller_ogrnip: '321780000000001',
+      });
+      expect(capturedPages.find((page) => page.slug === 'politika-konfidencialnosti')).toMatchObject({
+        body_html: '<h2>Редакция политики</h2><p>Обновлённый текст и ссылки.</p>',
+        show_privacy_previous_edition: false,
+      });
+      expect(types.teachers!.find((teacher) => teacher.legacy_id === 'teach-001'))
+        .toMatchObject({ hidden_from_listings: true });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe('published Open Graph metadata through capture and build', () => {
   it('renders unique OG properties on article, program and seminar URLs', async () => {
     const source = dataset();
