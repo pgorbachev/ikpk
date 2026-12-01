@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Box, Button, Checkbox, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Textarea, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useBlocker, useNavigate } from 'react-router-dom';
@@ -50,7 +50,7 @@ function moveRow<T>(items: T[], index: number, offset: number) {
   return next;
 }
 
-function documentLabel(document: DocumentChoice, all: DocumentChoice[]) {
+function documentLabel(document: Pick<DocumentChoice, 'id' | 'name'>, all: DocumentChoice[]) {
   const sameName = all.filter((candidate) => candidate.name === document.name);
   if (sameName.length < 2) return document.name;
   return `${document.name} · документ №${document.id}`;
@@ -82,6 +82,7 @@ export default function SiteOrganizationPages() {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
+  const requestInProgress = useRef(false);
 
   const savedPage = pages.find((page) => page.slug === selectedSlug);
   const isDirty = Boolean(draft && savedPage && JSON.stringify(draft) !== JSON.stringify(savedPage));
@@ -91,6 +92,9 @@ export default function SiteOrganizationPages() {
   const blocker = useBlocker(Boolean(isDirty));
 
   const load = useCallback(async (keepSelection = true) => {
+    if (requestInProgress.current) return;
+    requestInProgress.current = true;
+    setBusy(true);
     setError('');
     setFeedback('');
     try {
@@ -105,6 +109,10 @@ export default function SiteOrganizationPages() {
       setOpenProgramIndex(null);
       setDocumentFilter('');
     } catch (cause: unknown) { setError(errorText(cause)); }
+    finally {
+      requestInProgress.current = false;
+      setBusy(false);
+    }
   }, [client, selectedSlug]);
 
   useEffect(() => { void load(false); }, []);
@@ -143,13 +151,14 @@ export default function SiteOrganizationPages() {
   };
 
   const save = async () => {
-    if (!draft || busy || !isDirty) return;
+    if (!draft || requestInProgress.current || !isDirty) return;
     const body = isOrganization
       ? {
           title: draft.title, bodyText: draft.bodyText, seo: draft.seo,
           sections: draft.sections.map(({ id, anchor, legacyAnchor, title, visible, kind, bodyText, details, programs, documentIds }) => ({ id, anchor, legacyAnchor, title, visible, kind, bodyText, details, programs, documentIds })),
         }
       : { title: draft.title, bodyText: draft.bodyText, seo: draft.seo, privacyPreviousEditionId: draft.privacyPreviousEditionId, showPrivacyPreviousEdition: draft.showPrivacyPreviousEdition };
+    requestInProgress.current = true;
     setBusy(true); setError('');
     try {
       const response = await client.put(`/admin/organization-pages/${draft.slug}/draft`, body, { headers: { 'If-Match': `"${draft.revision}"` } });
@@ -158,12 +167,13 @@ export default function SiteOrganizationPages() {
       setPages((current) => current.map((page) => page.slug === updated.slug ? updated : page));
       setFeedback('Черновик сохранён.');
     } catch (cause: unknown) { setError(errorText(cause)); }
-    finally { setBusy(false); }
+    finally { requestInProgress.current = false; setBusy(false); }
   };
 
   const publish = async () => {
-    if (!draft || busy || isDirty) return;
+    if (!draft || requestInProgress.current || isDirty) return;
     if (!window.confirm(`Опубликовать черновик «${draft.label}»? После этого потребуется отдельное обновление сайта.`)) return;
+    requestInProgress.current = true;
     setBusy(true); setError('');
     try {
       const response = await client.post(`/admin/organization-pages/${draft.slug}/publish`, {}, { headers: { 'If-Match': `"${draft.revision}"` } });
@@ -172,11 +182,11 @@ export default function SiteOrganizationPages() {
       setPages((current) => current.map((page) => page.slug === updated.slug ? updated : page));
       setFeedback('Опубликовано в CMS. Обновите сайт, чтобы применить изменения.');
     } catch (cause: unknown) { setError(errorText(cause)); }
-    finally { setBusy(false); }
+    finally { requestInProgress.current = false; setBusy(false); }
   };
 
   const switchPage = (slug: string) => {
-    if (slug === selectedSlug || busy) return;
+    if (slug === selectedSlug || busy || requestInProgress.current) return;
     if (isDirty && !window.confirm('Есть несохранённые изменения. Перейти на другую страницу и потерять их?')) return;
     const page = pages.find((item) => item.slug === slug);
     setSelectedSlug(slug);
@@ -189,13 +199,13 @@ export default function SiteOrganizationPages() {
   };
 
   const reload = () => {
-    if (busy) return;
+    if (busy || requestInProgress.current) return;
     if (isDirty && !window.confirm('Перезагрузить данные страницы? Несохранённые изменения будут потеряны.')) return;
     void load();
   };
 
   const discard = () => {
-    if (!savedPage || busy) return;
+    if (!savedPage || busy || requestInProgress.current) return;
     if (isDirty && !window.confirm('Отменить все несохранённые изменения страницы?')) return;
     setDraft(clonePage(savedPage));
     setActiveSectionAnchor(null);
