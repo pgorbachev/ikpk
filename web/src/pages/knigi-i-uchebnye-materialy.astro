@@ -2,7 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
 import { getBookMarketplaceLinks } from '../lib/book-offers';
-import { getPages } from '../lib/data';
+import { getPages, getSellerDetails } from '../lib/data';
 
 const marketplaces = getBookMarketplaceLinks();
 const bookCandidates = getPages().filter((page) => page.slug === 'knigi-i-uchebnye-materialy' || page.legacy_id === 'knigi-i-uchebnye-materialy');
@@ -12,7 +12,7 @@ if (bookCandidates.length !== 1 || bookCandidates[0].slug !== 'knigi-i-uchebnye-
   throw new Error('Опубликованный текст страницы книг отсутствует или неоднозначен; сайт не собран.');
 }
 const introduction = bookCandidates[0].body_text;
-const seller = bookCandidates[0];
+const seller = getSellerDetails();
 ---
 
 <BaseLayout title="Книги и учебные материалы — ИКПК" description="Книжные новинки издательского дома ИКПК, акции и ссылки на площадки продавца.">
@@ -22,7 +22,7 @@ const seller = bookCandidates[0];
     <section class="section">
       <h1 class="page-title">Книги и учебные материалы</h1>
       <p>{introduction}</p>
-      {(seller.seller_name || seller.seller_inn || seller.seller_ogrnip) && (
+      {seller && (
         <section class="seller-details" aria-labelledby="seller-details-heading">
           <h2 id="seller-details-heading">Реквизиты продавца</h2>
           {seller.seller_name && <p><strong>Продавец:</strong> {seller.seller_name}</p>}

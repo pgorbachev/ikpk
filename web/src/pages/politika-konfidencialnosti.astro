@@ -24,16 +24,29 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
 import RichContent from '../components/RichContent.astro';
-import { cleanBodyHtml, getPage } from '../lib/data';
+import { cleanBodyHtml, getPage, managedPdfHref } from '../lib/data';
 
 const page = getPage('politika-konfidencialnosti');
-const managed = page?.show_privacy_previous_edition !== undefined;
+const managed = Boolean(page);
 const title = managed ? (page?.seo_title || page?.title || 'Политика конфиденциальности — ИКПК') : 'Пользовательское соглашение и политика конфиденциальности — ИКПК';
-const description =
-  'Условия использования сайта ikpk.su и порядок обработки персональных данных, включая ' +
-      'сторонние сервисы на страницах сайта.';
-const previous = page?.show_privacy_previous_edition && page.privacy_previous_edition?.url?.startsWith('/') && !page.privacy_previous_edition.url.startsWith('//')
-  ? page.privacy_previous_edition : undefined;
+const description = page?.seo_description || 'Условия использования сайта ikpk.su и порядок обработки персональных данных, включая сторонние сервисы на страницах сайта.';
+const managedBody = managed && typeof page?.body_html === 'string'
+  ? cleanBodyHtml(page.body_html, { type: 'static_page', id: 'politika-konfidencialnosti', path: Astro.url.pathname, includeLegacyPanels: false })
+  : undefined;
+if (managed && !managedBody?.html.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/[\s\u00a0]/g, '').trim()) {
+  throw new Error('В опубликованной записи политики отсутствует действующий текст.');
+}
+if (managed && page?.show_privacy_previous_edition !== undefined && typeof page.show_privacy_previous_edition !== 'boolean') {
+  throw new Error('Признак размещения предыдущей редакции политики должен быть логическим.');
+}
+let previous: { title: string; url: string } | undefined;
+if (managed && page?.show_privacy_previous_edition === true) {
+  const document = page.privacy_previous_edition;
+  if (!document || typeof document.title !== 'string' || !document.title.trim()) {
+    throw new Error('Для включённой предыдущей редакции нужны название и публичный PDF.');
+  }
+  previous = { title: document.title, url: managedPdfHref(document.url, 'Предыдущая редакция политики') };
+}
 const PDF_HREF = '/terms/Пользовательское_соглашение_и_политика_конфиденциальности.pdf';
 ---
 
@@ -44,7 +57,7 @@ const PDF_HREF = '/terms/Пользовательское_соглашение_�
     {managed ? (
       <article class="section legal">
         <h1 class="page-title">{page?.title || 'Политика конфиденциальности'}</h1>
-        {page?.body_html && <RichContent html={cleanBodyHtml(page.body_html, Astro.url.pathname)} sinkId="static-page-privacy" />}
+        {managedBody && <RichContent html={managedBody} sinkId="static-page-privacy" />}
         {previous && <p class="legal-meta"><a href={previous.url}>{previous.title || 'Предыдущая редакция политики'}</a></p>}
       </article>
     ) : (

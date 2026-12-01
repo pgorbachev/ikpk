@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { REPO_ROOT, WEB_ROOT } from './helpers/cms-content-publication-contract';
+import { attr, findAll, textOf, walk } from './helpers/dom';
+import { managedPdfHref, selectSiteDocumentHref, validateSellerRecords, validateSiteDocumentCollection } from '../src/lib/data';
+import { legacySectionTargetMap, translateLegacySectionQuery } from '../src/lib/legacy-section-query';
 
 const PINNED = join(REPO_ROOT, 'fixtures', 'content-snapshot');
 const ASTRO = join(WEB_ROOT, 'node_modules', '.bin', 'astro');
@@ -13,6 +16,8 @@ const COOPERATION = 'sotrudnichestvo-s-nami';
 const SIGNED_HREF = '/documents/org-red-signed-offer.pdf';
 const UNSIGNED_HREF = '/documents/org-red-unsigned-offer.pdf';
 const PREVIOUS_PRIVACY_HREF = '/documents/org-red-previous-privacy.pdf';
+const TEST_CENTER_PHONE = '+7 (800) 555-01-02';
+const TEST_MANAGER_PHONE = '+7 800 555-03-04';
 let scratch: string | undefined;
 
 afterAll(() => {
@@ -26,28 +31,37 @@ function root(): string {
   return scratch;
 }
 
-function snapshotDir(name: string, previousPrivacy = true): string {
+type TestSnapshot = { content: { types: Record<string, unknown>; site_documents?: unknown } };
+
+function snapshotDir(name: string, previousPrivacy = true, mutate?: (snapshot: TestSnapshot) => void): string {
   const dir = join(root(), `snapshot-${name}`);
   cpSync(PINNED, dir, { recursive: true });
   const path = join(dir, 'snapshot.json');
   const snapshot = JSON.parse(readFileSync(path, 'utf8'));
   const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
   const org = pages.find((page) => page.slug === ORG)!;
+  org.body_html = '<p>Редактируемое вступление: начало.</p><p>Редактируемое вступление: полный конец.</p><h2>Продолжение вступления</h2><p>Текст после подзаголовка тоже остаётся вступлением.</p>';
   org.organization_sections = [
     {
-      anchor: 'section-core', title: 'Организация: основные сведения', visible: true, kind: 'basic',
-      details: [{ label: 'Полное наименование', value: 'ООО «Тестовая организация»' }],
+      anchor: 'section-core', legacy_anchor: '14', title: 'Организация: основные сведения', visible: true, kind: 'basic',
+      details: [
+        { label: 'Полное наименование', value: 'ООО «Тестовая организация»' },
+        { label: 'Телефон центра', value: 'не использовать', phone_source: 'center' },
+        { label: 'Телефоны центра и менеджера', value: 'не использовать', phone_source: 'center_and_manager' },
+      ],
+      body_html: '<p>Текст основной части с форматированием <strong>без потери</strong>.</p>',
       documents: [{ title: 'Устав организации', url: UNSIGNED_HREF }],
     },
     {
-      anchor: 'section-education', title: 'Программы обучения', visible: true, kind: 'education',
+      anchor: 'section-education', legacy_anchor: '15', title: 'Программы обучения', visible: true, kind: 'education',
       programs: [
         { name: 'Одинаковая программа', duration: '72 часа', format: 'Очно-заочная' },
         { name: 'Одинаковая программа', duration: '144 часа', format: 'Дистанционная' },
       ],
+      body_html: '<p>Пояснение к разделу образования.</p>',
     },
-    { anchor: 'section-hidden', title: 'Скрытый раздел', visible: false, kind: 'content', body_html: '<p>НЕ ПОКАЗЫВАТЬ СКРЫТЫЙ РАЗДЕЛ</p>' },
-    { anchor: 'section-staff', title: 'Педагогический состав', visible: true, kind: 'pedagogical_staff' },
+    { anchor: 'section-hidden', legacy_anchor: '16', title: 'Скрытый раздел', visible: false, kind: 'content', body_html: '<p>НЕ ПОКАЗЫВАТЬ СКРЫТЫЙ РАЗДЕЛ</p>' },
+    { anchor: 'section-staff', legacy_anchor: '3', title: 'Педагогический состав', visible: true, kind: 'pedagogical_staff', body_html: '<p>Пояснение к педагогическому составу.</p>' },
   ];
 
   const book = pages.find((page) => page.slug === BOOKS)!;
@@ -59,6 +73,10 @@ function snapshotDir(name: string, previousPrivacy = true): string {
   cooperation.seller_name = book.seller_name;
   cooperation.seller_inn = book.seller_inn;
   cooperation.seller_ogrnip = book.seller_ogrnip;
+
+  const contacts = pages.find((page) => page.slug === 'kontakty')!;
+  contacts.center_phone = '+78005550102';
+  contacts.manager_phone = '+78005550304';
 
   const privacy = pages.find((page) => page.slug === PRIVACY) ?? {
     legacy_id: PRIVACY, legacy_url: `https://ikpk.su/${PRIVACY}`, title: 'Политика конфиденциальности',
@@ -85,17 +103,32 @@ function snapshotDir(name: string, previousPrivacy = true): string {
   teachers[1].slug = 'org-hidden-teacher-red';
   teachers[1].trait = 'teacher';
   teachers[1].hidden_from_listings = true;
+  const panelsPath = join(dir, 'collapsible_panels.json');
+  const panels = existsSync(panelsPath) ? JSON.parse(readFileSync(panelsPath, 'utf8')) : {};
+  panels[`/${ORG}`] = { 'Старый аккордеон': '<p>АРХИВНАЯ ПАНЕЛЬ НЕ ДОЛЖНА ПОДСТАВЛЯТЬСЯ</p>' };
+  writeFileSync(panelsPath, `${JSON.stringify(panels)}\n`);
+  mutate?.(snapshot as TestSnapshot);
   writeFileSync(path, `${JSON.stringify(snapshot)}\n`);
   return dir;
 }
 
-function build(name: string, paymentRole: 'preview' | 'ci', previousPrivacy = true): string {
+function build(name: string, paymentRole: 'preview' | 'ci', previousPrivacy = true, mutate?: (snapshot: TestSnapshot) => void): string {
   const outDir = join(root(), `dist-${name}`);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    CONTENT_SNAPSHOT_DIR: snapshotDir(name, previousPrivacy),
+    CONTENT_SNAPSHOT_DIR: snapshotDir(name, previousPrivacy, mutate),
     PAYMENT_ROLE: paymentRole,
   };
+  for (const key of ['DEMO_PROFILE', 'DEMO_OUTPUT', 'DEMO_FORMS', 'PAYMENT_ENDPOINT_PROD', 'PAYMENT_ENDPOINT_STAND']) delete env[key];
+  execFileSync(ASTRO, ['--config', 'astro.config.mjs', 'build', '--outDir', outDir], {
+    cwd: WEB_ROOT, env, stdio: 'pipe', maxBuffer: 8 * 1024 * 1024,
+  });
+  return outDir;
+}
+
+function buildLegacy(name: string, paymentRole: 'preview' | 'ci'): string {
+  const outDir = join(root(), `dist-${name}`);
+  const env: NodeJS.ProcessEnv = { ...process.env, CONTENT_SNAPSHOT_DIR: PINNED, PAYMENT_ROLE: paymentRole };
   for (const key of ['DEMO_PROFILE', 'DEMO_OUTPUT', 'DEMO_FORMS', 'PAYMENT_ENDPOINT_PROD', 'PAYMENT_ENDPOINT_STAND']) delete env[key];
   execFileSync(ASTRO, ['--config', 'astro.config.mjs', 'build', '--outDir', outDir], {
     cwd: WEB_ROOT, env, stdio: 'pipe', maxBuffer: 8 * 1024 * 1024,
@@ -111,11 +144,18 @@ describe('публичные страницы из опубликованног�
   let enabled: string;
   let archiveOff: string;
   let paymentDisabled: string;
+  let emptySections: string;
+  let legacy: string;
 
   beforeAll(() => {
     enabled = build('enabled', 'preview', true);
     archiveOff = build('privacy-archive-off', 'preview', false);
     paymentDisabled = build('payment-disabled', 'ci', true);
+    emptySections = build('empty-sections', 'ci', true, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      pages.find((item) => item.slug === ORG)!.organization_sections = [];
+    });
+    legacy = buildLegacy('legacy', 'preview');
   }, 120_000);
 
   it('публикует видимые разделы в заданном порядке', () => {
@@ -126,9 +166,33 @@ describe('публичные страницы из опубликованног�
     expect(basic >= 0 && education > basic && staff > education, 'разделы идут в порядке опубликованной записи').toBe(true);
   });
 
+  it('distinguishes an empty managed section list from the pre-migration page fallback', () => {
+    const managedEmpty = html(emptySections, ORG);
+    expect(managedEmpty).toContain('Редактируемое вступление: начало.');
+    expect(managedEmpty).not.toContain('Педагогический состав');
+    const old = html(legacy, ORG);
+    expect(old).toContain('В соответствии с требованиями законодательства об образовании');
+    expect(old).not.toContain('Редактируемое вступление: начало.');
+    expect(html(legacy, 'oplata')).toContain('/documents/publichnaya-oferta-s-pechatyu.pdf');
+  });
+
   it('сохраняет якоря видимых разделов и навигацию', () => {
     const page = html(enabled, ORG);
     expect(page.includes('id="section-core"') && page.includes('id="section-education"') && page.includes('href="#section-core"'), 'секции и навигация используют стабильные якоря').toBe(true);
+    expect(page).toContain('id="14"');
+    const mapHost = findAll(page, (element) => attr(element, 'data-organization-section-map') !== null)[0];
+    expect(JSON.parse(attr(mapHost, 'data-organization-section-map')!)).toEqual({});
+  });
+
+  it('публикует весь редактируемый intro и форматированный текст у любого типа раздела без legacy panel injection', () => {
+    const page = html(enabled, ORG);
+    expect(page).toContain('Редактируемое вступление: полный конец.');
+    expect(page).toContain('Текст после подзаголовка тоже остаётся вступлением.');
+    expect(page).toContain('Текст основной части с форматированием');
+    expect(page).toContain('<strong>без потери</strong>');
+    expect(page).toContain('Пояснение к разделу образования.');
+    expect(page).toContain('Пояснение к педагогическому составу.');
+    expect(page).not.toContain('АРХИВНАЯ ПАНЕЛЬ НЕ ДОЛЖНА ПОДСТАВЛЯТЬСЯ');
   });
 
   it('не выводит скрытую секцию', () => {
@@ -139,6 +203,17 @@ describe('публичные страницы из опубликованног�
   it('выводит именованные поля основных сведений', () => {
     const page = html(enabled, ORG);
     expect(page.includes('Полное наименование') && page.includes('ООО «Тестовая организация»'), 'поля основных сведений выведены как данные').toBe(true);
+  });
+
+  it('связывает структурные контакты только по явно заданному phone_source', () => {
+    const page = html(enabled, ORG);
+    const section = findAll(page, (element) => element.tagName === 'section' && attr(element, 'id') === 'section-core')[0];
+    const links = [...walk(section)].filter((element) => element.tagName === 'a' && attr(element, 'href')?.startsWith('tel:'));
+    expect(links.map((link) => attr(link, 'href'))).toEqual([
+      'tel:+78005550102', 'tel:+78005550102', 'tel:+78005550304',
+    ]);
+    expect(links.map(textOf)).toEqual([TEST_CENTER_PHONE, TEST_CENTER_PHONE, TEST_MANAGER_PHONE]);
+    expect(page).not.toContain('не использовать');
   });
 
   it('сохраняет совпадающие названия программ с отдельными параметрами', () => {
@@ -171,6 +246,14 @@ describe('публичные страницы из опубликованног�
     expect(html(enabled, 'specialisty/org-hidden-teacher-red').includes('Скрытый тестовый преподаватель'), 'скрытая карточка остаётся доступна по прежнему прямому маршруту').toBe(true);
   });
 
+  it('оставляет канонический маршрут скрытого преподавателя доступным, но убирает его из XML sitemap', () => {
+    const pinned = JSON.parse(readFileSync(join(PINNED, 'snapshot.json'), 'utf8'));
+    const teacher = pinned.content.types.teachers[1];
+    const canonicalPath = `${teacher.institute_legacy_id}/prepodavatel/org-hidden-teacher-red`;
+    expect(html(enabled, canonicalPath)).toContain('Скрытый тестовый преподаватель');
+    expect(readFileSync(join(enabled, 'sitemap-0.xml'), 'utf8')).not.toContain(`https://ikpk.su/${canonicalPath}`);
+  });
+
   it('показывает структурированные реквизиты продавца на странице книг', () => {
     const page = html(enabled, BOOKS);
     expect(page.includes('ИП Редовый продавец') && page.includes('770000000001') && page.includes('320770000000001'), 'реквизиты продавца взяты из опубликованной записи книг').toBe(true);
@@ -184,6 +267,20 @@ describe('публичные страницы из опубликованног�
   it('публикует актуальный текст политики из CMS, сохраняя обязательные сведения', () => {
     const current = html(enabled, PRIVACY);
     expect(current.includes('Редакция из опубликованного снимка') && current.includes('Битрикс24') && current.includes('57020224') && current.includes('39506315'), 'текст политики и обязательные сведения берутся из публикации').toBe(true);
+  });
+
+  it('uses the privacy page record as managed mode and rejects a blank managed body', () => {
+    expect(() => build('blank-managed-privacy', 'ci', false, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      pages.find((item) => item.slug === PRIVACY)!.body_html = '';
+    })).toThrow();
+  });
+
+  it.each(['knigi-i-uchebnye-materialy', 'sotrudnichestvo-s-nami'])('rejects partial seller fields on %s', (slug) => {
+    expect(() => build(`partial-seller-${slug}`, 'ci', true, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      delete pages.find((item) => item.slug === slug)!.seller_ogrnip;
+    })).toThrow();
   });
 
   it('сохраняет ссылку на PDF предыдущей редакции при включённом размещении', () => {
@@ -204,7 +301,59 @@ describe('публичные страницы из опубликованног�
     expect(!html(paymentDisabled, 'oplata').includes(SIGNED_HREF), 'при отключённой форме ссылка отсутствует').toBe(true);
   });
 
+  it('fails a managed enabled build when the signed offer collection is absent', () => {
+    expect(() => build('managed-without-offer', 'preview', true, (snapshot) => {
+      delete snapshot.content.site_documents;
+    })).toThrow();
+  });
+
   it('не использует оферту с печатью на странице сведений', () => {
     expect(!html(paymentDisabled, ORG).includes(SIGNED_HREF), 'страница сведений не ссылается на оферту с печатью').toBe(true);
+  });
+});
+
+describe('совместимость старого номера раздела и безопасные managed PDF', () => {
+  const canonicalSections = Array.from({ length: 17 }, (_, index) => ({
+    anchor: `section-${index + 1}`, legacy_anchor: String(index + 1), visible: true,
+  }));
+
+  it('maps all 17 explicit historical IDs and translates only visible query targets', () => {
+    const targets = legacySectionTargetMap(canonicalSections);
+    expect(targets).toEqual(Object.fromEntries(canonicalSections.map(({ anchor }, index) => [String(index + 1), anchor])));
+    expect(translateLegacySectionQuery('/svedeniya-ob-obrazovatelnoy-organizatsii?section=4&source=panel', targets))
+      .toEqual({ targetId: 'section-4', href: '/svedeniya-ob-obrazovatelnoy-organizatsii?source=panel#section-4' });
+    expect(translateLegacySectionQuery('/svedeniya-ob-obrazovatelnoy-organizatsii?section=4#keep', targets)).toBeNull();
+    expect(translateLegacySectionQuery('/svedeniya-ob-obrazovatelnoy-organizatsii?section=18', targets)).toBeNull();
+    const hidden = legacySectionTargetMap([{ anchor: 'section-4', legacy_anchor: '4', visible: false }]);
+    expect(translateLegacySectionQuery('/svedeniya-ob-obrazovatelnoy-organizatsii?section=4', hidden)).toBeNull();
+  });
+
+  it('accepts origin-relative Unicode PDF paths and rejects route ambiguity', () => {
+    expect(managedPdfHref('/documents/предыдущая редакция.pdf', 'test')).toBe('/documents/предыдущая редакция.pdf');
+    expect(managedPdfHref('/documents/%D0%BF%D1%80%D0%B5%D0%B4.pdf', 'test')).toBe('/documents/%D0%BF%D1%80%D0%B5%D0%B4.pdf');
+    for (const unsafe of [
+      '//other.example/file.pdf', '/\\\\other.example/file.pdf', '/documents/a.pdf?download=1',
+      '/documents/a.pdf#page=2', '/documents/%0aevil.pdf', '/documents/a/../b.pdf', 'https://ikpk.su/file.pdf',
+    ]) expect(() => managedPdfHref(unsafe, 'test')).toThrow();
+    expect(validateSiteDocumentCollection(undefined)).toBeUndefined();
+    expect(validateSiteDocumentCollection([])).toEqual([]);
+    expect(() => validateSiteDocumentCollection({})).toThrow();
+    expect(() => validateSiteDocumentCollection([{ title: 'Оферта', purpose: 'payment_offer_signed', url: '//other.example/a.pdf' }])).toThrow();
+    const docs = validateSiteDocumentCollection([
+      { id: 'signed', title: 'Оферта с печатью', purpose: 'payment_offer_signed', url: SIGNED_HREF },
+      { id: 'unsigned', title: 'Оферта без печати', purpose: 'organization_offer_unsigned', url: UNSIGNED_HREF },
+    ])!;
+    expect(selectSiteDocumentHref(docs, 'payment_offer_signed')).toBe(SIGNED_HREF);
+    expect(() => selectSiteDocumentHref([...docs, docs[0]], 'payment_offer_signed')).toThrow();
+    expect(() => validateSellerRecords([])).not.toThrow();
+    expect(validateSellerRecords([])).toBeUndefined();
+    expect(validateSellerRecords([{
+      seller_name: 'Тестовый продавец', seller_inn: '770000000001', seller_ogrnip: '320770000000001',
+    }])).toEqual({ seller_name: 'Тестовый продавец', seller_inn: '770000000001', seller_ogrnip: '320770000000001' });
+    expect(() => validateSellerRecords([{ seller_name: 'Тестовый продавец', seller_inn: '770000000001' }])).toThrow();
+    expect(() => validateSellerRecords([
+      { seller_name: 'Тестовый продавец', seller_inn: '770000000001', seller_ogrnip: '320770000000001' },
+      { seller_name: 'Другой продавец', seller_inn: '770000000001', seller_ogrnip: '320770000000001' },
+    ])).toThrow();
   });
 });

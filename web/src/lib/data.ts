@@ -32,15 +32,16 @@ function panelsFor(path?: string): Record<string, string> | undefined {
  */
 export function cleanBodyHtml(
   html: string,
-  pathOrSource?: string | { type: string; id: string; path?: string },
+  pathOrSource?: string | { type: string; id: string; path?: string; includeLegacyPanels?: boolean },
   legacyCtaHref?: string,
 ): SafeRichHtml {
   const source = typeof pathOrSource === 'object' && pathOrSource
     ? pathOrSource
     : { type: 'page', id: pathOrSource ?? 'unknown', path: pathOrSource };
   const path = source.path ?? (typeof pathOrSource === 'string' ? pathOrSource : undefined);
+  const includeLegacyPanels = typeof pathOrSource !== 'object' || pathOrSource === null || pathOrSource.includeLegacyPanels !== false;
   return cleanHtml(html, {
-    panels: panelsFor(path),
+    panels: includeLegacyPanels ? panelsFor(path) : undefined,
     organizationPhones: path?.replace(/\/+$/, '') === '/svedeniya-ob-obrazovatelnoy-organizatsii'
       ? siteContactPhones(getPages()) : undefined,
     legacyCtaHref,
@@ -395,7 +396,7 @@ export interface OrganizationSection {
   title: string;
   visible: boolean;
   kind: 'basic' | 'education' | 'pedagogical_staff' | 'content' | string;
-  details?: { label: string; value: string }[];
+  details?: { label: string; value: string; phone_source?: 'center' | 'center_and_manager' }[];
   programs?: { name: string; duration?: string; format?: string }[];
   body_html?: string;
   documents?: { title: string; url: string }[];
@@ -558,26 +559,125 @@ export function getVisibleTeachers(instituteSlug?: string): Teacher[] {
 }
 
 export function getSiteDocuments(): SiteDocument[] | undefined {
-  const documents = loadSnapshot().content.site_documents;
-  return Array.isArray(documents) ? documents as SiteDocument[] : undefined;
+  return validateSiteDocumentCollection(loadSnapshot().content.site_documents);
+}
+
+export function validateSiteDocumentCollection(documents: unknown): SiteDocument[] | undefined {
+  if (documents === undefined) return undefined;
+  if (!Array.isArray(documents)) throw new Error('В снимке content.site_documents должен быть списком документов.');
+  return documents.map((document, index) => {
+    if (!document || typeof document !== 'object') throw new Error(`content.site_documents[${index}] имеет неверный формат.`);
+    const item = document as Partial<SiteDocument>;
+    if (typeof item.title !== 'string' || !item.title.trim() || typeof item.purpose !== 'string' || !item.purpose.trim()) {
+      throw new Error(`content.site_documents[${index}] должен содержать название и назначение.`);
+    }
+    if (item.id !== undefined && (typeof item.id !== 'string' || !item.id.trim())) {
+      throw new Error(`content.site_documents[${index}] содержит неверный id.`);
+    }
+    const url = managedPdfHref(item.url, `content.site_documents[${index}]`);
+    return { ...item, title: item.title, purpose: item.purpose, url } as SiteDocument;
+  });
 }
 
 export function getSiteDocumentHref(purpose: string): string | undefined {
-  const documents = getSiteDocuments();
+  return selectSiteDocumentHref(getSiteDocuments(), purpose);
+}
+
+export function selectSiteDocumentHref(documents: readonly SiteDocument[] | undefined, purpose: string): string | undefined {
   if (!documents) return undefined;
   const matches = documents.filter((document) => document.purpose === purpose);
   if (matches.length > 1) throw new Error(`В снимке несколько документов назначения ${purpose}.`);
-  const url = matches[0]?.url;
-  if (url && (!url.startsWith('/') || url.startsWith('//'))) {
-    throw new Error(`Документ назначения ${purpose} должен иметь локальный публичный URL.`);
-  }
-  return url;
+  return matches[0]?.url;
 }
 
-export function getSellerDetails(): Pick<StaticPage, 'seller_name' | 'seller_inn' | 'seller_ogrnip'> | undefined {
-  const page = getPage('knigi-i-uchebnye-materialy');
-  if (!page || !(page.seller_name || page.seller_inn || page.seller_ogrnip)) return undefined;
-  return page;
+const SELLER_FIELDS = ['seller_name', 'seller_inn', 'seller_ogrnip'] as const;
+
+export interface SellerDetails {
+  seller_name: string;
+  seller_inn: string;
+  seller_ogrnip: string;
+}
+
+export function getSellerDetails(): SellerDetails | undefined {
+  const pages = getPages();
+  const books = pages.filter((page) => page.slug === 'knigi-i-uchebnye-materialy' || page.legacy_id === 'knigi-i-uchebnye-materialy');
+  const cooperation = pages.filter((page) => page.slug === 'sotrudnichestvo-s-nami' || page.legacy_id === 'sotrudnichestvo-s-nami');
+  if (books.length > 1 || cooperation.length > 1) throw new Error('Реквизиты продавца неоднозначны в снимке страниц.');
+  return validateSellerRecords([books[0], cooperation[0]].filter((page): page is StaticPage => Boolean(page)));
+}
+
+export function validateSellerRecords(records: readonly Partial<StaticPage>[]): SellerDetails | undefined {
+  const managedRecords = records.filter((page) => SELLER_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(page, field)));
+  if (managedRecords.length === 0) return undefined;
+  const details = managedRecords.map((page) => {
+    const name = page.seller_name?.trim();
+    const inn = page.seller_inn?.trim();
+    const ogrnip = page.seller_ogrnip?.trim();
+    if (!name || !inn || !/^\d{10}(?:\d{2})?$/.test(inn) || !ogrnip || !/^\d{15}$/.test(ogrnip)) {
+      throw new Error('Реквизиты продавца должны содержать название, ИНН из 10 или 12 цифр и ОГРНИП из 15 цифр.');
+    }
+    return { seller_name: name, seller_inn: inn, seller_ogrnip: ogrnip };
+  });
+  if (details.some((item) => item.seller_name !== details[0].seller_name || item.seller_inn !== details[0].seller_inn || item.seller_ogrnip !== details[0].seller_ogrnip)) {
+    throw new Error('Реквизиты продавца на страницах книг и сотрудничества различаются.');
+  }
+  return details[0];
+}
+
+export function hasManagedContentPayload(): boolean {
+  const pages = getPages();
+  const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+  return own(loadSnapshot().content, 'site_documents') || pages.some((page) => (
+    page.slug === 'politika-konfidencialnosti' ||
+    (page.slug === 'svedeniya-ob-obrazovatelnoy-organizatsii' && own(page, 'organization_sections')) ||
+    SELLER_FIELDS.some((field) => own(page, field))
+  ));
+}
+
+export function getOrganizationSections(): OrganizationSection[] | undefined {
+  const page = getPage('svedeniya-ob-obrazovatelnoy-organizatsii');
+  if (!page || !Object.prototype.hasOwnProperty.call(page, 'organization_sections')) return undefined;
+  if (!Array.isArray(page.organization_sections)) throw new Error('organization_sections должен быть списком разделов.');
+  return page.organization_sections.map((section, index) => {
+    if (!section || typeof section !== 'object' || typeof section.anchor !== 'string' || !section.anchor.trim() ||
+        typeof section.title !== 'string' || !section.title.trim() || typeof section.visible !== 'boolean' ||
+        typeof section.kind !== 'string' || !section.kind.trim()) {
+      throw new Error(`organization_sections[${index}] имеет неверный формат.`);
+    }
+    for (const detail of section.details ?? []) {
+      if (detail.phone_source !== undefined &&
+          (section.kind !== 'basic' || !['center', 'center_and_manager'].includes(detail.phone_source))) {
+        throw new Error(`organization_sections[${index}].details имеет неизвестный phone_source.`);
+      }
+    }
+    return section;
+  });
+}
+
+export function managedPdfHref(value: unknown, context: string): string {
+  if (typeof value !== 'string' || value !== value.trim() || !value.startsWith('/') || value.startsWith('//') ||
+      /[\\\u0000-\u001f\u007f?#]/.test(value) || /%(?:2f|5c|00|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
+      value.split('/').some((part) => part === '.' || part === '..')) {
+    throw new Error(`${context}: нужен безопасный origin-relative адрес PDF.`);
+  }
+  let url: URL;
+  let decodedPath: string;
+  try {
+    url = new URL(value, 'https://ikpk.su');
+    decodedPath = decodeURIComponent(value);
+  } catch {
+    throw new Error(`${context}: некорректный адрес PDF.`);
+  }
+  if (url.origin !== 'https://ikpk.su' || url.username || url.password || url.search || url.hash ||
+      /[\\\u0000-\u001f\u007f?#]/.test(decodedPath) ||
+      decodedPath.split('/').some((part) => part === '.' || part === '..') || !decodedPath.toLowerCase().endsWith('.pdf')) {
+    throw new Error(`${context}: адрес PDF должен быть каноническим локальным путём к PDF.`);
+  }
+  return value;
+}
+
+export function managedPdfPath(value: string): string {
+  return new URL(value, 'https://ikpk.su').pathname;
 }
 
 // Helper: find institute slug for a course group

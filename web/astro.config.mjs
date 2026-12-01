@@ -6,6 +6,7 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
+import { getTeachers, teacherPageHref } from './src/lib/data.ts';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
 const demoProfile = String(process.env.DEMO_PROFILE ?? '').trim();
@@ -62,6 +63,15 @@ if (initialProdProfile) {
 }
 
 const webRoot = dirname(fileURLToPath(import.meta.url));
+const hiddenCanonicalTeacherPaths = new Set(getTeachers()
+  .filter((teacher) => teacher.hidden_from_listings === true)
+  .map((teacher) => teacherPageHref(teacher))
+  .filter((path) => path !== null));
+/** @param {string} page */
+const isHiddenCanonicalTeacher = (page) => {
+  try { return hiddenCanonicalTeacherPaths.has(new URL(page).pathname.replace(/\/$/, '') || '/'); }
+  catch { return false; }
+};
 
 // Сборка без оплаты (роль `ci`, в том числе обычный `npm run build`) форму не
 // рисует, и ссылки на экземпляр с печатью в ней нет. Файл при этом копируется
@@ -123,6 +133,7 @@ export default defineConfig({
         !page.includes('/preview/') &&
         !page.includes('/demo-zayavka') &&
         !page.includes('/rich-content-canary') &&
+        !isHiddenCanonicalTeacher(page) &&
         !isNoindexFlatDetail(page),
       serialize: (item) => serializeSitemapEntry(item),
     }),
