@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { basename, isAbsolute, join } from 'node:path';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { validateSchemaSnapshot } from './audit-schema-snapshot.mjs';
 import { organizationContentSeedFingerprint } from './organization-content-seed-writer.mjs';
 import {
@@ -11,6 +11,12 @@ import {
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
+function readOrganizationModelSchema(model) {
+  const path = `src/api/${model}/content-types/${model}/schema.json`;
+  const compiled = new URL(`../dist/${path}`, import.meta.url);
+  const source = new URL(`../${path}`, import.meta.url);
+  return JSON.parse(readFileSync(existsSync(compiled) ? compiled : source, 'utf8'));
+}
 const HASH = /^[a-f0-9]{64}$/;
 const RUNNER_TABLES = new Set(['ikpk_migration_lineage', 'ikpk_migration_operations', 'ikpk_data_migration_history']);
 const PERMISSION_CHANGE_TABLES = new Set(['admin_permissions', 'admin_permissions_role_lnk']);
@@ -1605,7 +1611,7 @@ function expectedCoreStoreValue(key, sourceValue, programSchema, occurrenceTrans
     if (!expected.metadatas || typeof expected.metadatas !== 'object' || Array.isArray(expected.metadatas)
       || !expected.layouts || !Array.isArray(expected.layouts.edit)) return null;
     let approvedMetadata;
-    try { approvedMetadata = JSON.parse(readFileSync(new URL('../src/api/teacher/content-types/teacher/schema.json', import.meta.url), 'utf8')).config.metadatas; }
+    try { approvedMetadata = readOrganizationModelSchema('teacher').config.metadatas; }
     catch { return null; }
     if (!approvedMetadata || Object.keys(approvedMetadata).length !== 8) return null;
     for (const [name, descriptor] of Object.entries(approvedMetadata)) {
@@ -1891,14 +1897,9 @@ function organizationContentTypesSchemaMatches(sourceValue, candidateValue, prog
     expected = expectedCoreStoreValue('strapi_content_types_schema', sourceValue, programSchema, occurrenceTransition);
   } catch { return false; }
   if (!source || !candidate || !expected) return false;
-  const definitions = [
-    ['api::page.page', '../src/api/page/content-types/page/schema.json'],
-    ['api::teacher.teacher', '../src/api/teacher/content-types/teacher/schema.json'],
-    ['api::site-document.site-document', '../src/api/site-document/content-types/site-document/schema.json'],
-    ['api::site-document-version.site-document-version', '../src/api/site-document-version/content-types/site-document-version/schema.json'],
-  ];
+  const models = ['page', 'teacher', 'site-document', 'site-document-version'];
   const localByUid = new Map();
-  try { for (const [uid, path] of definitions) localByUid.set(uid, JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))); }
+  try { for (const model of models) localByUid.set(`api::${model}.${model}`, readOrganizationModelSchema(model)); }
   catch { return false; }
   const systemNames = ['createdAt', 'updatedAt', 'publishedAt', 'createdBy', 'updatedBy', 'locale', 'localizations'];
   const systemAttributes = Object.fromEntries(systemNames.map((name) => [name, source['api::page.page']?.attributes?.[name]]));
