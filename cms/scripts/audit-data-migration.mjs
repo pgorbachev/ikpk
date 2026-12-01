@@ -1880,6 +1880,15 @@ export function validOrganizationCoreConfiguration(key, rawValue) {
     ? row.map((field) => field?.name).filter((name) => typeof name === 'string') : []);
   if (json([...layoutFields].sort()) !== json([...fields].sort()) || new Set(layoutFields).size !== fields.length) return false;
   const systemFields = ['id', 'documentId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+  if (!Array.isArray(value.layouts.list)
+    || value.layouts.list.some((item) => {
+      const name = typeof item === 'string' ? item : item?.name;
+      return typeof name !== 'string' || (!fields.includes(name) && !systemFields.includes(name));
+    })) return false;
+  for (const setting of ['mainField', 'defaultSortBy']) {
+    if (Object.hasOwn(value.settings, setting)
+      && (typeof value.settings[setting] !== 'string' || !fields.includes(value.settings[setting]))) return false;
+  }
   const metadataFields = Object.keys(value.metadatas);
   if (metadataFields.some((name) => !fields.includes(name) && !systemFields.includes(name))
     || fields.some((name) => !Object.hasOwn(value.metadatas, name))) return false;

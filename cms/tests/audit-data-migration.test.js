@@ -37,8 +37,9 @@ test('organization core-store descriptors require the complete approved field se
   const key = 'plugin_content_manager_configuration_content_types::api::site-document.site-document';
   const fields = ['name', 'purpose', 'description', 'migration_identity', 'versions', 'active_version'];
   const value = JSON.stringify({
-    uid: 'api::site-document.site-document', settings: {},
-    layouts: { edit: fields.map((name) => [{ name, size: 6 }]) },
+    uid: 'api::site-document.site-document', settings: { mainField: 'name', defaultSortBy: 'name' },
+    // Include a valid model field and a system field as the real Strapi list does.
+    layouts: { edit: fields.map((name) => [{ name, size: 6 }]), list: ['id', 'name'] },
     metadatas: Object.fromEntries([...fields, 'id', 'documentId'].map((name) => [name, { edit: {}, list: {} }])),
   });
   assert.equal(validOrganizationCoreConfiguration(key, value), true);
@@ -46,6 +47,12 @@ test('organization core-store descriptors require the complete approved field se
   unapproved.layouts.edit.push([{ name: 'public_url', size: 6 }]);
   unapproved.metadatas.public_url = { edit: {}, list: {} };
   assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(unapproved)), false);
+  const badSort = JSON.parse(value);
+  badSort.settings.defaultSortBy = 'private_payload';
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(badSort)), false);
+  const badList = JSON.parse(value);
+  badList.layouts.list.push('unscoped_field');
+  assert.equal(validOrganizationCoreConfiguration(key, JSON.stringify(badList)), false);
 });
 
 function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
