@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,6 +62,37 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
 
         protect.assert_called_once_with(self.config, next_release, digest)
         admission.assert_called_once_with(self.config, next_release, reconcile=True)
+
+    def test_first_managed_switch_protects_legacy_directories_and_recovers_before_switch(self):
+        pdf = b"%PDF-1.7\nfirst\n%%EOF"
+        candidate = self.release("first", "/media/signed-offer.pdf", pdf)
+        digest = rehearsal_host._tree_sha256(candidate)
+        self.root.chmod(0o2775)
+        self.releases.chmod(0o2775)
+        rows = []
+
+        class State:
+            def _operation_rows(self, _operation):
+                return rows
+
+            def _append(self, record):
+                self_modes = (stat.S_IMODE(self_root.stat().st_mode), stat.S_IMODE(releases.stat().st_mode))
+                if not rows:
+                    assert self_modes == (0o2775, 0o2775)
+                rows.append(record)
+
+        self_root, releases = self.root, self.releases
+        state = State()
+        rehearsal_host._prepare_paired_pdf_directories(self.config, state, "first", candidate, digest)
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (self.root, self.releases)],
+                         [0o2755, 0o2755])
+        rehearsal_host._admit_paired_managed_pdf_candidate(self.config, candidate, digest)
+        rehearsal_host._prepare_paired_pdf_directories(self.config, state, "first", candidate, digest)
+        self.assertEqual(len(rows), 1)
+        rehearsal_host._restore_paired_pdf_directories(self.config, state, "first", self.old)
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (self.root, self.releases)],
+                         [0o2775, 0o2775])
 
     def test_static_publish_rejects_retargeted_candidate_before_switch(self):
         url = "/media/offer.pdf"
