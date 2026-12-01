@@ -190,7 +190,13 @@ def validate_journal_history(rows):
             elif record == 'new-bundle' and phase == 'start':
                 if state.get('cohort_intent') and not state.get('cohort_selected'):
                     raise ValueError('historical cohort was not selected before bundle acceptance')
-                _validate_bundle(row.get('newPair'), sha)
+                new_pair = row.get('newPair')
+                _validate_bundle(new_pair, sha)
+                if state.get('switch_intent'):
+                    if not state.get('switch_observed'):
+                        raise ValueError('paired switch observation is missing before bundle acceptance')
+                    if new_pair['staticTreeSha256'] != state['switch_digest']:
+                        raise ValueError('new bundle static digest differs from paired switch intent')
                 state['phase'] = 'bundle'
             elif record == 'paired-pdf-directory-protection' and phase in ('start', 'bundle', 'restoring') and not state.get('pdf_directories'):
                 directories = row.get('directories')
@@ -220,6 +226,7 @@ def validate_journal_history(rows):
                         or row.get('retiredManagedPdfRoutes') != state['retired_routes']
                         or row.get('candidateStaticPath') != intent.get('candidateStaticPath')):
                     raise ValueError('paired static switch differs from intent')
+                state['switch_observed'] = True
             elif record == 'restore-prepared' and phase in ('start', 'bundle', 'restoring'):
                 evidence = _validate_restore(row)
                 if (not _digest(state.get('old_static_digest'))

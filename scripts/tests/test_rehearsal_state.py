@@ -136,7 +136,7 @@ class RehearsalStateTests(unittest.TestCase):
 
     def test_paired_managed_pdf_history_validates_admitted_seed_and_switch(self):
         new_pair = {"sourceSha": SOURCE_SHA, "cmsSha": SOURCE_SHA, "staticSha": SOURCE_SHA,
-                    "cmsPayloadSha256": "b" * 64, "staticTreeSha256": "c" * 64,
+                    "cmsPayloadSha256": "b" * 64, "staticTreeSha256": "b" * 64,
                     "cmsDatabaseSha256": "d" * 64, "cmsMediaManifestSha256": "e" * 64,
                     "cmsCaptureBundleSha256": "f" * 64, "oldDatabaseSha256": "1" * 64,
                     "oldMediaManifestSha256": "2" * 64, "configSha256": "3" * 64,
@@ -178,6 +178,13 @@ class RehearsalStateTests(unittest.TestCase):
         no_bundle = rows[:5] + rows[6:]
         with self.assertRaisesRegex(ValueError, "invalid paired sequence"):
             validate_journal_history(no_bundle)
+        mismatched_bundle = list(rows)
+        mismatched_bundle[5] = {**rows[5], "newPair": {**new_pair, "staticTreeSha256": "f" * 64}}
+        with self.assertRaisesRegex(ValueError, "switch|bundle"):
+            validate_journal_history(mismatched_bundle)
+        unobserved_switch = rows[:4] + [rows[5], rows[7]]
+        with self.assertRaisesRegex(ValueError, "switch|bundle"):
+            validate_journal_history(unobserved_switch)
 
     def test_paired_recovery_tail_after_switch_intent_and_switched_retry_is_valid(self):
         op = "paired-recovery-tail"
