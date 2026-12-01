@@ -7,6 +7,7 @@ import sqlite3
 import tarfile
 import tempfile
 import unittest
+from uuid import uuid4
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,8 +25,8 @@ class OrganizationPrivatePdfBackupTests(unittest.TestCase):
         self.backups = root / 'backups'
         self.backups.mkdir(mode=0o700)
         self.database = root / 'data.db'
-        self.current_key = 'ab71ddd2-2b9e-4e84-a44e-ba0f4e9629a7'
-        self.prior_key = 'cbe5ac8e-b30a-40c1-bc8e-9f62a81b4e23'
+        self.current_key = str(uuid4())
+        self.prior_key = str(uuid4())
         self.current_pdf = b'%PDF-1.7\nSynthetic current version\n%%EOF'
         self.prior_pdf = b'%PDF-1.7\nSynthetic historical version\n%%EOF'
         self.config = {'cmsDatabase': str(self.database), 'backupRoot': str(self.backups),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,7 +95,7 @@ before(async () => {
   };
   activeGeneralId = await addDocument('Действующая политика архив.pdf', 'general', true);
   activeUnsignedId = await addDocument('Оферта организации без печати.pdf', 'organization_offer_unsigned', true);
-  const signedStorageKey = 'cc4a1bf7-3828-40cc-b7a5-65a9c8626019';
+  const signedStorageKey = randomUUID();
   signedUrl = `/documents/site/${createHash('sha256').update(signedStorageKey).digest('hex')}.pdf`;
   signedAlias = '/old/signed-offer.pdf';
   signedOfferId = await addDocument('Оферта для оплаты с печатью.pdf', 'payment_offer_signed', true,
@@ -139,6 +139,34 @@ test('real Strapi exposes only the two page records and keeps reads side-effect 
   assert.deepEqual(new Set(response.body.documents.map(({ name }) => name)), new Set(['Оферта организации без печати.pdf', 'Действующая политика архив.pdf']));
   const after = await app.documents('api::page.page').findMany({ filters: { documentId: { $in: [organizationDocumentId, privacyDocumentId] } }, status: 'draft', populate: ['seo', 'organization_sections'] });
   assert.deepEqual(after, before, 'opening the editor must not create or alter Page records');
+});
+
+test('invalid organization image input is rejected before draft or revision changes', async () => {
+  const read = await call('GET', '/admin/organization-pages', tokens.editor);
+  const organization = read.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  const before = await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'draft' });
+  const refused = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
+    { bodyText: '![Внешнее изображение](https://example.org/not-a-ministry-image.png)' }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(refused.status, 400, refused.text);
+  assert.match(refused.text, /вводн|изображ/i);
+
+  const signedImageLink = await call('PUT', '/admin/organization-pages/svedeniya-ob-obrazovatelnoy-organizatsii/draft', tokens.editor,
+    { bodyText: `[![Оферта](/media/legacy/educationMinistryIcon.png)](https://ikpk.su/documents/publichnaya-oferta-s-pechatyu.pdf)` }, { 'if-match': `"${organization.revision}"` });
+  assert.equal(signedImageLink.status, 400, signedImageLink.text);
+  assert.match(signedImageLink.text, /оферт/i);
+  const after = await app.documents('api::page.page').findOne({ documentId: organizationDocumentId, status: 'draft' });
+  const afterRead = await call('GET', '/admin/organization-pages', tokens.editor);
+  const organizationAfter = afterRead.body.pages.find(({ slug }) => slug === 'svedeniya-ob-obrazovatelnoy-organizatsii');
+  assert.equal(after.body, before.body);
+  assert.equal(organizationAfter.revision, organization.revision);
+
+  const privacy = read.body.pages.find(({ slug }) => slug === 'politika-konfidencialnosti');
+  const privacyBefore = await app.documents('api::page.page').findOne({ documentId: privacyDocumentId, status: 'draft' });
+  const standardSave = await call('PUT', '/admin/organization-pages/politika-konfidencialnosti/draft', tokens.editor,
+    { bodyText: privacy.bodyText }, { 'if-match': `"${privacy.revision}"` });
+  assert.equal(standardSave.status, 200, standardSave.text);
+  const privacyDraft = await app.documents('api::page.page').findOne({ documentId: privacyDocumentId, status: 'draft' });
+  assert.equal(privacyDraft.body, privacyBefore.body);
 });
 
 test('dedicated editor writes only draft allowlisted fields, rejects stale revisions, and publishes explicitly', async () => {
