@@ -58,7 +58,9 @@ describe('media migration (Этап 2)', () => {
           }
         }
       }
-      for (const m of html.matchAll(/url\((['"]?)([^'")]+)\1\)/gi)) refs.push(m[2]);
+      // JavaScript's URL constructor is outside the CSS scan. JSON-LD has its own check below.
+      const inlineCssMarkup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+      for (const m of inlineCssMarkup.matchAll(/url\((['"]?)([^'")]+)\1\)/gi)) refs.push(m[2]);
 
       // JSON-LD: image/logo — значения внутри JSON-строки, теги их не ловят
       for (const m of html.matchAll(
