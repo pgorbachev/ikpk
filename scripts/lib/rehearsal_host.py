@@ -5123,8 +5123,9 @@ SEMINAR_PROOF_REQUIRED = {"web/package.json", "web/package-lock.json", "web/astr
     *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
     *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")),
     *(f"cms/src/components/{name}.json" for name in ("shared/seo", "seminar/document-record", "seminar/registry-fact", "seminar/nmo-fact"))}
-SEMINAR_PROOF_MANAGED_CONTENT = {
-    *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("site-document", "site-document-version")),
+SEMINAR_PROOF_MANAGED_PDF_SCHEMAS = {f"cms/src/api/{name}/content-types/{name}/schema.json"
+                                     for name in ("site-document", "site-document-version")}
+SEMINAR_PROOF_MANAGED_CONTENT = SEMINAR_PROOF_MANAGED_PDF_SCHEMAS | {
     "cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
 }
 
@@ -7302,7 +7303,7 @@ def _extract_candidate_capture_source(archive_path: Path, expected_sha: str, des
             if source_sha is not None and archive.pax_headers.get('comment') != source_sha:
                 raise HostFailure('candidate capture proof revision differs from admission')
             seen = set(); members = archive.getmembers(); size = 0
-            allowed_files = SEMINAR_PROOF_REQUIRED | SEMINAR_PROOF_MANAGED_PDF_SCHEMAS
+            allowed_files = SEMINAR_PROOF_REQUIRED | SEMINAR_PROOF_MANAGED_CONTENT
             for member in members:
                 relative = Path(member.name)
                 name = relative.as_posix()
