@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,7 +95,7 @@ before(async () => {
   };
   activeGeneralId = await addDocument('Действующая политика архив.pdf', 'general', true);
   activeUnsignedId = await addDocument('Оферта организации без печати.pdf', 'organization_offer_unsigned', true);
-  const signedStorageKey = 'cc4a1bf7-3828-40cc-b7a5-65a9c8626019';
+  const signedStorageKey = randomUUID();
   signedUrl = `/documents/site/${createHash('sha256').update(signedStorageKey).digest('hex')}.pdf`;
   signedAlias = '/old/signed-offer.pdf';
   signedOfferId = await addDocument('Оферта для оплаты с печатью.pdf', 'payment_offer_signed', true,
