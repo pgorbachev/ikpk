@@ -55,6 +55,7 @@ export default defineConfig({
       'tests/article-page-date.build.test.ts',
       'tests/books-offers.build.test.ts',
       'tests/book-seller-snapshot.build.test.ts',
+      'tests/organization-content-snapshot.build.test.ts',
     ],
   },
 });
