@@ -98,6 +98,9 @@ test('replay is a no-op and does not replace existing editor draft changes or du
   await applyOrganizationContentSeed(seed(), options);
   const org = repository.pages.get('svedeniya-ob-obrazovatelnoy-organizatsii');
   org.draft.body = '<p>Новая правка редактора</p>';
+  const signed = repository.documents.get('organization-seed:offer-signed');
+  const later = await repository.createVersion(signed.id, { version_number: 2, sha256: digest('%PDF-editor') });
+  await repository.setActiveVersion(signed.id, later.id);
   const writes = repository.calls.length;
 
   const replay = await applyOrganizationContentSeed(seed(), options);
@@ -106,7 +109,53 @@ test('replay is a no-op and does not replace existing editor draft changes or du
   assert.equal(org.draft.body, '<p>Новая правка редактора</p>');
   assert.equal(org.published.organization_sections.length, 1);
   assert.equal(repository.calls.length, writes);
-  assert.equal([...repository.versions.values()].flat().length, 3);
+  assert.equal(signed.active_version, later.id);
+  assert.equal([...repository.versions.values()].flat().length, 4);
+});
+
+test('preserves independent draft title and metadata during the first migration', async () => {
+  const repository = fakeRepository();
+  const org = repository.pages.get('svedeniya-ob-obrazovatelnoy-organizatsii');
+  org.draft.title = 'Новый заголовок черновика';
+  org.draft.seo = { seo_title: 'Обновлённое SEO черновика' };
+  const privateFiles = { async store({ bytes, sha256 }) { return { storageKey: `private-${sha256.slice(0, 8)}`, sha256, fileSize: bytes.length }; } };
+  await applyOrganizationContentSeed(seed(), { repository, privateFiles });
+  assert.equal(org.draft.title, 'Новый заголовок черновика');
+  assert.equal(org.draft.seo.seo_title, 'Обновлённое SEO черновика');
+  assert.equal(org.published.title, 'Сведения');
+});
+
+test('rejects a signed offer selected for the organization page before touching storage', async () => {
+  const repository = fakeRepository();
+  const input = seed();
+  input.organization.sections[0].documents = ['offer-signed'];
+  await assert.rejects(() => applyOrganizationContentSeed(input, {
+    repository,
+    privateFiles: { async store() { throw new Error('must not store'); } },
+  }), /signed offer.*payment/i);
+  assert.equal(repository.calls.length, 0);
+});
+
+test('keeps archive placement disabled when the input page has no previous PDF', async () => {
+  const repository = fakeRepository();
+  const input = seed();
+  delete input.privacy.previousDocument;
+  const privateFiles = { async store({ bytes, sha256 }) { return { storageKey: `private-${sha256.slice(0, 8)}`, sha256, fileSize: bytes.length }; } };
+  await applyOrganizationContentSeed(input, { repository, privateFiles });
+  assert.equal(repository.pages.get('politika-konfidencialnosti').published.show_privacy_previous_edition, false);
+});
+
+test('cleans an already stored private file whose metadata fails verification', async () => {
+  const repository = fakeRepository();
+  const removed = [];
+  await assert.rejects(() => applyOrganizationContentSeed(seed(), {
+    repository,
+    privateFiles: {
+      async store({ sha256 }) { return { storageKey: 'written-private-key', sha256, fileSize: 1 }; },
+      async remove(_directory, key) { removed.push(key); },
+    },
+  }), /private store readback failed/);
+  assert.deepEqual(removed, ['written-private-key']);
 });
 
 test('rejects source bytes with an unverified SHA before touching storage or CMS', async () => {
