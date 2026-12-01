@@ -680,7 +680,7 @@ def admit_seminar_proof(path: str, digest: str, sha: str, provenance: dict) -> b
         *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
         *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in capture_types)]
     capture_paths.extend(capture(["git", "ls-tree", "--full-tree", "--name-only", sha,
-                                  "--", *MANAGED_PDF_SCHEMA_PATHS]).splitlines())
+                                  "--", *MANAGED_PDF_SCHEMA_PATHS, *MANAGED_CONTENT_VALIDATORS]).splitlines())
     expected = capture_bytes(["git", "archive", "--format=tar", sha, *capture_paths])
     members = _proof_members(payload)
     if members != _proof_members(expected):
@@ -1281,6 +1281,7 @@ def production_projector_node_version() -> str:
 
 
 OCCURRENCE_CLOCK_MODULE = "cms/src/seminar-management/occurrence-time.js"
+MANAGED_CONTENT_VALIDATORS = ("cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts")
 
 
 def production_projector_contract(projector_sha: str, schema_sha: str) -> str:
@@ -1892,8 +1893,9 @@ def _static_tree_sha256(root: Path) -> str:
 def registration_checker_workspace(source_sha: str, destination: Path) -> Path:
     if not SHA.fullmatch(source_sha):
         raise Refusal("registration checker requires an exact source commit")
-    clock_module = capture(["git", "ls-tree", "--name-only", source_sha, "--", OCCURRENCE_CLOCK_MODULE]).splitlines()
-    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--", *clock_module,
+    checker_helpers = capture(["git", "ls-tree", "--name-only", source_sha, "--",
+                               OCCURRENCE_CLOCK_MODULE, *MANAGED_CONTENT_VALIDATORS]).splitlines()
+    source = capture_bytes(["git", "archive", "--format=tar", source_sha, "--", *checker_helpers,
                             "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/scripts", "web/src/lib",
                             "scripts/publication-launcher.mjs"])
     destination.mkdir()

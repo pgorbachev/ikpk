@@ -5123,8 +5123,10 @@ SEMINAR_PROOF_REQUIRED = {"web/package.json", "web/package-lock.json", "web/astr
     *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
     *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")),
     *(f"cms/src/components/{name}.json" for name in ("shared/seo", "seminar/document-record", "seminar/registry-fact", "seminar/nmo-fact"))}
-SEMINAR_PROOF_MANAGED_PDF_SCHEMAS = {f"cms/src/api/{name}/content-types/{name}/schema.json"
-                                     for name in ("site-document", "site-document-version")}
+SEMINAR_PROOF_MANAGED_CONTENT = {
+    *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("site-document", "site-document-version")),
+    "cms/src/lib/book-seller.ts", "cms/src/lib/privacy-disclosures.ts",
+}
 
 
 def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict[str, Any]:
@@ -5136,7 +5138,7 @@ def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict
     if path.is_symlink() or not path.is_file() or sha256_file(path) != proof["payloadSha256"]:
         raise HostFailure("seminar proof archive differs from independently admitted digest")
     seen, source_members = set(), set()
-    required = SEMINAR_PROOF_REQUIRED | {name for name in SEMINAR_PROOF_MANAGED_PDF_SCHEMAS
+    required = SEMINAR_PROOF_REQUIRED | {name for name in SEMINAR_PROOF_MANAGED_CONTENT
                                         if os.path.lexists(source_root / name)}
     try:
         with tarfile.open(path, mode="r:*") as archive:

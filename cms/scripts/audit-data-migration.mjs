@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { validateSchemaSnapshot } from './audit-schema-snapshot.mjs';
 import { organizationContentSeedFingerprint } from './organization-content-seed-writer.mjs';
@@ -346,8 +346,12 @@ export function deriveBookSellerNormalization(sourceDb, receipt, seedBinding, pe
       if(matches===1){body=next;removed=true;}}
     return {id:String(row.id),status:row.published_at===null?'draft':'published',beforeBodySha256:sourceHash(row.body),afterBodySha256:sourceHash(body),legacyCompanyInfoRemoved:removed,body};
   });
-  const result={organizationSeed:{operationId:receipt.operationId,manifestSha256:seedBinding.seedSha256,seedSha256:receipt.organizationSeed.effects.seedSha256},
-    bookPages:bookRows.map(({body,sellerInn,sellerOgrnip,markerMatches,...item})=>item),cooperationPages:cooperationRows.map(({body,...item})=>item)};
+  const internalFields = new Set(['body', 'sellerInn', 'sellerOgrnip', 'markerMatches']);
+  const result = {
+    organizationSeed: { operationId: receipt.operationId, manifestSha256: seedBinding.seedSha256, seedSha256: receipt.organizationSeed.effects.seedSha256 },
+    bookPages: bookRows.map(row => Object.fromEntries(Object.entries(row).filter(([field]) => !internalFields.has(field)))),
+    cooperationPages: cooperationRows.map(row => Object.fromEntries(Object.entries(row).filter(([field]) => field !== 'body'))),
+  };
   return {result,books:bookRows,cooperation:cooperationRows};
 }
 export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput, binding, privateDocumentsDirectory, differences) {
@@ -508,7 +512,6 @@ export function auditOrganizationSeedPostimage(sourceDb, candidateDb, seedInput,
   if (sectionDocs.length !== expectedDocLinks) add('components_organization_sections_documents_lnk', 'organization-seed-section-document-link-count-mismatch');
   for (const page of organizationPages) {
     const links = sectionLinks.filter(link => String(link.entity_id) === String(page.id));
-    const state = page.published_at === null ? 'draft' : 'published';
     if (links.length !== seed.organization.sections.length) { add('pages_cmps', 'organization-seed-page-sections-mismatch'); continue; }
     for (const [index, section] of seed.organization.sections.entries()) {
       const componentId = String(links[index].cmp_id);
