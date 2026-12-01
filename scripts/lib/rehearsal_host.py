@@ -8720,8 +8720,9 @@ def _static_main_recover(config: dict[str, Any], state: RehearsalState, operatio
             if _tree_sha256(candidate_target) != committed.get("staticTreeSha256"):
                 raise HostFailure("committed static recovery candidate differs from the exact journal tree")
             if rollback_committed:
-                old = Path(start["oldStaticPath"]).resolve(strict=True)
-                _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old)
+                if old_target is None:
+                    raise HostFailure("static-main rollback target expired/unavailable; no rollback intent was written")
+                _assert_static_main_automatic_rollback_pdf_compatible(config, candidate, old_target)
             _finish_static_main_managed_pdf_commit(config, candidate, committed.get("staticTreeSha256"))
         elif not (rollback_committed or accept_expired_rollback):
             raise HostFailure("static-main recovery refused because currentStatic no longer points to this candidate")

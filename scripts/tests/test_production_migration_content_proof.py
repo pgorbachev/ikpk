@@ -861,8 +861,8 @@ import { pathToFileURL } from 'node:url';
 const [helperPath,schemaRoot,databasePath]=process.argv.slice(1);
 const {loadCaptureSchemas,readPublishedSqlite}=await import(pathToFileURL(helperPath));
 const schemas=loadCaptureSchemas(schemaRoot), db=new DatabaseSync(databasePath);
-const snake=s=>s.replace(/[A-Z]/g,c=>`_${c.toLowerCase()}`);
-const scalar=new Set(['string','text','richtext','uid','enumeration','integer','decimal','boolean','json','date','datetime']);
+const snake=s=>s.replace(/[A-Z]/g,c=>`_${c.toLowerCase()}`).replace(/([a-z])([0-9])/g,'$1_$2');
+const scalar=new Set(['string','text','richtext','uid','enumeration','integer','biginteger','decimal','boolean','json','date','datetime']);
 for(const [uid,schema] of Object.entries(schemas)){
  const attrs=Object.entries(schema.attributes).filter(([,a])=>scalar.has(a.type));
  const columns=attrs.map(([name,a])=>`"${snake(name)}" ${['integer','boolean','decimal'].includes(a.type)?'NUMERIC':'TEXT'}`);
@@ -870,7 +870,11 @@ for(const [uid,schema] of Object.entries(schemas)){
  db.exec(`CREATE TABLE "${schema.collectionName}" (id INTEGER PRIMARY KEY${system},${columns.length?` ${columns.join(',')}`:''})`);
  if(Object.values(schema.attributes).some(a=>a.type==='component')) db.exec(`CREATE TABLE "${schema.collectionName}_cmps" (id INTEGER PRIMARY KEY,entity_id INTEGER,cmp_id INTEGER,component_type TEXT,field TEXT,"order" REAL)`);
 }
-for(const [table,left,right,order] of [['course_groups_institute_lnk','course_group','institute','course_group'],['seminars_course_group_lnk','seminar','course_group','seminar'],['seminars_teachers_lnk','seminar','teacher','teacher'],['teachers_institute_lnk','teacher','institute',null],['schedule_entries_seminar_lnk','schedule_entry','seminar','schedule_entry'],['schedule_entries_teachers_lnk','schedule_entry','teacher','teacher'],['articles_categories_lnk','article','course_group','course_group']])
+for(const [table,left,right,order] of [['course_groups_institute_lnk','course_group','institute','course_group'],['seminars_course_group_lnk','seminar','course_group','seminar'],['seminars_teachers_lnk','seminar','teacher','teacher'],['teachers_institute_lnk','teacher','institute',null],['schedule_entries_seminar_lnk','schedule_entry','seminar','schedule_entry'],['schedule_entries_teachers_lnk','schedule_entry','teacher','teacher'],['articles_categories_lnk','article','course_group','course_group'],
+ ['pages_privacy_previous_edition_lnk','page','site_document',null],
+ ['site_documents_active_version_lnk','site_document','site_document_version',null],
+ ['site_document_versions_document_lnk','site_document_version','site_document','site_document_version'],
+ ['components_organization_sections_documents_lnk','section','site_document','site_document']])
  db.exec(`CREATE TABLE ${table}(id INTEGER PRIMARY KEY,${left}_id INTEGER,${right}_id INTEGER${order?`,${order}_ord REAL`:''}${table==='seminars_teachers_lnk'?',seminar_ord REAL':''})`);
 db.exec('CREATE TABLE files(id INTEGER PRIMARY KEY,document_id TEXT,url TEXT,alternative_text TEXT); CREATE TABLE files_related_mph(id INTEGER PRIMARY KEY,file_id INTEGER,related_id INTEGER,related_type TEXT,field TEXT,"order" REAL)');
 db.prepare(`INSERT INTO pages(id,document_id,title,slug,body,legacy_id,center_phone,manager_phone,student_document_form_url,created_at,updated_at,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(1,'contacts','Контакты','kontakty','Body','kontakty','+78125550101','+79815550202',null,'2025-01-01','2026-01-01','2026-01-01');
@@ -881,7 +885,8 @@ process.stdout.write(JSON.stringify(value.collections.pages));
 """
             result = subprocess.run(["node", "--input-type=module", "-e", script,
                 str(operator.ROOT / "scripts/lib/server-capture-sqlite.mjs"), str(schema_root), str(database)],
-                cwd=operator.ROOT, capture_output=True, text=True, check=True)
+                cwd=operator.ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
         pages = json.loads(result.stdout)
         contacts = next(row for row in pages if row["slug"] == "kontakty")
         self.assertIn("student_document_form_url", contacts)
