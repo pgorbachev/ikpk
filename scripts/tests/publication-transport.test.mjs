@@ -43,11 +43,13 @@ function completeJsonLines(contents) {
   return lines.filter(Boolean).map((line) => JSON.parse(line));
 }
 
-function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, body = `${name} charter`, path = 'docs/charter.pdf', alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf' } = {}) {
+function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = false, nonPdf = false,
+  duplicateManifestKey = false, body = `${name} charter`, path = 'docs/charter.pdf',
+  alias = '/media/charter-legacy.pdf', offerUrl = '/uploads/signed-offer.pdf' } = {}) {
   const sourceDir = join(root, `managed-${name}`);
   mkdirSync(sourceDir, { recursive: true });
   writeFileSync(join(sourceDir, 'index.html'), `<a href="/uploads/signed-offer.pdf">Offer</a>`);
-  const pdfBytes = Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`);
+  const pdfBytes = nonPdf ? Buffer.from(`${body} is not a PDF\n`) : Buffer.from(`%PDF-1.7\n${body}\n%%EOF\n`);
   const offerBytes = Buffer.from(`%PDF-1.7\nSigned offer ${name}\n%%EOF\n`);
   if (pdf) {
     mkdirSync(dirname(join(sourceDir, path)), { recursive: true });
@@ -60,11 +62,14 @@ function managedSource(root, name, { pdf = true, offer = true, wrongPdfDigest = 
   const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
   const active = [{ url: `/${path}`, sha256: wrongPdfDigest ? sha256(Buffer.from('different PDF bytes')) : sha256(pdfBytes), aliases: [alias] },
     { url: '/uploads/signed-offer.pdf', sha256: sha256(offerBytes), aliases: [] }];
-  writeFileSync(join(sourceDir, '.ikpk-managed-pdfs.json'), JSON.stringify({
+  const manifest = {
     version: 1,
     active,
     offerUrl,
-  }));
+  };
+  const serializedManifest = JSON.stringify(manifest);
+  writeFileSync(join(sourceDir, '.ikpk-managed-pdfs.json'), duplicateManifestKey
+    ? serializedManifest.replace('"version":1', '"version":1,"version":1') : serializedManifest);
   return sourceDir;
 }
 
@@ -125,6 +130,8 @@ function setup(t, fault = {}) {
 for (const [caseName, optionsForCandidate] of [
   ['wrong digest for active PDF bytes', { wrongPdfDigest: true }],
   ['missing active PDF bytes', { pdf: false }],
+  ['digest-matched bytes without a PDF signature', { nonPdf: true }],
+  ['duplicate JSON object keys', { duplicateManifestKey: true }],
   ['missing signed offer route', {}],
 ]) test(`managed PDF admission refuses a sealed candidate with ${caseName} before switching`, options, async (t) => {
   const f = setup(t);
@@ -138,7 +145,7 @@ for (const [caseName, optionsForCandidate] of [
     catch (error) { admissionError = error; }
   });
   assert.equal(f.active(), 'old', 'candidate refusal must leave the previous tree active');
-  assert.match(admissionError?.message ?? '', /PDF|offer|manifest|document|digest|route/i);
+  assert.match(admissionError?.message ?? '', /PDF|offer|manifest|document|digest|route|duplicate|JSON/i);
 });
 
 test('confirmed rollback refuses a prior generation whose managed PDF routes were retired by replacement', options, async (t) => {

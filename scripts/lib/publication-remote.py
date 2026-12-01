@@ -171,29 +171,25 @@ def managed_pdf_manifest(release):
         raw = source.read(1024 * 1024 + 1)
     require(len(raw) <= 1024 * 1024, "managed PDF manifest exceeds limit")
     try:
-        manifest = json.loads(raw.decode("utf-8"))
+        manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise Refusal("invalid managed PDF manifest JSON") from error
     require(isinstance(manifest, dict) and set(manifest) == {"version", "active", "offerUrl"}
             and type(manifest["version"]) is int and manifest["version"] == 1
             and isinstance(manifest["active"], list) and manifest["active"],
             "invalid managed PDF manifest shape")
-    urls = set()
     routes = set()
     for item in manifest["active"]:
         require(isinstance(item, dict) and set(item) == {"url", "sha256", "aliases"}
                 and isinstance(item["aliases"], list), "invalid managed PDF entry")
         url = item["url"]
         relative = canonical_pdf_route(url)
-        require(url not in urls and relative not in routes, "duplicate managed PDF URL")
-        urls.add(url)
+        require(relative not in routes, "duplicate managed PDF URL")
         routes.add(relative)
         valid_digest(item["sha256"])
         for alias in item["aliases"]:
             alias_relative = canonical_pdf_route(alias)
-            require(alias not in urls and alias_relative not in routes,
-                    "duplicate managed PDF alias")
-            urls.add(alias)
+            require(alias_relative not in routes, "duplicate managed PDF alias")
             routes.add(alias_relative)
     require(isinstance(manifest["offerUrl"], str) and manifest["offerUrl"] in
             {item["url"] for item in manifest["active"]},
@@ -209,6 +205,9 @@ def managed_pdf_manifest(release):
             info = os.fstat(source.fileno())
             require(stat.S_ISREG(info.st_mode), "managed PDF route is not a regular file")
             digest = hashlib.sha256()
+            prefix = source.read(5)
+            require(prefix == b"%PDF-", "managed PDF file is missing the PDF signature")
+            digest.update(prefix)
             while True:
                 block = source.read(1024 * 1024)
                 if not block:
@@ -216,6 +215,14 @@ def managed_pdf_manifest(release):
                 digest.update(block)
         require(digest.hexdigest() == item["sha256"], "managed PDF file digest mismatch")
     return manifest
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate key in managed PDF manifest JSON")
+        result[key] = value
+    return result
 
 
 def member_path(root, name):
@@ -727,7 +734,7 @@ class PublicationSession:
     def validate_managed_pdf_admission(self, candidate):
         manifest = managed_pdf_manifest(candidate)
         if manifest is not None:
-            return
+            return True
         current = self.current_identity()
         if current is None:
             return
@@ -738,6 +745,7 @@ class PublicationSession:
         require(active_release == self.release(active_id), "invalid active release path")
         require(managed_pdf_manifest(active_release) is None,
                 "managed PDF manifest required after managed routes were activated")
+        return False
 
     def active_is(self, operation):
         require(os.path.islink(self.current), "current release missing or invalid")
@@ -805,11 +813,16 @@ class PublicationSession:
         expected = command.get("expectedDigest") if command.get("rollback") else self.staged.get(operation["releaseId"])
         require(expected == operation["treeDigest"], "release not staged or operation digest mismatch")
         release = self.verify_release(operation)
-        self.validate_managed_pdf_admission(release)
+        resolved_release = os.path.realpath(release)
+        require(resolved_release == release, "verified release path is not canonical")
+        managed_pdf = self.validate_managed_pdf_admission(resolved_release)
         redirects = None
         if "redirectsPath" in command:
             require(command["redirectsPath"] == "deploy/nginx-redirects.conf", "invalid redirect artifact path")
             redirects = self.redirect_evidence(release)
+        if managed_pdf:
+            require(tree_digest(resolved_release) == operation["treeDigest"],
+                    "remote release changed during managed PDF admission")
         self.previous_current = self.current_identity()
         # Until both writes are durable, a crash with old current remains fail-closed.
         write_json(self.pending, operation)
