@@ -4781,6 +4781,8 @@ SEMINAR_PROOF_REQUIRED = {"web/package.json", "web/package-lock.json", "web/astr
     *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
     *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in ("institute", "course-group", "seminar", "teacher", "article", "schedule-entry", "news-item", "promotion", "page", "video-playlist")),
     *(f"cms/src/components/{name}.json" for name in ("shared/seo", "seminar/document-record", "seminar/registry-fact", "seminar/nmo-fact"))}
+SEMINAR_PROOF_MANAGED_PDF_SCHEMAS = {f"cms/src/api/{name}/content-types/{name}/schema.json"
+                                     for name in ("site-document", "site-document-version")}
 
 
 def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict[str, Any]:
@@ -4792,14 +4794,16 @@ def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict
     if path.is_symlink() or not path.is_file() or sha256_file(path) != proof["payloadSha256"]:
         raise HostFailure("seminar proof archive differs from independently admitted digest")
     seen, source_members = set(), set()
+    required = SEMINAR_PROOF_REQUIRED | {name for name in SEMINAR_PROOF_MANAGED_PDF_SCHEMAS
+                                        if os.path.lexists(source_root / name)}
     try:
         with tarfile.open(path, mode="r:*") as archive:
             for member in archive.getmembers():
                 relative = Path(member.name)
                 if (relative.is_absolute() or not relative.parts or ".." in relative.parts or relative.as_posix() in seen
                         or not (member.isfile() or member.isdir())
-                        or not (relative.parts[0] == "web" or relative.as_posix().startswith("cms/src/components/") or relative.as_posix() in SEMINAR_PROOF_REQUIRED
-                                or (member.isdir() and any(name.startswith(relative.as_posix() + "/") for name in SEMINAR_PROOF_REQUIRED)))):
+                        or not (relative.parts[0] == "web" or relative.as_posix().startswith("cms/src/components/") or relative.as_posix() in required
+                                or (member.isdir() and any(name.startswith(relative.as_posix() + "/") for name in required)))):
                     raise HostFailure("seminar proof archive contains unsafe or duplicate source members")
                 seen.add(relative.as_posix())
                 target = source_root / relative
@@ -4821,7 +4825,7 @@ def _verify_seminar_proof(source_root: Path, provenance: dict[str, Any]) -> dict
     archived_components = {name for name in seen if name.startswith("cms/src/components/") and (source_root / name).is_file()}
     if actual_components != archived_components:
         raise HostFailure("seminar proof component source set differs from admitted archive")
-    if not SEMINAR_PROOF_REQUIRED.issubset(seen) or not source_members or source_members != actual_source:
+    if not required.issubset(seen) or not source_members or source_members != actual_source:
         raise HostFailure("seminar proof is missing admitted render source files")
     return proof
 
@@ -6875,12 +6879,13 @@ def _extract_candidate_capture_source(archive_path: Path, expected_sha: str, des
             if source_sha is not None and archive.pax_headers.get('comment') != source_sha:
                 raise HostFailure('candidate capture proof revision differs from admission')
             seen = set(); members = archive.getmembers(); size = 0
+            allowed_files = SEMINAR_PROOF_REQUIRED | SEMINAR_PROOF_MANAGED_PDF_SCHEMAS
             for member in members:
                 relative = Path(member.name)
                 name = relative.as_posix()
                 allowed = (relative.parts and (relative.parts[0] == 'web'
-                    or name.startswith('cms/src/components/') or name in SEMINAR_PROOF_REQUIRED
-                    or (member.isdir() and any(item.startswith(name + '/') for item in SEMINAR_PROOF_REQUIRED))))
+                    or name.startswith('cms/src/components/') or name in allowed_files
+                    or (member.isdir() and any(item.startswith(name + '/') for item in allowed_files))))
                 if (not allowed or relative.is_absolute() or '..' in relative.parts or name in seen
                         or not (member.isfile() or member.isdir()) or member.size > 20_000_000):
                     raise HostFailure('candidate capture proof has unsafe archive members')
@@ -6889,6 +6894,8 @@ def _extract_candidate_capture_source(archive_path: Path, expected_sha: str, des
                     raise HostFailure('candidate capture proof exceeds extraction limit')
             if not SEMINAR_PROOF_REQUIRED.issubset(seen):
                 raise HostFailure('candidate capture proof lacks required inputs')
+            if seen & SEMINAR_PROOF_MANAGED_PDF_SCHEMAS and not SEMINAR_PROOF_MANAGED_PDF_SCHEMAS.issubset(seen):
+                raise HostFailure('candidate capture proof has incomplete managed PDF schemas')
             destination.mkdir(mode=0o755)
             for member in members:
                 target = destination / member.name
@@ -7869,6 +7876,12 @@ def _static_main_snapshot_inputs(snapshot_root: Path) -> list[Path]:
     if media.is_symlink() or not media.is_dir():
         raise HostFailure("reused snapshot is missing its immutable media store")
     paths.append(media)
+    content = json.loads(snapshot.read_bytes()).get("content", {})
+    managed_pdfs = snapshot_root / "managed-pdfs"
+    if content.get("site_documents"):
+        if managed_pdfs.is_symlink() or not managed_pdfs.is_dir():
+            raise HostFailure("reused snapshot is missing its active PDF bytes")
+        paths.append(managed_pdfs)
     return paths
 
 

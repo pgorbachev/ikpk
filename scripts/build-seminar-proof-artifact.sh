@@ -26,6 +26,10 @@ required=(
 for type in institute course-group seminar teacher article schedule-entry news-item promotion page video-playlist; do
   required+=("cms/src/api/$type/content-types/$type/schema.json")
 done
+for type in site-document site-document-version; do
+  path="cms/src/api/$type/content-types/$type/schema.json"
+  if git cat-file -e "HEAD:$path" 2>/dev/null; then required+=("$path"); fi
+done
 for path in "${required[@]}"; do
   git cat-file -e "HEAD:$path" || { echo "required proof input is absent from HEAD: $path" >&2; exit 1; }
 done

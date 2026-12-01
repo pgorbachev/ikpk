@@ -679,6 +679,8 @@ def admit_seminar_proof(path: str, digest: str, sha: str, provenance: dict) -> b
         "fixtures/content-snapshot/collapsible_panels.json", "fixtures/content-snapshot/url_map.csv",
         *(f"scripts/lib/{name}.mjs" for name in ("staging193-capture-bundle", "server-capture-sqlite", "seal-staging193-capture")),
         *(f"cms/src/api/{name}/content-types/{name}/schema.json" for name in capture_types)]
+    capture_paths.extend(capture(["git", "ls-tree", "--full-tree", "--name-only", sha,
+                                  "--", *MANAGED_PDF_SCHEMA_PATHS]).splitlines())
     expected = capture_bytes(["git", "archive", "--format=tar", sha, *capture_paths])
     members = _proof_members(payload)
     if members != _proof_members(expected):
@@ -1109,6 +1111,10 @@ CMS_CAPTURE_MIGRATION_SCHEMA_PATHS = (
     "cms/src/components/seminar/registry-fact.json",
     "cms/src/components/seminar/nmo-fact.json",
 )
+MANAGED_PDF_SCHEMA_PATHS = tuple(f"cms/src/api/{name}/content-types/{name}/schema.json"
+                                for name in ("site-document", "site-document-version"))
+ORGANIZATION_SCHEMA_PATHS = tuple(f"cms/src/components/organization/{name}.json"
+                                  for name in ("detail", "program", "section"))
 
 
 def production_paired_schema_from_commit(source_sha: str, schema_root: Path) -> str:
@@ -1118,7 +1124,8 @@ def production_paired_schema_from_commit(source_sha: str, schema_root: Path) -> 
     # Older admitted sources lack these component files. Archive only the paths tracked
     # in the bound commit. The capture reader requires referenced component schemas.
     migration_paths = capture(["git", "ls-tree", "--full-tree", "--name-only", source_sha,
-                               "--", *CMS_CAPTURE_MIGRATION_SCHEMA_PATHS]).splitlines()
+                               "--", *CMS_CAPTURE_MIGRATION_SCHEMA_PATHS, *MANAGED_PDF_SCHEMA_PATHS,
+                               *ORGANIZATION_SCHEMA_PATHS]).splitlines()
     schema_paths = set(CMS_CAPTURE_SCHEMA_PATHS) | set(migration_paths)
     archive = capture_bytes(["git", "archive", "--format=tar", source_sha, *sorted(schema_paths)])
     schema_root.mkdir(mode=0o700, parents=True, exist_ok=False)
