@@ -644,6 +644,7 @@ jobs:
           scripts.tests.test_unchanged_production_cohort_recovery
           scripts.tests.test_organization_pdf_handoff
           scripts.tests.test_organization_private_pdf_backup
+          scripts.tests.test_organization_publication_proof
           scripts.tests.test_organization_seed_transport
           scripts.tests.test_paired_managed_pdf_publication -v
 

@@ -49,12 +49,12 @@ for (const [field, entries] of [
 }
 const types = expected.content.types;
 for (const teacher of types.teachers) {
-  if (!Object.hasOwn(teacher, 'hidden_from_listings')) teacher.hidden_from_listings = false;
+  teacher.hidden_from_listings ??= false;
 }
 const oldPages = types.static_pages;
 function defaults(page) {
   for (const [key, value] of Object.entries({ organization_sections: [], privacy_previous_edition: null,
-    show_privacy_previous_edition: true, seller_name: null, seller_inn: null, seller_ogrnip: null })) {
+    show_privacy_previous_edition: null, seller_name: null, seller_inn: null, seller_ogrnip: null })) {
     if (!Object.hasOwn(page, key)) page[key] = value;
   }
 }
