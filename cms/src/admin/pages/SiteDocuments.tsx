@@ -32,12 +32,13 @@ export default function SiteDocuments() {
   }, [client]);
   useEffect(() => { void load(); }, [load]);
 
+  const availablePurposes = Object.entries(purposeLabels)
+    .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value));
+
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !name.trim()) return;
-    const effectivePurpose = Object.entries(purposeLabels)
-      .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value))
-      .some(([value]) => value === purpose) ? purpose : 'general';
+    const effectivePurpose = availablePurposes.some(([value]) => value === purpose) ? purpose : 'general';
     const confirmPurpose = effectivePurpose === 'general' || window.confirm('Подтвердите выбранное назначение документа. Оно определяет, где документ будет показан на сайте.');
     if (!confirmPurpose) return;
     setBusy(true); setError('');
@@ -51,9 +52,6 @@ export default function SiteDocuments() {
       setError(apiError.response?.data?.error?.message ?? 'Не удалось создать карточку документа.');
     } finally { setBusy(false); }
   };
-
-  const availablePurposes = Object.entries(purposeLabels)
-    .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value));
 
   const upload = async (document: DocumentRecord) => {
     const file = files[document.id];
@@ -94,7 +92,10 @@ export default function SiteDocuments() {
       <form onSubmit={create}>
         <Flex direction="column" alignItems="stretch" gap={3}>
           <Typography variant="beta" tag="h2">Добавить документ</Typography>
-          <TextInput label="Название" name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={busy} />
+          <Field.Root name="name" required>
+            <Field.Label>Название документа</Field.Label>
+            <TextInput name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={busy} />
+          </Field.Root>
           {availablePurposes.length > 1 && <Field.Root name="purpose">
             <Field.Label>Назначение</Field.Label>
             <SingleSelect aria-label="Назначение" name="purpose" value={purpose} onChange={value => setPurpose(String(value))} disabled={busy}>

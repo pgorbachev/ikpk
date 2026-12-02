@@ -308,7 +308,8 @@ test('document purpose uses Strapi selection only when needed and upload remains
     await page.getByRole('option', { name: 'Другой документ', exact: true }).click();
 
     const documentName = 'Тестовый документ';
-    await page.locator('input[name="name"]').fill(documentName);
+    const nameField = page.getByRole('textbox', { name: 'Название документа', exact: true });
+    await nameField.fill(documentName);
     await page.getByRole('button', { name: 'Создать карточку' }).click();
     await page.getByRole('heading', { name: documentName, exact: true }).waitFor();
 
