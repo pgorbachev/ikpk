@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Box, Button, Flex, TextInput, Typography } from '@strapi/design-system';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Box, Button, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 
 type Version = { id: number; versionNumber: number; sha256: string; originalName: string; mimeType: string; fileSize: number };
@@ -18,6 +18,7 @@ export default function SiteDocuments() {
   const [name, setName] = useState('');
   const [purpose, setPurpose] = useState('general');
   const [files, setFiles] = useState<Record<number, File | undefined>>({});
+  const fileInputs = useRef<Record<number, HTMLInputElement | null>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -34,11 +35,14 @@ export default function SiteDocuments() {
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !name.trim()) return;
-    const confirmPurpose = purpose === 'general' || window.confirm('Подтвердите выбранное назначение документа. Оно определяет, где документ будет показан на сайте.');
+    const effectivePurpose = Object.entries(purposeLabels)
+      .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value))
+      .some(([value]) => value === purpose) ? purpose : 'general';
+    const confirmPurpose = effectivePurpose === 'general' || window.confirm('Подтвердите выбранное назначение документа. Оно определяет, где документ будет показан на сайте.');
     if (!confirmPurpose) return;
     setBusy(true); setError('');
     try {
-      await client.post('/admin/site-documents', { name, purpose, confirmPurpose: purpose === 'general' ? undefined : true });
+      await client.post('/admin/site-documents', { name, purpose: effectivePurpose, confirmPurpose: effectivePurpose === 'general' ? undefined : true });
       setName('');
       setPurpose('general');
       await load();
@@ -47,6 +51,9 @@ export default function SiteDocuments() {
       setError(apiError.response?.data?.error?.message ?? 'Не удалось создать карточку документа.');
     } finally { setBusy(false); }
   };
+
+  const availablePurposes = Object.entries(purposeLabels)
+    .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value));
 
   const upload = async (document: DocumentRecord) => {
     const file = files[document.id];
@@ -88,36 +95,48 @@ export default function SiteDocuments() {
         <Flex direction="column" alignItems="stretch" gap={3}>
           <Typography variant="beta" tag="h2">Добавить документ</Typography>
           <TextInput label="Название" name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={busy} />
-          <label htmlFor="site-document-purpose">Назначение</label>
-          <select id="site-document-purpose" value={purpose} onChange={event => setPurpose(event.currentTarget.value)} disabled={busy}>
-            {Object.entries(purposeLabels)
-              .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value))
-              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+          {availablePurposes.length > 1 && <Field.Root name="purpose">
+            <Field.Label>Назначение</Field.Label>
+            <SingleSelect aria-label="Назначение" name="purpose" value={purpose} onChange={value => setPurpose(String(value))} disabled={busy}>
+              {availablePurposes.map(([value, label]) => <SingleSelectOption key={value} value={value}>{label}</SingleSelectOption>)}
+            </SingleSelect>
+          </Field.Root>}
           <Button type="submit" disabled={busy || !name.trim()}>Создать карточку</Button>
         </Flex>
       </form>
     </Box>
     {error && <Typography textColor="danger600" role="alert">{error}</Typography>}
-    {documents.map(document => <Box key={document.id} padding={5} background="neutral100" hasRadius>
+    {documents.map(document => {
+      const activeVersionNumber = document.versions.find(version => version.id === document.activeVersion)?.versionNumber ?? 0;
+      return <Box key={document.id} padding={5} background="neutral100" hasRadius>
       <Flex direction="column" alignItems="stretch" gap={3}>
         <Typography variant="beta" tag="h2">{document.name}</Typography>
-        <Typography>{purposeLabels[document.purpose] ?? document.purpose} · {document.activeVersion ? 'Есть опубликованная версия' : 'Пока не опубликован'}</Typography>
-        <Flex gap={2} alignItems="end">
-          <input type="file" accept="application/pdf,.pdf" aria-label={`PDF для ${document.name}`} disabled={busy}
+        {document.purpose !== 'general' && <Typography>{purposeLabels[document.purpose] ?? document.purpose}</Typography>}
+        <Flex gap={2} wrap="wrap" alignItems="center">
+          <input ref={element => { fileInputs.current[document.id] = element; }} type="file" accept="application/pdf,.pdf"
+            aria-label={`PDF для ${document.name}`} hidden disabled={busy}
             onChange={event => {
               const file = event.currentTarget.files?.[0];
               setFiles(current => ({ ...current, [document.id]: file }));
+              // Keep the File in React state while allowing the same file to be picked again.
+              event.currentTarget.value = '';
             }} />
-          <Button variant="secondary" onClick={() => void upload(document)} disabled={busy || !files[document.id]}>Загрузить новую версию</Button>
+          <Button variant="secondary" onClick={() => fileInputs.current[document.id]?.click()} disabled={busy}>Выбрать файл</Button>
+          {files[document.id] && <Typography style={{ overflowWrap: 'anywhere' }}>{files[document.id]?.name}</Typography>}
+          {files[document.id] && <Button onClick={() => void upload(document)} disabled={busy}>Загрузить PDF</Button>}
         </Flex>
         {document.versions.map(version => <Flex key={version.id} justifyContent="space-between" gap={3}>
-          <Typography>Версия {version.versionNumber}: {version.originalName} · {Math.ceil(version.fileSize / 1024)} КБ{document.activeVersion === version.id ? ' · опубликована' : ''}</Typography>
-          {document.activeVersion !== version.id && version.versionNumber > (document.versions.find(item => item.id === document.activeVersion)?.versionNumber ?? 0)
+          <Typography>Версия {version.versionNumber} · {Math.ceil(version.fileSize / 1024)} КБ · {
+            document.activeVersion === version.id ? 'Опубликована'
+              : version.versionNumber < activeVersionNumber
+                ? 'Предыдущая версия' : 'Ожидает публикации'
+          }</Typography>
+          {document.activeVersion !== version.id && version.versionNumber > activeVersionNumber
             && <Button size="S" onClick={() => void publish(document, version)} disabled={busy}>Опубликовать</Button>}
         </Flex>)}
       </Flex>
-    </Box>)}
+    </Box>;
+    })}
     {documents.length === 0 && <Typography>Документы ещё не добавлены.</Typography>}
   </Flex></Box>;
 }

@@ -291,33 +291,111 @@ test('saving and publishing still use the organization page draft endpoints', { 
   } finally { await page.close(); }
 });
 
-test('selecting a PDF for a document enables upload without crashing the editor', { timeout: 360_000 }, async () => {
+test('document purpose uses Strapi selection only when needed and upload remains retryable', { timeout: 360_000 }, async () => {
   const page = await login(documentsEmail);
   try {
     await page.goto(`${base}/admin/content-manager/collection-types/site-documents`);
     const heading = page.getByRole('heading', { name: 'Документы организации' });
     await heading.waitFor();
+
+    const purpose = page.getByRole('combobox', { name: 'Назначение', exact: true });
+    await purpose.waitFor();
+    assert.notEqual(await purpose.evaluate(element => element.tagName), 'SELECT',
+      'multiple purpose choices use the Strapi design-system control');
+    await purpose.click();
+    await page.getByRole('option', { name: 'Подписанная оферта для оплаты', exact: true }).waitFor();
+    await page.getByRole('option', { name: 'Неподписанная оферта организации', exact: true }).waitFor();
+    await page.getByRole('option', { name: 'Другой документ', exact: true }).click();
+
     const documentName = 'Тестовый документ';
     await page.locator('input[name="name"]').fill(documentName);
     await page.getByRole('button', { name: 'Создать карточку' }).click();
+    await page.getByRole('heading', { name: documentName, exact: true }).waitFor();
 
-    const file = page.getByLabel(`PDF для ${documentName}`);
-    const upload = page.getByRole('button', { name: 'Загрузить новую версию' });
-    const enabledUpload = upload.and(page.locator(':enabled'));
-    await upload.waitFor();
-    assert.equal(await upload.isDisabled(), true);
-
-    const renderFailure = page.getByText('Что-то пошло не так', { exact: true });
-    await file.setInputFiles(path.join(cmsRoot, 'tests/fixtures/blank.pdf'));
-    await enabledUpload.or(renderFailure).waitFor();
-    if (await renderFailure.isVisible()) {
-      const exception = page.getByText(/Cannot read properties of null/);
-      const message = await exception.isVisible() ? await exception.innerText() : await renderFailure.innerText();
-      assert.fail(`document editor crashed after selecting a PDF: ${message}`);
+    const document = await app.db.query('api::site-document.site-document').findOne({ where: { name: documentName } });
+    await app.db.query('api::site-document.site-document').create({ data: {
+      name: 'Тестовая подписанная оферта', purpose: 'payment_offer_signed',
+    } });
+    await app.db.query('api::site-document.site-document').create({ data: {
+      name: 'Тестовая оферта организации', purpose: 'organization_offer_unsigned',
+    } });
+    const hiddenFileStem = 'd8f39bfc8a8b4ef8ad832d07102b3491';
+    const versions = [];
+    for (const versionNumber of [1, 2, 3]) {
+      versions.push(await app.db.query('api::site-document-version.site-document-version').create({ data: {
+        document: document.id,
+        version_number: versionNumber,
+        sha256: String(versionNumber).repeat(64),
+        storage_key: `synthetic/${document.id}-${versionNumber}.pdf`,
+        original_name: `${hiddenFileStem}-${versionNumber}.pdf`,
+        mime_type: 'application/pdf',
+        file_size: 524288 + versionNumber,
+      } }));
     }
-    assert.equal(await heading.isVisible(), true);
+    await app.db.query('api::site-document.site-document').update({
+      where: { id: document.id }, data: { active_version: versions[1].id },
+    });
+    await page.reload();
+    await page.getByRole('heading', { name: documentName, exact: true }).waitFor();
+
+    assert.equal(await page.getByRole('combobox', { name: 'Назначение', exact: true }).count(), 0,
+      'the only remaining purpose is general and remains the default without a dropdown');
+    assert.equal(await page.getByText('Назначение', { exact: true }).count(), 0);
+    await page.getByText('Подписанная оферта для оплаты', { exact: true }).waitFor();
+    await page.getByText('Неподписанная оферта организации', { exact: true }).waitFor();
+
+    for (const [versionNumber, status] of [[1, 'Предыдущая версия'], [2, 'Опубликована'], [3, 'Ожидает публикации']]) {
+      await page.getByText(new RegExp(`Версия ${versionNumber} · .* · ${status}`)).waitFor();
+    }
+    assert.equal(await page.getByText(new RegExp(hiddenFileStem)).count(), 0,
+      'history must not expose opaque storage filenames');
+    assert.equal(await page.getByText('Заменена', { exact: true }).count(), 0,
+      'an older unpublished draft has no proven replacement history');
+
+    const documentCard = page.getByRole('heading', { name: documentName, exact: true }).locator('xpath=../..');
+    const chooseFile = documentCard.getByRole('button', { name: 'Выбрать файл', exact: true });
+    assert.equal(await documentCard.getByRole('button', { name: 'Загрузить PDF', exact: true }).count(), 0,
+      'upload action appears only after choosing a file');
+    assert.equal(await documentCard.getByLabel(`PDF для ${documentName}`).isVisible(), false,
+      'the browser-native file control is hidden');
+
+    const filePath = path.join(cmsRoot, 'tests/fixtures/blank.pdf');
+    const selectSameFile = async () => {
+      const chooser = page.waitForEvent('filechooser');
+      await chooseFile.click();
+      await (await chooser).setFiles(filePath);
+      await documentCard.getByText('blank.pdf', { exact: true }).waitFor();
+    };
+    await selectSameFile();
+
+    let uploadAttempts = 0;
+    await page.route('**/admin/site-documents/*/versions', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      uploadAttempts += 1;
+      if (uploadAttempts === 1) {
+        return route.fulfill({ status: 500, contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Не удалось загрузить PDF.' } }) });
+      }
+      return route.fulfill({ status: 201, contentType: 'application/json',
+        body: JSON.stringify({ version: { id: 99, versionNumber: 4, sha256: 'a'.repeat(64),
+          originalName: 'blank.pdf', mimeType: 'application/pdf', fileSize: 64 } }) });
+    });
+
+    const upload = documentCard.getByRole('button', { name: 'Загрузить PDF', exact: true });
     assert.equal(await upload.isEnabled(), true);
-    await file.setInputFiles([]);
-    assert.equal(await upload.isDisabled(), true);
+    await upload.click();
+    await page.getByRole('alert').filter({ hasText: 'Не удалось загрузить PDF.' }).waitFor();
+    await documentCard.getByText('blank.pdf', { exact: true }).waitFor();
+    assert.equal(await upload.isEnabled(), true, 'the selected file remains ready for retry');
+
+    await selectSameFile();
+    const successfulUpload = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().includes(`/admin/site-documents/${document.id}/versions`));
+    await upload.click();
+    assert.equal((await successfulUpload).status(), 201);
+    await documentCard.getByRole('button', { name: 'Выбрать файл', exact: true }).waitFor();
+    assert.equal(await documentCard.getByRole('button', { name: 'Загрузить PDF', exact: true }).count(), 0,
+      'successful upload clears the selected file and action');
+    assert.equal(uploadAttempts, 2, 'the same file can be selected again after the failed request');
   } finally { await page.close(); }
 });
