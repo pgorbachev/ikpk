@@ -1,8 +1,8 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
-import { getPage, getPages, getOrganizationSections, cleanBodyHtml, getVisibleTeachers, getSiteDocumentHref, managedPdfDownloadFilename, managedPdfHref, managedPdfPath, pedagogicalStaff } from '../lib/data';
-import type { OrganizationSection } from '../lib/data';
+import { getPage, getPages, getOrganizationSections, cleanBodyHtml, getVisibleTeachers, getSiteDocumentHref, managedPdfHref, managedPdfPath, pedagogicalStaff, type OrganizationSection } from '../lib/data';
+import ManagedPdfLink from '../components/ManagedPdfLink.astro';
 import RichContent from '../components/RichContent.astro';
 import { siteContactPhones } from '../lib/site-contact-phones';
 import { legacySectionTargetMap } from '../lib/legacy-section-query';
@@ -84,12 +84,7 @@ const pageHeading = page?.title?.trim() || 'Сведения об образов
               {section.kind === 'pedagogical_staff' ? (staff.length > 0 ? (
                 <ul>{staff.map((person) => <li><a href={`/specialisty/${person.slug}`}>{person.name}</a></li>)}</ul>
               ) : <p class="text-muted">Сведения о педагогическом составе будут добавлены позже.</p>) : null}
-              {sectionDocuments(section).length > 0 && <ul class="organization-documents">{sectionDocuments(section).map((document) => {
-                const context = `organization_sections.${section.anchor}.documents`;
-                const href = managedPdfHref(document.url, context);
-                const downloadFilename = managedPdfDownloadFilename(href, document.title);
-                return <li><a href={href}>{document.title}</a>{downloadFilename && <> <span aria-hidden="true">·</span> <a class="organization-document-download" href={href} download={downloadFilename} aria-label={`Скачать PDF «${downloadFilename}»`}>Скачать PDF</a></>}</li>;
-              })}</ul>}
+              {sectionDocuments(section).length > 0 && <ul class="organization-documents">{sectionDocuments(section).map((document) => <li><ManagedPdfLink href={managedPdfHref(document.url, `organization_sections.${section.anchor}.documents`)} title={document.title} /></li>)}</ul>}
             </section>
           ))}
         </>
@@ -148,7 +143,6 @@ const pageHeading = page?.title?.trim() || 'Сведения об образов
   .organization-programs { width: 100%; border-collapse: collapse; }
   .organization-programs th, .organization-programs td { padding: .65rem; border: 1px solid var(--color-gray-200); text-align: left; }
   .organization-documents { margin-top: 1rem; }
-  .organization-document-download { margin-left: 0.25rem; }
   .legacy-anchor { position: relative; top: -5rem; }
   .table-scroll { overflow-x: auto; }
 

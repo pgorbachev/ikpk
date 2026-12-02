@@ -23,12 +23,12 @@
 // 3.3.5.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
+import ManagedPdfLink from '../components/ManagedPdfLink.astro';
 import RichContent from '../components/RichContent.astro';
-import { cleanBodyHtml, getPage, managedPdfDownloadFilename, managedPdfHref } from '../lib/data';
+import { cleanBodyHtml, getPage, managedPdfHref } from '../lib/data';
 import { renderRichText } from '../lib/rich-text-render';
 import { privacyDisclosureError } from '../../../cms/src/lib/privacy-disclosures.ts';
 import { htmlToText } from '../../../cms/src/api/page/organization-page-markdown.ts';
-
 const page = getPage('politika-konfidencialnosti');
 const managed = Boolean(page);
 const title = managed ? (page?.seo_title || page?.title || 'Политика конфиденциальности — ИКПК') : 'Пользовательское соглашение и политика конфиденциальности — ИКПК';
@@ -43,14 +43,13 @@ if (managed) {
 if (managed && page?.show_privacy_previous_edition !== undefined && typeof page.show_privacy_previous_edition !== 'boolean') {
   throw new Error('Признак размещения предыдущей редакции политики должен быть логическим.');
 }
-let previous: { title: string; url: string; downloadFilename?: string } | undefined;
+let previous: { title: string; url: string } | undefined;
 if (managed && page?.show_privacy_previous_edition === true) {
   const document = page.privacy_previous_edition;
   if (!document || typeof document.title !== 'string' || !document.title.trim()) {
     throw new Error('Для включённой предыдущей редакции нужны название и публичный PDF.');
   }
-  const url = managedPdfHref(document.url, 'Предыдущая редакция политики');
-  previous = { title: document.title, url, downloadFilename: managedPdfDownloadFilename(url, document.title) };
+  previous = { title: document.title, url: managedPdfHref(document.url, 'Предыдущая редакция политики') };
 }
 const PDF_HREF = '/terms/Пользовательское_соглашение_и_политика_конфиденциальности.pdf';
 ---
@@ -63,7 +62,7 @@ const PDF_HREF = '/terms/Пользовательское_соглашение_�
       <article class="section legal">
         <h1 class="page-title">{page?.title || 'Политика конфиденциальности'}</h1>
         {managedBody && <RichContent html={managedBody} sinkId="static-page-privacy" />}
-        {previous && <p class="legal-meta"><a href={previous.url}>{previous.title || 'Предыдущая редакция политики'}</a>{previous.downloadFilename && <> <span aria-hidden="true">·</span> <a href={previous.url} download={previous.downloadFilename} aria-label={`Скачать PDF «${previous.downloadFilename}»`}>Скачать PDF</a></>}</p>}
+        {previous && <p class="legal-meta"><ManagedPdfLink href={previous.url} title={previous.title} /></p>}
       </article>
     ) : (
     <article class="section legal">

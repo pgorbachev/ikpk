@@ -1,0 +1,13 @@
+---
+import { managedPdfDownloadFilename } from '../lib/data';
+
+interface Props {
+  href: string;
+  title: string;
+}
+
+const { href, title } = Astro.props;
+const filename = managedPdfDownloadFilename(href, title);
+---
+
+<a href={href}>{title}</a>{filename && <> <span aria-hidden="true">·</span> <a href={href} download={filename} aria-label={`Скачать PDF «${filename}»`}>Скачать PDF</a></>}
