@@ -686,7 +686,7 @@ export function managedPdfDownloadFilename(href: string, title: unknown): string
   if (!CANONICAL_MANAGED_PDF_PATH.test(href)) return undefined;
   const rawTitle = typeof title === 'string' ? title.normalize('NFC') : '';
   const cleaned = rawTitle
-    .replace(/[^\p{L}\p{N}\p{M} ._()\-]/gu, ' ')
+    .replace(/[^\p{L}\p{N}\p{M} ._()-]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
     .replace(/^\.+|\.+$/gu, '')

@@ -304,7 +304,7 @@ describe('публичные страницы из опубликованног�
     const download = links.find((link) => textOf(link) === 'Скачать PDF');
     expect(download).toBeDefined();
     expect(attr(download!, 'href')).toBe(UNSIGNED_HREF);
-    expect(attr(download!, 'download')).toMatch(/^[\p{L}\p{N}\p{M} ._()\-]+\.pdf$/u);
+    expect(attr(download!, 'download')).toMatch(/^[\p{L}\p{N}\p{M} ._()-]+\.pdf$/u);
     expect(attr(download!, 'download')).not.toMatch(/[\\/\r\n";:]/u);
     expect(attr(download!, 'download')?.toLowerCase()).toMatch(/\.pdf$/u);
   }, 30_000);
