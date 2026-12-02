@@ -638,7 +638,7 @@ test('reviewed step waits for external hashes and durably binds them on resume',
   writeFileSync(reviewedStep.reviewFilePath,'changed again');await assert.rejects(runner.prepareMigration(args),/review file changed/);
 });
 
-test('CLI pauses at documents after committing schedule and rejects future review', async (t) => {
+test('isolated lifecycle pauses at documents after committing schedule and rejects future review', async (t) => {
   const f=fixture(t,{operationId:'op-real-reviewed-schedule'});
   const source=new Database(f.sourceDbPath);source.exec(`
     ALTER TABLE seminars ADD COLUMN document_id TEXT;ALTER TABLE seminars ADD COLUMN published_at TEXT;ALTER TABLE seminars ADD COLUMN duration TEXT;
@@ -662,11 +662,19 @@ test('CLI pauses at documents after committing schedule and rejects future revie
   const contentHelper=join(f.artifactDir,'database/migrations/data-steps/test-reviewed-content.mjs');writeFileSync(contentHelper,'export const apply = () => {};\n');f.plan.steps.push({...structuredClone(base),id:'reviewed-content-next',handler:'reviewed-content',path:'data-steps/test-reviewed-content.mjs',sha256:hash(readFileSync(contentHelper))});
   writeFileSync(join(f.artifactDir,'database/migrations/plan.json'),JSON.stringify(f.plan));
   installFakeStrapi(f); unlinkSync(join(f.artifactDir, 'node_modules'));
-  const cliArgs=[runnerPath,'prepare','--operation-id',f.operationId,'--source-db',f.sourceDbPath,
-    '--source-cms-root',f.sourceCmsRoot,'--candidate-db',f.candidateDbPath,'--artifact-dir',f.artifactDir,
-    '--receipt',f.receiptPath,'--stage-snapshot-dir',realpathSync(dir),'--source-commit-sha','a'.repeat(40)];
-  const cli=(extra=[])=>spawnSync(process.execPath,[...cliArgs,...extra],{encoding:'utf8',timeout:120000,
+  const lifecycleArgs={operationId:f.operationId,sourceDbPath:f.sourceDbPath,sourceCmsRoot:f.sourceCmsRoot,
+    candidateDbPath:f.candidateDbPath,artifactDir:f.artifactDir,receiptPath:f.receiptPath,
+    stageSnapshotDir:realpathSync(dir),sourceCommitSha:'a'.repeat(40)};
+  const harness=`const runner = await import(${JSON.stringify(pathToFileURL(runnerPath).href)});
+    const args = JSON.parse(process.argv[1]);
+    const secrets = Object.fromEntries(['JWT_SECRET','APP_KEYS','ADMIN_JWT_SECRET','API_TOKEN_SALT','TRANSFER_TOKEN_SALT','ENCRYPTION_KEY'].map(key => [key, 'isolated-fixture-secret-value-32chars']));
+    try { const result = await runner.prepareMigration({...args, lifecycleAdapter: runner.productionLifecycle((await import('node:fs')).realpathSync(args.artifactDir), secrets)}); process.stdout.write(JSON.stringify(result)); }
+    catch (error) { process.stderr.write(error.message); process.exitCode = 1; }`;
+  const cli=(extra=[])=>{const values=Object.fromEntries(Array.from({length:extra.length/2},(_,i)=>[extra[i*2],extra[i*2+1]]));
+    const reviewedStep=extra.length ? {id:values['--review-step'],reviewFilePath:values['--review-file'],expectedReviewFileSha256:values['--review-file-sha256'],expectedPlanDigest:values['--review-plan-digest']} : undefined;
+    return spawnSync(process.execPath,['--input-type=module','-e',harness,JSON.stringify({...lifecycleArgs,reviewedStep})],{encoding:'utf8',timeout:120000,
     env:{...process.env,NODE_PATH:join(f.root,'immutable-deps','node_modules')}});
+  };
   const initial=cli(); assert.equal(initial.status,0,initial.stderr); assert.equal(JSON.parse(initial.stdout).waitingForReview,'reviewed-schedule-real');
   const {planScheduleDataMigration}=await import('../scripts/migrate-schedule-data.mjs');const db=new Database(f.candidateDbPath,{readonly:true});const decisions={paid:[],free:[],online:[],acceptedExceptions:[]},plan=planScheduleDataMigration(db,{decisions});db.close();
   const reviewed=Buffer.from(JSON.stringify({decisions,plan})),reviewFilePath=join(realpathSync(f.root),'schedule-review.json');writeFileSync(reviewFilePath,reviewed,{mode:0o600});
