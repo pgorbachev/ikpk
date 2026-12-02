@@ -1426,3 +1426,87 @@ test('the migration manifest rejects a duplicate v2 step ID before candidate cre
   assert.equal(existsSync(f.candidateDbPath), false);
   assert.equal(existsSync(f.receiptPath), false);
 });
+
+// The transition fixture models the approved upgrade; step provenance remains
+// historical and is deliberately not rewritten to the target version.
+function configureStrapiTransition(f, { source = '5.51.2', target = '5.65.0', external = false } = {}) {
+  f.plan.transition = { sourceVersions: ['5.51.2', '5.65.0'], targetVersion: '5.65.0' };
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': source } }));
+  writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': target } }));
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  if (external) {
+    const deps = addExternalDependencies(f);
+    writeFileSync(join(deps, '@strapi/strapi/package.json'), JSON.stringify({ name: '@strapi/strapi', version: target }));
+    writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/@strapi/strapi': { version: target } } }));
+    return deps;
+  }
+}
+
+test('Strapi transition accepts first upgrade and following delivery without replaying historical steps', async t => {
+  const f = fixture(t, { operationId: 'strapi-upgrade-first' });
+  const historicalSources = f.plan.steps.map(step => step.source.strapiVersion);
+  configureStrapiTransition(f);
+  const runner = await loadRunner();
+  const first = await runner.prepareMigration(prepareArgs(f));
+  assert.equal(first.phase, 'prepared');
+  assert.deepEqual(f.plan.steps.map(step => step.source.strapiVersion), historicalSources);
+  const secondDir = join(f.root, 'strapi-following');
+  mkdirSync(secondDir, { mode: 0o700 }); chmodSync(secondDir, 0o700);
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  const secondDb = join(secondDir, 'candidate.db');
+  const second = await runner.prepareMigration({ ...prepareArgs(f), sourceDbPath: f.candidateDbPath,
+    candidateDbPath: secondDb, receiptPath: join(secondDir, 'receipt.json'), operationId: 'strapi-upgrade-next',
+    lifecycleAdapter: { ...f.lifecycleAdapter, async runDataStep() { throw new Error('historical data step was replayed'); } } });
+  assert.equal(second.phase, 'prepared');
+  const db = new Database(secondDb, { readonly: true });
+  try { assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ikpk_data_migration_history').get().count, 1); }
+  finally { db.close(); }
+});
+
+test('Strapi transition following delivery retains sealed cohort and reviewed history', async t => {
+  const f = await inheritedFixture(t);
+  configureStrapiTransition(f.next, { source: '5.65.0' });
+  const result = await f.runner.prepareMigration(f.args);
+  assert.equal(result.phase, 'prepared');
+  const receipt = JSON.parse(readFileSync(f.next.receiptPath));
+  assert.deepEqual(receipt.seminarStepHistory, f.history);
+  assert.equal(receipt.compositionAudit.mode, 'inherited-cohort');
+});
+
+test('Strapi transition tests the target dependency identity before requiring sealed provenance', async t => {
+  const f = fixture(t, { operationId: 'strapi-target-proof' });
+  configureStrapiTransition(f, { external: true });
+  const before = hash(readFileSync(f.sourceDbPath));
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /root-sealed dependency attestation/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+});
+
+for (const mutation of ['source', 'lock', 'installed']) test(`Strapi transition rejects a mismatched ${mutation} before candidate creation`, async t => {
+  const f = fixture(t, { operationId: `strapi-bad-${mutation}` });
+  const deps = configureStrapiTransition(f, { external: true });
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.60.0' } }));
+  if (mutation === 'lock') writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/@strapi/strapi': { version: '5.51.2' } } }));
+  if (mutation === 'installed') writeFileSync(join(deps, '@strapi/strapi/package.json'), JSON.stringify({ version: '5.51.2' }));
+  const before = hash(readFileSync(f.sourceDbPath));
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), mutation === 'source' ? /source.*version|version.*source/i : mutation === 'lock' ? /lock.*5\.65\.0/i : /node_modules.*5\.51\.2.*5\.65\.0/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
+for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`Strapi transition refuses ${mutation} substitution on resume without changing candidate`, async t => {
+  const f = fixture(t, { operationId: `strapi-resume-${mutation}` });
+  configureStrapiTransition(f);
+  const runner = await loadRunner();
+  assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
+  const before = hash(readFileSync(f.candidateDbPath));
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  if (mutation === 'plan') { f.plan.transition.targetVersion = '5.64.0'; writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan)); }
+  if (mutation === 'artifact') writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.64.0' } }));
+  if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source|version|plan|artifact|receipt|binding|changed|different|mismatch/i);
+  assert.equal(hash(readFileSync(f.candidateDbPath)), before);
+});
