@@ -23,6 +23,8 @@ export const EDITOR_COLLECTION_LABELS: Record<string, string> = {
 const FIELD_HINTS: Record<string, string> = {
   slug: 'Короткий адрес страницы после ikpk.su/. Меняйте его только если нужно изменить ссылку.',
   editor_label: 'Используется только в CMS; на сайте показывается название программы.',
+  legacy_id: 'Служебное поле для связи с записью старого сайта. Существующее значение лучше сохранить.',
+  priority: 'Записи с меньшим числом отображаются раньше.',
 };
 
 export function editorCollectionLabel(uid: string, fallback: string): string {

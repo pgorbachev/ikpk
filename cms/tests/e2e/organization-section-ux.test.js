@@ -110,6 +110,25 @@ async function inputCountByValue(page, value) {
   return page.locator('input').evaluateAll((nodes, expected) => nodes.filter((node) => node.value === expected).length, value);
 }
 
+test('editor displays Russian collection navigation and institute fields', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute`);
+    await page.getByRole('heading', { name: 'Институты', exact: true }).waitFor();
+    const navigation = page.getByRole('navigation', { name: 'Контент' });
+    for (const name of ['Все страницы', 'Другие страницы', 'Преподаватели', 'Институты', 'Новости', 'Акции', 'Видеоплейлисты', 'Пользователи сайта']) {
+      await navigation.getByRole('link', { name, exact: true }).waitFor();
+    }
+    await navigation.getByPlaceholder('Поиск', { exact: true }).waitFor();
+    await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute/create`);
+    for (const name of ['Название института', 'Краткое название института', 'Адрес института']) {
+      await page.getByRole('textbox', { name, exact: true }).waitFor();
+    }
+    await page.getByText('Короткий адрес страницы после ikpk.su/. Меняйте его только если нужно изменить ссылку.', { exact: true }).waitFor();
+    await page.getByText('Служебное поле для связи с записью старого сайта. Существующее значение лучше сохранить.', { exact: true }).waitFor();
+  } finally { await page.close(); }
+});
+
 test('overview adds a new section and edits one section at a time while keeping the page draft', { timeout: 360_000 }, async () => {
   const page = await login();
   try {
