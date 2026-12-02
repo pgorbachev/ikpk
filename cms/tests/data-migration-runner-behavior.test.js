@@ -1505,7 +1505,7 @@ test('production CLI rejects an unsealed NODE_PATH Strapi before creating or mod
     env: { ...process.env, NODE_PATH: join(f.root, 'immutable-deps', 'node_modules') } });
   assert.notEqual(child.status, 0, 'production CLI must not load Strapi from unsealed NODE_PATH');
   assert.equal(child.stdout, '');
-  assert.match(child.stderr, /dependency|node_modules|provenance|attestation|sealed/i);
+  assert.match(child.stderr, /sealed node_modules dependency provenance is required/i);
   assert.equal(hash(readFileSync(f.sourceDbPath)), sourceBefore);
   assert.equal(existsSync(f.candidateDbPath), false);
   assert.equal(existsSync(f.receiptPath), false);
