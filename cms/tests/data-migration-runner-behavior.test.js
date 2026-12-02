@@ -39,17 +39,18 @@ function databaseDigest(path) {
 }
 
 function addExternalDependencies(f) {
+  const targetVersion = f.plan.transition?.targetVersion ?? '5.51.2';
   const dependencyRoot = join(f.root, 'immutable-deps', 'node_modules');
   const strapiRoot = join(dependencyRoot, '@strapi', 'strapi');
   mkdirSync(join(strapiRoot, 'bin'), { recursive: true });
   mkdirSync(join(dependencyRoot, '.bin'), { recursive: true });
-  writeFileSync(join(strapiRoot, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: '5.51.2' }));
+  writeFileSync(join(strapiRoot, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: targetVersion }));
   writeFileSync(join(strapiRoot, 'bin', 'cli.js'), 'export default true;\n');
   symlinkSync('../@strapi/strapi/bin/cli.js', join(dependencyRoot, '.bin', 'strapi'));
   symlinkSync(dependencyRoot, join(f.artifactDir, 'node_modules'));
   writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({
     name: 'ikpk-cms', lockfileVersion: 3,
-    packages: { 'node_modules/@strapi/strapi': { version: '5.51.2' } },
+    packages: { 'node_modules/@strapi/strapi': { version: targetVersion } },
   }));
   return dependencyRoot;
 }
@@ -74,7 +75,7 @@ function dbBytes(path) {
 function installFakeStrapi(f, { failOnLoad = false, noisy = false } = {}) {
   const dependencyRoot = addExternalDependencies(f);
   const packageDir = join(dependencyRoot, '@strapi/strapi');
-  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: '5.51.2', main: 'index.js' }));
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: f.plan.transition?.targetVersion ?? '5.51.2', main: 'index.js' }));
   writeFileSync(join(packageDir, 'index.js'), `
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -125,7 +126,7 @@ exports.createStrapi = ({ appDir }) => {
   async destroy() {
     ${noisy ? "process.stdout.write('Strapi destroy diagnostic\\n');" : ''}
     ${noisy ? `await Strapi.prototype.destroy.call({
-      log: logger, runPluginsLifecycles: async () => {}, runUserLifecycles: async () => {},
+      log: logger, shutdown: Strapi.prototype.shutdown, runPluginsLifecycles: async () => {}, runUserLifecycles: async () => {},
       get: (name) => name === 'admin' ? null : { destroy() {} },
       ai: { mcp: { isRunning: () => false } },
       server: { async destroy() {} }, eventHub: { destroy() {} }, db: null,
@@ -146,7 +147,7 @@ exports.createStrapi = ({ appDir }) => {
 `);
 }
 
-test('CLI emits one JSON document while closed lifecycle diagnostics go to stderr', (t) => {
+test('CLI reports an unsealed lifecycle failure only on stderr', (t) => {
   const f = fixture(t, { operationId: 'op-cli-json' });
   installFakeStrapi(f, { noisy: true });
   // Resolve this isolated fake via NODE_PATH; a node_modules link in the
@@ -160,14 +161,9 @@ test('CLI emits one JSON document while closed lifecycle diagnostics go to stder
     '--receipt', f.receiptPath, '--stage-snapshot-dir', snapshots, '--stop-after-stage', 'schema'];
   const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000,
     env: { ...process.env, NODE_PATH: join(f.root, 'immutable-deps', 'node_modules') } });
-  assert.equal(child.status, 0, child.stderr || child.error?.message);
-  const result = JSON.parse(child.stdout);
-  assert.equal(result.operationId, f.operationId);
-  assert.equal(result.pausedAfterStage, 'schema');
-  assert.match(child.stderr, /Strapi load diagnostic/);
-  assert.match(child.stderr, /Strapi destroy diagnostic/);
-  assert.match(child.stderr, /Shutting down Strapi/);
-  assert.match(child.stderr, /Strapi has been shut down/);
+  assert.notEqual(child.status, 0);
+  assert.equal(child.stdout, '');
+  assert.match(child.stderr, /sealed node_modules dependency provenance/i);
 });
 
 test('CLI failure reports diagnostics only on stderr', () => {
@@ -175,6 +171,14 @@ test('CLI failure reports diagnostics only on stderr', () => {
   assert.notEqual(child.status, 0);
   assert.equal(child.stdout, '');
   assert.match(child.stderr, /candidateDbPath must be an absolute path/);
+});
+
+test('CLI status emits one machine-readable JSON document for a prepared operation', async (t) => {
+  const f = await makePrepared(t);
+  const child = spawnSync(process.execPath, [runnerPath, 'status', '--operation-id', f.operationId,
+    '--candidate-db', f.candidateDbPath, '--receipt', f.receiptPath], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+  assert.equal(JSON.parse(child.stdout).operationId, f.operationId);
 });
 
 function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) {
@@ -1146,6 +1150,10 @@ test('activation switches to a paired code+DB cohort and rollback restores the v
   symlinkSync(oldDb, join(priorCohort, 'data.db'));
   writeFileSync(join(priorCohort, 'cohort.json'), JSON.stringify({ schemaVersion: 1, planSha256: hash(readFileSync(join(oldCode, 'database/migrations/plan.json'))), artifactSha256: artifactDigest(oldCode), artifactIdentityKind: 'content-tree-sha256', databaseSha256: databaseDigest(oldDb), codeRelease: realpathSync(oldCode), databasePath: realpathSync(oldDb), staticRelease: 'old-static', configRef: 'old-config', mediaRef: 'old-media' }));
   symlinkSync(priorCohort, activePairPath);
+  const beforeDeniedActivation = databaseDigest(f.candidateDbPath);
+  await assert.rejects(() => f.runner.activateMigration({ candidateDbPath: f.candidateDbPath, codeRelease: newCode, activePairPath, sandboxRoot, receiptPath: f.receiptPath, operationId: f.operationId }), /sealed node_modules dependency provenance/i);
+  assert.equal(databaseDigest(f.candidateDbPath), beforeDeniedActivation);
+  assert.equal(realpathSync(activePairPath), realpathSync(priorCohort));
   await f.runner.activateMigration({ candidateDbPath: f.candidateDbPath, codeRelease: newCode, activePairPath, sandboxRoot, receiptPath: f.receiptPath, operationId: f.operationId, lifecycleAdapter: f.lifecycleAdapter });
   const activated = realpathSync(activePairPath);
   assert.equal(realpathSync(join(activated, 'code')), realpathSync(newCode));
@@ -1509,4 +1517,24 @@ for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`Strapi t
   if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
   await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source|version|plan|artifact|receipt|binding|changed|different|mismatch/i);
   assert.equal(hash(readFileSync(f.candidateDbPath)), before);
+});
+
+test('production CLI rejects an unsealed NODE_PATH Strapi before creating or modifying a database', t => {
+  const f = fixture(t, { operationId: 'unsealed-node-path' });
+  installFakeStrapi(f);
+  unlinkSync(join(f.artifactDir, 'node_modules'));
+  const sourceBefore = hash(readFileSync(f.sourceDbPath));
+  const snapshots = join(f.root, 'snapshots');
+  mkdirSync(snapshots, { mode: 0o700 });
+  const args = [runnerPath, 'prepare', '--operation-id', f.operationId,
+    '--source-db', f.sourceDbPath, '--source-cms-root', f.sourceCmsRoot,
+    '--candidate-db', f.candidateDbPath, '--artifact-dir', f.artifactDir,
+    '--receipt', f.receiptPath, '--stage-snapshot-dir', snapshots, '--stop-after-stage', 'schema'];
+  const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000,
+    env: { ...process.env, NODE_PATH: join(f.root, 'immutable-deps', 'node_modules') } });
+  assert.notEqual(child.status, 0, 'production CLI must not load Strapi from unsealed NODE_PATH');
+  assert.match(child.stderr, /dependency|node_modules|provenance|attestation|sealed/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), sourceBefore);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
 });

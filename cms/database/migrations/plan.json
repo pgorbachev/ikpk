@@ -1,5 +1,12 @@
 {
   "version": 1,
+  "transition": {
+    "sourceVersions": [
+      "5.51.2",
+      "5.65.0"
+    ],
+    "targetVersion": "5.65.0"
+  },
   "steps": [
     {
       "id": "2026.09.21T00.00.00.rename-status-columns",
@@ -735,7 +742,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "b20acd44474ed18bd5443f1f3a9234999bc18776b7e4751e2bbaf7288c61fdc2"
+        "sha256": "61b3cb734e172bb357f5b8ba8ae834ff4d72ebb6e2e0bde51c1c01f497a16e33"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",

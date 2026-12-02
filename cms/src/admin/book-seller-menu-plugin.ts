@@ -7,13 +7,13 @@ export function bookSellerMenuLinkPlugin(): Plugin {
     enforce: 'pre',
     transform(code, id) {
       if (!id.endsWith('/@strapi/content-manager/dist/admin/components/LeftMenu.mjs')) return;
-      const importMarker = "import { SubNav } from '@strapi/admin/strapi-admin';";
+      const importMarker = "import { useScopedPersistentState, SubNav } from '@strapi/admin/strapi-admin';";
       const linkMarker = "    const collectionTypeLinks = useTypedSelector((state)=>state['content-manager'].app.collectionTypeLinks);";
       if (!code.includes(importMarker) || !code.includes(linkMarker)) {
         throw new Error('Strapi LeftMenu changed; update the Pages menu integration');
       }
       transformed = true;
-      return code.replace(importMarker, "import { SubNav, useFetchClient } from '@strapi/admin/strapi-admin';")
+      return code.replace(importMarker, "import { useScopedPersistentState, SubNav, useFetchClient } from '@strapi/admin/strapi-admin';")
         .replace(linkMarker, `    const nativeCollectionTypeLinks = useTypedSelector((state)=>state['content-manager'].app.collectionTypeLinks);
     const { get } = useFetchClient();
     const [canEditPhones, setCanEditPhones] = React.useState(false);

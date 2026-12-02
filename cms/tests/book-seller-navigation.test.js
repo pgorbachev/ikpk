@@ -10,7 +10,7 @@ test('book editor navigation is injected under Content Manager only after the ex
   const module = await import(pathToFileURL(resolve(cmsRoot, 'src/admin/book-seller-menu-plugin.ts')).href);
   const plugin = module.bookSellerMenuLinkPlugin();
   assert.equal(plugin.name, 'ikpk-book-seller-menu-link');
-  const source = `import { SubNav } from '@strapi/admin/strapi-admin';
+  const source = `import { useScopedPersistentState, SubNav } from '@strapi/admin/strapi-admin';
     const collectionTypeLinks = useTypedSelector((state)=>state['content-manager'].app.collectionTypeLinks);`;
   const transformed = await plugin.transform(source,
     '/repo/cms/node_modules/@strapi/content-manager/dist/admin/components/LeftMenu.mjs');

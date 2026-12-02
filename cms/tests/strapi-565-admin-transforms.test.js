@@ -28,7 +28,7 @@ test('5.65 login transform preserves safe deep links and rejects dangerous desti
   plugin.generateBundle.call(context);
 
   // Exercise the actual transformed success branch, retaining upstream query parsing.
-  const handler = code.match(/const handleLogin = async \(body\)=>\{[\s\S]*?\n    \};/);
+  const handler = code.match(/const handleLogin = async \(body\)=>\{[\s\S]*?\n {4}\};/);
   assert.ok(handler, 'cannot locate the transformed upstream login handler');
   const { getRedirectTo } = await load(resolve(admin, 'dist/admin/admin/src/pages/Auth/utils.mjs'));
   const { safeAdminRedirect } = await load(resolve(root, 'src/admin/admin-redirect.ts'));

@@ -539,13 +539,20 @@ function resolvePlan(artifactDir, { fingerprint = true } = {}) {
   }
   const strapiVersions = new Set(steps.map(({ source }) => source.strapiVersion));
   if (strapiVersions.size !== 1) fail('all migration steps must target one exact Strapi source version');
+  const historicalVersion = [...strapiVersions][0];
+  const transition = manifest.transition ?? { sourceVersions: [historicalVersion], targetVersion: historicalVersion };
+  const exactVersion = value => typeof value === 'string' && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(value);
+  if (!transition || !Array.isArray(transition.sourceVersions) || transition.sourceVersions.length === 0 ||
+      !transition.sourceVersions.every(exactVersion) || new Set(transition.sourceVersions).size !== transition.sourceVersions.length ||
+      !exactVersion(transition.targetVersion) || !transition.sourceVersions.includes(historicalVersion) ||
+      !transition.sourceVersions.includes(transition.targetVersion)) fail('invalid Strapi version transition');
   const artifact = fingerprint
-    ? artifactFingerprint(root, [...strapiVersions][0])
+    ? artifactFingerprint(root, transition.targetVersion)
     : { sha256: null, externalDependencyRoot: null, artifactIdentityKind: null };
-  return { root, migrationsRoot, manifestPath, manifest, steps, planSha256: hash(readFileSync(manifestPath)), artifactSha256: artifact.sha256, externalDependencyRoot: artifact.externalDependencyRoot, artifactIdentityKind: artifact.artifactIdentityKind };
+  return { root, migrationsRoot, manifestPath, manifest, steps, transition, planSha256: hash(readFileSync(manifestPath)), artifactSha256: artifact.sha256, externalDependencyRoot: artifact.externalDependencyRoot, artifactIdentityKind: artifact.artifactIdentityKind };
 }
 function fingerprintPlanArtifact(plan) {
-  const strapiVersion = plan.steps[0]?.source?.strapiVersion;
+  const strapiVersion = plan.transition?.targetVersion;
   if (!strapiVersion) fail('migration plan has no Strapi version for artifact identity');
   const artifact = artifactFingerprint(plan.root, strapiVersion);
   return { ...plan, artifactSha256: artifact.sha256, externalDependencyRoot: artifact.externalDependencyRoot, artifactIdentityKind: artifact.artifactIdentityKind };
@@ -561,7 +568,7 @@ function readSourceStrapiVersion(sourceCmsRoot, plan, fixtureVersion) {
   const packageJson = readJson(join(root, 'package.json'), 'source CMS package.json');
   const version = packageJson.dependencies?.['@strapi/strapi'] ?? packageJson.devDependencies?.['@strapi/strapi'];
   if (typeof version !== 'string' || version.startsWith('^') || version.startsWith('~')) fail('source CMS package.json must pin an exact @strapi/strapi version');
-  const expected = new Set(plan.steps.map(({ source }) => source.strapiVersion));
+  const expected = new Set(plan.transition.sourceVersions);
   if (!expected.has(version)) fail(`source Strapi version ${version} is not supported by this migration plan (${[...expected].join(', ')})`);
   return version;
 }
@@ -1176,7 +1183,7 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
   if (stageSnapshotDir && release.steps.some(x => x.kind === 'data' && x.id === 'schema')) fail('data step id conflicts with schema snapshot');
   if (stopAfterStage !== undefined && (!stageSnapshotDir || !['schema', ...release.steps.filter(x => x.kind === 'data').map(x => x.id)].includes(stopAfterStage))) fail('stopAfterStage requires snapshots and a known stage');
   const strapiVersion = sourceStrapiVersion ?? readSourceStrapiVersion(sourceCmsRoot, release);
-  const releaseVersions = new Set(release.steps.map(({ source }) => source.strapiVersion));
+  const releaseVersions = new Set(release.transition.sourceVersions);
   if (!releaseVersions.has(strapiVersion)) fail(`source Strapi version ${strapiVersion} is not supported by this migration plan`);
   // Check the source's cheap structural preconditions before hashing the full immutable
   // dependency tree, which can take a long time on the rehearsal host.
@@ -1195,6 +1202,7 @@ export async function prepareMigration({ sourceDbPath: rawSourceDbPath, candidat
     if (reviewedStep || compositionReview || registryReview) fail('inherited cohort cannot introduce replacement migration reviews');
   }
   release = fingerprintPlanArtifact(release);
+  if (!lifecycleAdapter && !release.externalDependencyRoot) fail('sealed node_modules dependency provenance is required for production migration');
   const unlock = acquireTargetLock(candidateDbPath);
   let preserveReceiptOnFailure = false;
   try {
@@ -1780,6 +1788,7 @@ export async function activateMigration({ candidateDbPath: rawCandidateDbPath, c
     if (receipt.registryBinding) fail('registry cohort activation requires the root host capture gate');
     if (resolve(receipt.candidateDbPath) !== candidateDbPath) fail('candidate path differs from receipt');
     const release = verifyCandidatePlan(receipt, codeRelease);
+    if (!lifecycleAdapter && !release.externalDependencyRoot) fail('sealed node_modules dependency provenance is required for production activation');
     if (seminarSteps(release).length) fail('seminar cohort activation requires the root host capture gate');
     verifyCompletedStageSnapshots(receipt, release);
     const status = getMigrationStatus({ candidateDbPath, operationId, receiptPath });
