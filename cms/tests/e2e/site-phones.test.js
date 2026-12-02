@@ -81,8 +81,8 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
       await page.getByRole('link', { name: 'Редактор контента', exact: true }).click();
       assert.equal(await page.getByRole('link', { name: 'Страницы → Контакты сайта', exact: true }).count(), 0);
       const authorized = page.waitForRequest(request => request.url().endsWith('/admin/site-phones'));
-      await page.getByRole('link', { name: 'Страницы', exact: true }).click({ timeout: 15_000 });
-      await page.getByRole('heading', { name: 'Страницы', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click({ timeout: 15_000 });
+      await page.getByRole('heading', { name: 'Другие страницы', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Вводный текст книг', exact: true }).click();
       await page.waitForURL('**/admin/content-manager/collection-types/site-book-intro');
       await page.getByRole('heading', { name: 'Вводный текст страницы книг' }).waitFor();
@@ -100,7 +100,7 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
       await page.getByRole('heading', { name: 'Контакты сайта' }).waitFor();
       await page.route('**/admin/site-phones', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
       await page.goto(base + '/admin/content-manager');
-      await page.getByRole('link', { name: 'Страницы', exact: true }).click();
+      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click();
       await page.getByRole('button', { name: 'Контакты сайта', exact: true }).click();
       await page.getByRole('button', { name: 'Загрузить актуальные значения' }).waitFor();
       await page.unroute('**/admin/site-phones');
@@ -121,7 +121,7 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
     const page = await login('page-editor-no-phone');
     try {
       await page.goto(base + '/admin/content-manager');
-      await page.getByRole('link', { name: 'Страницы', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Все страницы', exact: true }).waitFor();
       assert.equal(await page.getByRole('link', { name: 'Страницы → Контакты сайта' }).count(), 0);
       const deniedForm = page.waitForResponse(r => r.url().endsWith('/admin/site-phones') && r.status() === 403);
       await page.goto(base + '/admin/site-contact-phones');

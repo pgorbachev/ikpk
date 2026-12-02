@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { REPO_ROOT, WEB_ROOT } from './helpers/cms-content-publication-contract';
 import { attr, findAll, textOf, walk } from './helpers/dom';
-import { managedPdfHref, selectSiteDocumentHref, validateSellerRecords, validateSiteDocumentCollection } from '../src/lib/data';
+import { managedPdfDownloadFilename, managedPdfHref, selectSiteDocumentHref, validateSellerRecords, validateSiteDocumentCollection } from '../src/lib/data';
 import { legacySectionTargetMap, translateLegacySectionQuery } from '../src/lib/legacy-section-query';
 import { publishManagedPdfRelease } from '../scripts/lib/managed-pdf-release';
 import { validPrivacyText } from '../../cms/tests/fixtures/organization-privacy.mjs';
@@ -196,6 +196,14 @@ describe('публичные страницы из опубликованног�
     })).toThrow(/сведения о данных и потоке обращений/);
   }, 30_000);
 
+  it('creates safe download names only for same-origin canonical managed PDFs', () => {
+    expect(managedPdfDownloadFilename(UNSIGNED_HREF, 'Устав организации.PDF'))
+      .toBe('Устав организации.pdf');
+    expect(managedPdfDownloadFilename('/terms/old-policy.pdf', 'Архив')).toBeUndefined();
+    expect(managedPdfDownloadFilename('https://ikpk.su/documents/site/' + 'a'.repeat(64) + '.pdf', 'Архив')).toBeUndefined();
+    expect(managedPdfDownloadFilename(UNSIGNED_HREF, '')).toBe('Документ.pdf');
+  });
+
   it('публикует видимые разделы в заданном порядке', () => {
     const page = html(enabled, ORG);
     const basic = page.indexOf('Организация: основные сведения');
@@ -260,6 +268,46 @@ describe('публичные страницы из опубликованног�
     expect([...walk(detail)].filter((element) => element.tagName === 'a').map((link) => [textOf(link), attr(link, 'href')]))
       .toEqual([['реестре лицензий', 'https://example.org/licenses']]);
   });
+
+  it('keeps managed PDF links for inline viewing and adds adjacent named download actions', () => {
+    const organization = html(enabled, ORG);
+    const organizationLinks = findAll(organization, (element) => element.tagName === 'a' && attr(element, 'href') === UNSIGNED_HREF);
+    expect(organizationLinks.map((link) => [textOf(link), attr(link, 'download')])).toEqual([
+      ['Устав организации', null],
+      ['Скачать PDF', 'Устав организации.pdf'],
+    ]);
+    expect(attr(organizationLinks[1], 'aria-label')).toBe('Скачать PDF «Устав организации.pdf»');
+    const privacy = html(enabled, PRIVACY);
+    const privacyLinks = findAll(privacy, (element) => element.tagName === 'a' && attr(element, 'href') === PREVIOUS_PRIVACY_HREF);
+    expect(privacyLinks.map((link) => [textOf(link), attr(link, 'download')])).toEqual([
+      ['Предыдущая редакция политики', null],
+      ['Скачать PDF', 'Предыдущая редакция политики.pdf'],
+    ]);
+    expect(attr(privacyLinks[1], 'aria-label')).toBe('Скачать PDF «Предыдущая редакция политики.pdf»');
+    expect(findAll(html(archiveOff, PRIVACY), (element) => element.tagName === 'a' && attr(element, 'href') === PREVIOUS_PRIVACY_HREF)).toHaveLength(0);
+    const legacyPrivacyLinks = findAll(html(legacy, PRIVACY), (element) => element.tagName === 'a' && attr(element, 'href') === RETIRED_PRIVACY_HREF);
+    expect(legacyPrivacyLinks).toHaveLength(1);
+    expect(attr(legacyPrivacyLinks[0], 'download')).toBeNull();
+    const paymentLinks = findAll(html(enabled, 'oplata'), (element) => element.tagName === 'a' && attr(element, 'href') === SIGNED_HREF);
+    expect(paymentLinks).toHaveLength(1);
+    expect(attr(paymentLinks[0], 'download')).toBeNull();
+  });
+
+  it('sanitizes the download filename and leaves the managed hash href unchanged', () => {
+    const outDir = build('unsafe-download-name', 'preview', true, (snapshot) => {
+      const pages = snapshot.content.types.static_pages as Record<string, unknown>[];
+      const organization = pages.find((item) => item.slug === ORG)!;
+      const sections = organization.organization_sections as Array<{ documents?: Array<{ title: string; url: string }> }>;
+      sections[0].documents![0].title = ' ../../Устав\\организации\r\nX-Evil: value ";.PDF';
+    });
+    const links = findAll(html(outDir, ORG), (element) => element.tagName === 'a' && attr(element, 'href') === UNSIGNED_HREF);
+    const download = links.find((link) => textOf(link) === 'Скачать PDF');
+    expect(download).toBeDefined();
+    expect(attr(download!, 'href')).toBe(UNSIGNED_HREF);
+    expect(attr(download!, 'download')).toMatch(/^[\p{L}\p{N}\p{M} ._()-]+\.pdf$/u);
+    expect(attr(download!, 'download')).not.toMatch(/[\\/\r\n";:]/u);
+    expect(attr(download!, 'download')?.toLowerCase()).toMatch(/\.pdf$/u);
+  }, 30_000);
 
   it('связывает структурные контакты только по явно заданному phone_source', () => {
     const page = html(enabled, ORG);

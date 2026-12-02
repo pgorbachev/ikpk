@@ -9,7 +9,7 @@ import { validPrivacyText } from '../fixtures/organization-privacy.mjs';
 
 const cmsRoot = path.join(import.meta.dirname, '../..');
 const require = createRequire(import.meta.url);
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-section-ux-'));
+const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-section-ux-')));
 const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
 const organizationLabel = 'Сведения об образовательной организации';
 let app, browser, base;
@@ -26,9 +26,12 @@ before(async () => {
     APP_KEYS: 'org-section-one,org-section-two', ADMIN_JWT_SECRET: 'org-section-admin',
     JWT_SECRET: 'org-section-jwt', API_TOKEN_SALT: 'org-section-api', TRANSFER_TOKEN_SALT: 'org-section-transfer',
     ENCRYPTION_KEY: 'org-section-encryption', DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'db.sqlite'),
+    IKPK_PRIVATE_DOCUMENTS_ROOT: path.join(work, 'private-documents'),
   });
   for (const key of ['CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'CMS_TOKEN', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
   fs.mkdirSync(path.join(work, 'public/uploads'), { recursive: true });
+  fs.mkdirSync(path.join(work, 'private-documents'), { recursive: true, mode: 0o700 });
+  fs.chmodSync(path.join(work, 'private-documents'), 0o700);
   app = require('@strapi/strapi').createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
   app.dirs.static.public = path.join(work, 'public');
   await app.load();
@@ -106,6 +109,25 @@ async function inputByValue(page, value) {
 async function inputCountByValue(page, value) {
   return page.locator('input').evaluateAll((nodes, expected) => nodes.filter((node) => node.value === expected).length, value);
 }
+
+test('editor displays Russian collection navigation and institute fields', { timeout: 360_000 }, async () => {
+  const page = await login();
+  try {
+    await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute`);
+    await page.getByRole('heading', { name: 'Институты', exact: true }).waitFor();
+    const navigation = page.getByRole('navigation', { name: 'Контент' });
+    for (const name of ['Все страницы', 'Другие страницы', 'Преподаватели', 'Институты', 'Новости', 'Акции', 'Видеоплейлисты', 'Пользователи сайта']) {
+      await navigation.getByRole('link', { name, exact: true }).waitFor();
+    }
+    await navigation.getByPlaceholder('Поиск', { exact: true }).waitFor();
+    await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute/create`);
+    for (const name of ['Название института', 'Краткое название института', 'Адрес института']) {
+      await page.getByRole('textbox', { name, exact: true }).waitFor();
+    }
+    await page.getByText('Короткий адрес страницы после ikpk.su/. Меняйте его только если нужно изменить ссылку.', { exact: true }).waitFor();
+    await page.getByText('Служебное поле для связи с записью старого сайта. Существующее значение лучше сохранить.', { exact: true }).waitFor();
+  } finally { await page.close(); }
+});
 
 test('overview adds a new section and edits one section at a time while keeping the page draft', { timeout: 360_000 }, async () => {
   const page = await login();
@@ -291,33 +313,155 @@ test('saving and publishing still use the organization page draft endpoints', { 
   } finally { await page.close(); }
 });
 
-test('selecting a PDF for a document enables upload without crashing the editor', { timeout: 360_000 }, async () => {
+test('document purpose uses Strapi selection only when needed and upload remains retryable', { timeout: 360_000 }, async () => {
   const page = await login(documentsEmail);
   try {
+    let releaseInitialList;
+    let markInitialRequest;
+    let initialListReleased = false;
+    const initialListGate = new Promise(resolve => { releaseInitialList = resolve; });
+    const initialListRequestStarted = new Promise(resolve => { markInitialRequest = resolve; });
+    await page.route('**/admin/site-documents', async route => {
+      if (route.request().method() === 'GET' && !initialListReleased) {
+        markInitialRequest();
+        await initialListGate;
+        return route.fulfill({ status: 503, contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Ошибка тестовой загрузки списка.' } }) });
+      }
+      return route.continue();
+    });
     await page.goto(`${base}/admin/content-manager/collection-types/site-documents`);
     const heading = page.getByRole('heading', { name: 'Документы организации' });
     await heading.waitFor();
+    await initialListRequestStarted;
+    const nameField = page.getByRole('textbox', { name: 'Название документа', exact: true });
+    const createButton = page.getByRole('button', { name: 'Создать карточку', exact: true });
+    await page.getByText('Загружаем список документов…', { exact: true }).waitFor();
+    assert.equal(await nameField.isDisabled(), true, 'document creation stays disabled while choices load');
+    assert.equal(await createButton.isDisabled(), true);
+    assert.equal(await page.getByRole('combobox', { name: 'Назначение', exact: true }).count(), 0);
+
+    initialListReleased = true;
+    releaseInitialList();
+    await page.getByRole('alert').filter({ hasText: 'Ошибка тестовой загрузки списка.' }).waitFor();
+    assert.equal(await nameField.isDisabled(), true, 'a failed initial list request still blocks creation');
+    assert.equal(await createButton.isDisabled(), true);
+    await page.getByRole('button', { name: 'Повторить загрузку списка', exact: true }).click();
+
+    const purpose = page.getByRole('combobox', { name: 'Назначение', exact: true });
+    await purpose.waitFor();
+    assert.equal(await nameField.isDisabled(), false, 'controls enable after the first successful list response');
+    assert.notEqual(await purpose.evaluate(element => element.tagName), 'SELECT',
+      'multiple purpose choices use the Strapi design-system control');
+    await purpose.click();
+    await page.getByRole('option', { name: 'Подписанная оферта для оплаты', exact: true }).waitFor();
+    await page.getByRole('option', { name: 'Неподписанная оферта организации', exact: true }).waitFor();
+    await page.getByRole('option', { name: 'Подписанная оферта для оплаты', exact: true }).click();
+
+    await app.db.query('api::site-document.site-document').create({ data: {
+      name: 'Оферта, добавленная другим редактором', purpose: 'payment_offer_signed',
+    } });
+    const staleName = 'Черновик с устаревшим назначением';
+    await nameField.fill(staleName);
+    page.once('dialog', dialog => dialog.accept());
+    await createButton.click();
+    await page.getByText('Выбрано «Другой документ»', { exact: false }).waitFor();
+    await page.getByText('Другой документ', { exact: true }).waitFor();
+    assert.equal(await app.db.query('api::site-document.site-document').findOne({ where: { name: staleName } }), null,
+      'a newly unavailable special purpose must not silently create a general document');
+
+    await purpose.click();
+    await page.getByRole('option', { name: 'Другой документ', exact: true }).click();
+
     const documentName = 'Тестовый документ';
-    await page.locator('input[name="name"]').fill(documentName);
+    await nameField.fill(documentName);
     await page.getByRole('button', { name: 'Создать карточку' }).click();
+    await page.getByRole('heading', { name: documentName, exact: true }).waitFor();
 
-    const file = page.getByLabel(`PDF для ${documentName}`);
-    const upload = page.getByRole('button', { name: 'Загрузить новую версию' });
-    const enabledUpload = upload.and(page.locator(':enabled'));
-    await upload.waitFor();
-    assert.equal(await upload.isDisabled(), true);
-
-    const renderFailure = page.getByText('Что-то пошло не так', { exact: true });
-    await file.setInputFiles(path.join(cmsRoot, 'tests/fixtures/blank.pdf'));
-    await enabledUpload.or(renderFailure).waitFor();
-    if (await renderFailure.isVisible()) {
-      const exception = page.getByText(/Cannot read properties of null/);
-      const message = await exception.isVisible() ? await exception.innerText() : await renderFailure.innerText();
-      assert.fail(`document editor crashed after selecting a PDF: ${message}`);
+    const document = await app.db.query('api::site-document.site-document').findOne({ where: { name: documentName } });
+    await app.db.query('api::site-document.site-document').create({ data: {
+      name: 'Тестовая оферта организации', purpose: 'organization_offer_unsigned',
+    } });
+    const hiddenFileStem = 'd8f39bfc8a8b4ef8ad832d07102b3491';
+    const versions = [];
+    for (const versionNumber of [1, 2, 3]) {
+      versions.push(await app.db.query('api::site-document-version.site-document-version').create({ data: {
+        document: document.id,
+        version_number: versionNumber,
+        sha256: String(versionNumber).repeat(64),
+        storage_key: `synthetic/${document.id}-${versionNumber}.pdf`,
+        original_name: `${hiddenFileStem}-${versionNumber}.pdf`,
+        mime_type: 'application/pdf',
+        file_size: 524288 + versionNumber,
+      } }));
     }
-    assert.equal(await heading.isVisible(), true);
+    await app.db.query('api::site-document.site-document').update({
+      where: { id: document.id }, data: { active_version: versions[1].id },
+    });
+    await page.reload();
+    await page.getByRole('heading', { name: documentName, exact: true }).waitFor();
+
+    assert.equal(await page.getByRole('combobox', { name: 'Назначение', exact: true }).count(), 0,
+      'the only remaining purpose is general and remains the default without a dropdown');
+    assert.equal(await page.getByText('Назначение', { exact: true }).count(), 0);
+    await page.getByText('Подписанная оферта для оплаты', { exact: true }).waitFor();
+    await page.getByText('Неподписанная оферта организации', { exact: true }).waitFor();
+
+    for (const [versionNumber, status] of [[1, 'Предыдущая версия'], [2, 'Опубликована'], [3, 'Ожидает публикации']]) {
+      await page.getByText(new RegExp(`Версия ${versionNumber} · .* · ${status}`)).waitFor();
+    }
+    assert.equal(await page.getByText(new RegExp(hiddenFileStem)).count(), 0,
+      'history must not expose opaque storage filenames');
+    assert.equal(await page.getByText('Заменена', { exact: true }).count(), 0,
+      'an older unpublished draft has no proven replacement history');
+
+    const documentCard = page.getByRole('heading', { name: documentName, exact: true }).locator('xpath=../..');
+    const chooseFile = documentCard.getByRole('button', { name: `Выбрать файл для ${documentName}`, exact: true });
+    assert.equal(await documentCard.getByRole('button', { name: 'Загрузить PDF', exact: true }).count(), 0,
+      'upload action appears only after choosing a file');
+    assert.equal(await documentCard.getByLabel(`PDF для ${documentName}`).isVisible(), false,
+      'the browser-native file control is hidden');
+
+    const filePath = path.join(cmsRoot, 'tests/fixtures/blank.pdf');
+    const selectSameFile = async () => {
+      const chooser = page.waitForEvent('filechooser');
+      await chooseFile.click();
+      await (await chooser).setFiles(filePath);
+      await documentCard.getByText('blank.pdf', { exact: true }).waitFor();
+    };
+    await selectSameFile();
+
+    let uploadAttempts = 0;
+    await page.route('**/admin/site-documents/*/versions', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      uploadAttempts += 1;
+      if (uploadAttempts === 1) {
+        return route.fulfill({ status: 500, contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'Не удалось загрузить PDF.' } }) });
+      }
+      return route.continue();
+    });
+
+    const upload = documentCard.getByRole('button', { name: 'Загрузить PDF', exact: true });
     assert.equal(await upload.isEnabled(), true);
-    await file.setInputFiles([]);
-    assert.equal(await upload.isDisabled(), true);
+    await upload.click();
+    await page.getByRole('alert').filter({ hasText: 'Не удалось загрузить PDF.' }).waitFor();
+    await documentCard.getByText('blank.pdf', { exact: true }).waitFor();
+    assert.equal(await upload.isEnabled(), true, 'the selected file remains ready for retry');
+
+    await selectSameFile();
+    const successfulUpload = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().includes(`/admin/site-documents/${document.id}/versions`));
+    await upload.click();
+    assert.equal((await successfulUpload).status(), 201);
+    await documentCard.getByRole('button', { name: `Выбрать файл для ${documentName}`, exact: true }).waitFor();
+    await documentCard.getByText(/Версия 4 · .* · Ожидает публикации/).waitFor();
+    assert.equal(await documentCard.getByText('blank.pdf', { exact: true }).count(), 0,
+      'the uploaded filename is not shown in history');
+    assert.equal(await chooseFile.evaluate(element => document.activeElement === element), true,
+      'successful upload returns keyboard focus to the file picker');
+    assert.equal(await upload.isVisible(), false,
+      'successful upload clears the selected file and action');
+    assert.equal(uploadAttempts, 2, 'the same file can be selected again after the failed request');
   } finally { await page.close(); }
 });

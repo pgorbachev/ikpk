@@ -1,7 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
-import { getPage, getPages, getOrganizationSections, cleanBodyHtml, getVisibleTeachers, getSiteDocumentHref, managedPdfHref, managedPdfPath, pedagogicalStaff } from '../lib/data';
+import { getPage, getPages, getOrganizationSections, cleanBodyHtml, getVisibleTeachers, getSiteDocumentHref, managedPdfHref, managedPdfPath, pedagogicalStaff, managedPdfDownloadFilename } from '../lib/data';
 import type { OrganizationSection } from '../lib/data';
 import RichContent from '../components/RichContent.astro';
 import { siteContactPhones } from '../lib/site-contact-phones';
@@ -33,10 +33,10 @@ const usesPhoneSources = visibleSections.some((section) => section.kind === 'bas
 const contactPhones = usesPhoneSources ? siteContactPhones(getPages()) : undefined;
 
 function sectionDocuments(section: OrganizationSection) {
-  return (section.documents ?? []).filter((document) => {
-    const href = managedPdfHref(document.url, `organization_sections.${section.anchor}.documents`);
-    return !signedOfferHref || managedPdfPath(href) !== managedPdfPath(signedOfferHref);
-  });
+  return (section.documents ?? []).map(({ title, url }) => {
+    const href = managedPdfHref(url, `organization_sections.${section.anchor}.documents`);
+    return { title, href, filename: managedPdfDownloadFilename(href, title) };
+  }).filter(({ href }) => !signedOfferHref || managedPdfPath(href) !== managedPdfPath(signedOfferHref));
 }
 
 function safeManagedRichHtml(body: string, id: string) {
@@ -84,7 +84,7 @@ const pageHeading = page?.title?.trim() || 'Сведения об образов
               {section.kind === 'pedagogical_staff' ? (staff.length > 0 ? (
                 <ul>{staff.map((person) => <li><a href={`/specialisty/${person.slug}`}>{person.name}</a></li>)}</ul>
               ) : <p class="text-muted">Сведения о педагогическом составе будут добавлены позже.</p>) : null}
-              {sectionDocuments(section).length > 0 && <ul class="organization-documents">{sectionDocuments(section).map((document) => <li><a href={managedPdfHref(document.url, `organization_sections.${section.anchor}.documents`)}>{document.title}</a></li>)}</ul>}
+              {sectionDocuments(section).length > 0 && <ul class="organization-documents">{sectionDocuments(section).map((document) => <li><a href={document.href}>{document.title}</a>{document.filename && <> <span aria-hidden="true">·</span> <a href={document.href} download={document.filename} aria-label={`Скачать PDF «${document.filename}»`}>Скачать PDF</a></>}</li>)}</ul>}
             </section>
           ))}
         </>

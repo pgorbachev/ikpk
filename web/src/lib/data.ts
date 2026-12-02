@@ -654,6 +654,8 @@ function hasUnsafePdfPathCharacters(path: string): boolean {
   return /[\\?#]/.test(path) || [...path].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 }
 
+const CANONICAL_MANAGED_PDF_PATH = /^\/documents\/site\/[a-f0-9]{64}\.pdf$/u;
+
 export function managedPdfHref(value: unknown, context: string): string {
   if (typeof value !== 'string' || value !== value.trim() || !value.startsWith('/') || value.startsWith('//') ||
       hasUnsafePdfPathCharacters(value) || /%(?:2f|5c|00|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value) ||
@@ -678,6 +680,22 @@ export function managedPdfHref(value: unknown, context: string): string {
 
 export function managedPdfPath(value: string): string {
   return new URL(value, 'https://ikpk.su').pathname;
+}
+
+export function managedPdfDownloadFilename(href: string, title: unknown): string | undefined {
+  if (!CANONICAL_MANAGED_PDF_PATH.test(href)) return undefined;
+  const rawTitle = typeof title === 'string' ? title.normalize('NFC') : '';
+  const cleaned = rawTitle
+    .replace(/[^\p{L}\p{N}\p{M} ._()-]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/gu, '')
+    .replace(/(?:\.pdf)+$/iu, '')
+    .replace(/[. ]+$/gu, '');
+  const codepoints = Array.from(cleaned).slice(0, 160);
+  while (codepoints.length && Buffer.byteLength(`${codepoints.join('')}.pdf`, 'utf8') > 180) codepoints.pop();
+  const stem = codepoints.join('').replace(/[. ]+$/gu, '') || 'Документ';
+  return `${stem}.pdf`;
 }
 
 // Helper: find institute slug for a course group
