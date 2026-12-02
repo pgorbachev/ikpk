@@ -20,7 +20,7 @@ test('book editor navigation is injected under Content Manager only after the ex
   assert.match(code, /get\('\/admin\/site-documents'\)\.then/);
   assert.match(code, /\.catch\(\(\) => \{[\s\S]*setCanEditBooks\(false\)/);
   assert.match(code, /const canOpenPages = canEditPhones \|\| canEditBooks \|\| canEditStudentDocumentForm \|\| canEditDocuments/);
-  assert.match(code, /title: 'Страницы', to: '\/content-manager\/collection-types\/site-pages'/);
+  assert.match(code, /title: 'Другие страницы', to: '\/content-manager\/collection-types\/site-pages'/);
   assert.match(code, /title: 'Все страницы'/);
   assert.doesNotMatch(code, /site-book-intro/);
 
@@ -29,10 +29,12 @@ test('book editor navigation is injected under Content Manager only after the ex
   assert.match(app, /path: 'collection-types\/site-book-intro'/);
   assert.match(app, /path: 'collection-types\/site-student-document-form'/);
   assert.match(app, /path: 'collection-types\/site-documents'/);
+  assert.match(app, /'search.placeholder': 'Поиск'/);
   const viteConfig = readFileSync(resolve(cmsRoot, 'src/admin/vite.config.example.ts'), 'utf8');
   assert.match(viteConfig, /bookSellerMenuLinkPlugin\(\)/);
   assert.doesNotMatch(app, /addMenuLink\(\{[\s\S]*site-book-intro/);
   const landing = readFileSync(resolve(cmsRoot, 'src/admin/pages/SitePages.tsx'), 'utf8');
+  assert.match(landing, /<Typography variant="alpha" tag="h1">Другие страницы<\/Typography>/);
   assert.match(landing, /client\.get\('\/admin\/site-books'\)/);
   assert.match(landing, /capabilities\?\.books &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-book-intro'\)/);
   assert.match(landing, /capabilities\?\.contacts &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-contact-phones'\)/);
@@ -41,5 +43,7 @@ test('book editor navigation is injected under Content Manager only after the ex
   assert.match(landing, />\s*Оплата\s*</);
   const payment = readFileSync(resolve(cmsRoot, 'src/admin/pages/SiteStudentDocumentForm.tsx'), 'utf8');
   assert.match(payment, /<Typography variant="alpha" tag="h1">Оплата<\/Typography>/);
+  assert.match(payment, /<Field.Label>\{label\}<\/Field.Label>/);
+  assert.doesNotMatch(payment, /<TextInput label=/);
   assert.match(payment, /student_document_form_url/);
 });

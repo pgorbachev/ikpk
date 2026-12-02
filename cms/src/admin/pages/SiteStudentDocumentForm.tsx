@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Flex, TextInput, Typography } from '@strapi/design-system';
+import { Box, Button, Field, Flex, TextInput, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 
 type View = { draft: string; published: string; revision: string };
@@ -35,7 +35,10 @@ export default function SiteStudentDocumentForm() {
   return <Box padding={8} background="neutral0"><Flex direction="column" alignItems="stretch" gap={4} maxWidth="760px">
     <Typography variant="alpha" tag="h1">Оплата</Typography>
     <Typography>Ссылка станет доступна на сайте после публикации и успешного обновления сайта.</Typography>
-    <TextInput label={label} name="student_document_form_url" value={value} onChange={event => setValue(event.currentTarget.value)} disabled={busy} />
+    <Field.Root name="student_document_form_url">
+      <Field.Label>{label}</Field.Label>
+      <TextInput name="student_document_form_url" value={value} onChange={event => setValue(event.currentTarget.value)} disabled={busy} />
+    </Field.Root>
     {view && <Typography>Опубликовано: {view.published || 'адрес пока не опубликован'}</Typography>}
     {error && <Typography textColor="danger600" role="alert">{error}</Typography>}
     <Flex gap={3}>

@@ -6,6 +6,7 @@ import OccurrencePrice from './components/OccurrencePrice';
 import ArticleCalendarDate from './components/ArticleCalendarDate';
 import { SITE_REFRESH_ICON_PATH, siteRefreshIconProps, type SiteRefreshIconProps } from './site-refresh-icon';
 import { hideUnneededEditFields } from './edit-form-fields';
+import { addEditorFieldHints, editorCollectionLabel, EDITOR_TRANSLATIONS } from './editor-labels';
 
 function SiteRefreshIcon(props: SiteRefreshIconProps) {
   return (
@@ -26,7 +27,8 @@ type EditViewLayout = {
 type CollectionLinks = { ctLinks: { uid: string; title: string }[] };
 
 const pageTranslations = {
-  Page: 'Страницы',
+  ...EDITOR_TRANSLATIONS,
+  'search.placeholder': 'Поиск',
   'content-manager.content-types.api::page.page.body': 'Текст страницы',
 };
 
@@ -135,6 +137,7 @@ export default {
   },
   bootstrap(app: StrapiApp) {
     app.registerHook('Admin/CM/pages/EditView/mutate-edit-view-layout', hideUnneededEditFields);
+    app.registerHook('Admin/CM/pages/EditView/mutate-edit-view-layout', addEditorFieldHints);
     // Динамический импорт: модуль конфигурации выполняется и вне браузера
     // (cms/tests/admin-locale.test.js читает `config.locales` без `require`).
     void import('./admin-localization').then(({ ensureDefaultAdminLocale }) =>
@@ -146,23 +149,22 @@ export default {
     // The sidebar searches and sorts these titles before translating them.
     app.registerHook('Admin/CM/pages/App/mutate-collection-types-links', (input: CollectionLinks) => ({
       ...input,
-      ctLinks: input.ctLinks.map(link =>
-        link.uid === 'api::page.page' ? { ...link, title: 'Все страницы' } : link),
+      ctLinks: input.ctLinks.map(link => {
+        if (link.uid === 'api::page.page') return { ...link, title: 'Все страницы' };
+        return { ...link, title: editorCollectionLabel(link.uid, link.title) };
+      }),
     }));
     app.registerHook('Admin/CM/pages/EditView/mutate-edit-view-layout', (input: EditViewLayout) => {
       const seo = input.layout.components['shared.seo'];
       if (!seo) return input;
       const layout = seo.layout
         .map(row => row.map(field => {
-          if (field.name === 'og_image') {
-            return {
-              ...field,
-              label: 'Обложка ссылки',
-              hint: 'Используется для ссылок на программы, семинары и статьи. Если оставить поле пустым, сайт покажет общую обложку ИКПК.',
-            };
-          }
-          if (field.name === 'og_title') return { ...field, label: 'Open Graph Title' };
-          if (field.name === 'og_description') return { ...field, label: 'Open Graph Description' };
+          if (field.name === 'og_image') return {
+            ...field,
+            hint: 'Используется для ссылок на программы, семинары и статьи. Если оставить поле пустым, сайт покажет общую обложку ИКПК.',
+          };
+          if (field.name === 'og_title') return { ...field, hint: 'Показывается при публикации ссылки в соцсетях и мессенджерах.' };
+          if (field.name === 'og_description') return { ...field, hint: 'Краткий текст рядом со ссылкой в соцсетях и мессенджерах.' };
           return field;
         }));
       return { ...input, layout: { ...input.layout, components: { ...input.layout.components, 'shared.seo': { ...seo, layout } } } };

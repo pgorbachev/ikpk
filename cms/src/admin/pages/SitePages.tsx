@@ -25,7 +25,7 @@ export default function SitePages() {
   }, [client]);
 
   return <Box padding={8} background="neutral0"><Flex direction="column" alignItems="stretch" gap={4} maxWidth="640px">
-    <Typography variant="alpha" tag="h1">Страницы</Typography>
+    <Typography variant="alpha" tag="h1">Другие страницы</Typography>
     <Typography>Выберите доступную редактору страницу сайта.</Typography>
     {!capabilities && <Typography>Проверяем права доступа…</Typography>}
     {capabilities?.contacts && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-contact-phones')}>
