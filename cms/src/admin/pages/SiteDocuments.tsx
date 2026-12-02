@@ -4,7 +4,7 @@ import { useFetchClient } from '@strapi/strapi/admin';
 
 type Version = { id: number; versionNumber: number; sha256: string; originalName: string; mimeType: string; fileSize: number };
 type DocumentRecord = { id: number; name: string; purpose: string; description: string; activeVersion: number | null; versions: Version[] };
-type ApiError = { response?: { data?: { error?: { message?: string } } } };
+type ApiError = { status?: number; response?: { status?: number; data?: { error?: { message?: string } } } };
 
 const purposeLabels: Record<string, string> = {
   payment_offer_signed: 'Подписанная оферта для оплаты',
@@ -15,30 +15,56 @@ const purposeLabels: Record<string, string> = {
 export default function SiteDocuments() {
   const client = useFetchClient();
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [documentsLoaded, setDocumentsLoaded] = useState(false);
+  const [loadingDocuments, setLoadingDocuments] = useState(true);
   const [name, setName] = useState('');
   const [purpose, setPurpose] = useState('general');
   const [files, setFiles] = useState<Record<number, File | undefined>>({});
   const fileInputs = useRef<Record<number, HTMLInputElement | null>>({});
+  const filePickerButtons = useRef<Record<number, HTMLButtonElement | null>>({});
+  const [focusPickerAfterUpload, setFocusPickerAfterUpload] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadingDocuments(true);
     setError('');
-    try { setDocuments((await client.get<{ documents: DocumentRecord[] }>('/admin/site-documents')).data.documents); }
+    try {
+      setDocuments((await client.get<{ documents: DocumentRecord[] }>('/admin/site-documents')).data.documents);
+      setDocumentsLoaded(true);
+    }
     catch (cause: unknown) {
       const apiError = cause as ApiError;
       setError(apiError.response?.data?.error?.message ?? 'Не удалось загрузить документы.');
-    }
+    } finally { setLoadingDocuments(false); }
   }, [client]);
   useEffect(() => { void load(); }, [load]);
 
   const availablePurposes = Object.entries(purposeLabels)
     .filter(([value]) => value === 'general' || !documents.some((document) => document.purpose === value));
 
+  useEffect(() => {
+    if (documentsLoaded && !availablePurposes.some(([value]) => value === purpose)) {
+      setPurpose('general');
+      setError('Выбранное назначение больше недоступно. Выбрано «Другой документ»; проверьте форму перед созданием карточки.');
+    }
+  }, [documents, documentsLoaded, purpose]);
+
+  useEffect(() => {
+    if (busy || focusPickerAfterUpload === null) return;
+    filePickerButtons.current[focusPickerAfterUpload]?.focus();
+    setFocusPickerAfterUpload(null);
+  }, [busy, focusPickerAfterUpload]);
+
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !name.trim()) return;
-    const effectivePurpose = availablePurposes.some(([value]) => value === purpose) ? purpose : 'general';
+    if (!documentsLoaded || busy || !name.trim()) return;
+    if (!availablePurposes.some(([value]) => value === purpose)) {
+      setPurpose('general');
+      setError('Выбранное назначение больше недоступно. Выбрано «Другой документ»; проверьте форму перед созданием карточки.');
+      return;
+    }
+    const effectivePurpose = purpose;
     const confirmPurpose = effectivePurpose === 'general' || window.confirm('Подтвердите выбранное назначение документа. Оно определяет, где документ будет показан на сайте.');
     if (!confirmPurpose) return;
     setBusy(true); setError('');
@@ -49,7 +75,13 @@ export default function SiteDocuments() {
       await load();
     } catch (cause: unknown) {
       const apiError = cause as ApiError;
-      setError(apiError.response?.data?.error?.message ?? 'Не удалось создать карточку документа.');
+      if ((apiError.status === 409 || apiError.response?.status === 409) && effectivePurpose !== 'general') {
+        setPurpose('general');
+        await load();
+        setError(`${apiError.response?.data?.error?.message ?? 'Это назначение уже занято.'} Выбрано «Другой документ»; проверьте назначение и повторите создание.`);
+      } else {
+        setError(apiError.response?.data?.error?.message ?? 'Не удалось создать карточку документа.');
+      }
     } finally { setBusy(false); }
   };
 
@@ -63,6 +95,7 @@ export default function SiteDocuments() {
       await client.post(`/admin/site-documents/${document.id}/versions`, form);
       setFiles(current => ({ ...current, [document.id]: undefined }));
       await load();
+      setFocusPickerAfterUpload(document.id);
     } catch (cause: unknown) {
       const apiError = cause as ApiError;
       setError(apiError.response?.data?.error?.message ?? 'Не удалось загрузить PDF.');
@@ -94,19 +127,23 @@ export default function SiteDocuments() {
           <Typography variant="beta" tag="h2">Добавить документ</Typography>
           <Field.Root name="name" required>
             <Field.Label>Название документа</Field.Label>
-            <TextInput name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={busy} />
+            <TextInput name="name" value={name} onChange={event => setName(event.currentTarget.value)} disabled={!documentsLoaded || busy} />
           </Field.Root>
-          {availablePurposes.length > 1 && <Field.Root name="purpose">
+          {documentsLoaded && availablePurposes.length > 1 && <Field.Root name="purpose">
             <Field.Label>Назначение</Field.Label>
             <SingleSelect aria-label="Назначение" name="purpose" value={purpose} onChange={value => setPurpose(String(value))} disabled={busy}>
               {availablePurposes.map(([value, label]) => <SingleSelectOption key={value} value={value}>{label}</SingleSelectOption>)}
             </SingleSelect>
           </Field.Root>}
-          <Button type="submit" disabled={busy || !name.trim()}>Создать карточку</Button>
+          <Button type="submit" disabled={!documentsLoaded || busy || !name.trim()}>Создать карточку</Button>
+          {!documentsLoaded && loadingDocuments && <Typography role="status">Загружаем список документов…</Typography>}
         </Flex>
       </form>
     </Box>
-    {error && <Typography textColor="danger600" role="alert">{error}</Typography>}
+    {error && <Flex gap={3} alignItems="center">
+      <Typography textColor="danger600" role="alert">{error}</Typography>
+      {!documentsLoaded && !loadingDocuments && <Button variant="secondary" onClick={() => void load()}>Повторить загрузку списка</Button>}
+    </Flex>}
     {documents.map(document => {
       const activeVersionNumber = document.versions.find(version => version.id === document.activeVersion)?.versionNumber ?? 0;
       return <Box key={document.id} padding={5} background="neutral100" hasRadius>
@@ -122,7 +159,8 @@ export default function SiteDocuments() {
               // Keep the File in React state while allowing the same file to be picked again.
               event.currentTarget.value = '';
             }} />
-          <Button variant="secondary" onClick={() => fileInputs.current[document.id]?.click()} disabled={busy}>Выбрать файл</Button>
+          <Button ref={element => { filePickerButtons.current[document.id] = element; }} variant="secondary"
+            aria-label={`Выбрать файл для ${document.name}`} onClick={() => fileInputs.current[document.id]?.click()} disabled={busy}>Выбрать файл</Button>
           {files[document.id] && <Typography style={{ overflowWrap: 'anywhere' }}>{files[document.id]?.name}</Typography>}
           {files[document.id] && <Button onClick={() => void upload(document)} disabled={busy}>Загрузить PDF</Button>}
         </Flex>
