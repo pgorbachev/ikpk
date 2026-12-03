@@ -2,8 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, isAbsolute, join } from 'node:path';
 import {
   childEnvironment,
   handoffManagedRelease,
@@ -55,6 +54,33 @@ function runStep(command, args, cwd, extraEnv, restrictedEnv = false) {
     return { ok: false, detail: redact(result.stderr || result.stdout || result.error?.message || 'сбой') };
   }
   return { ok: true, stdout: result.stdout };
+}
+
+// Run the ESM launcher in Node directly. The Strapi CommonJS build rewrites
+// dynamic imports in this worker to require(), which cannot load the launcher.
+const candidateDigestProgram = `
+  import { readdirSync } from 'node:fs';
+  import { join, relative } from 'node:path';
+  import { pathToFileURL } from 'node:url';
+  // Only this program consumes the arguments. The imported launcher also has a CLI.
+  const [launcher, root] = process.argv.splice(1);
+  const { digestTree } = await import(pathToFileURL(launcher).href);
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
+  console.log(await digestTree(root, files));
+`;
+
+export function managedCandidateDigest(workspace, releaseDir, registrationDigest) {
+  if (registrationDigest) return { ok: true, digest: registrationDigest };
+  const launcher = join(workspace, 'scripts', 'publication-launcher.mjs');
+  const result = runStep(process.execPath, ['--input-type=module', '-e', candidateDigestProgram, launcher, releaseDir],
+    workspace, {}, true);
+  if (!result.ok) return result;
+  const digest = result.stdout.trim();
+  return /^[a-f0-9]{64}$/.test(digest)
+    ? { ok: true, digest }
+    : { ok: false, detail: 'managed PDF candidate returned no tree digest' };
 }
 
 function runSnapshotStep(command, args, cwd, env, restricted) {
@@ -263,11 +289,9 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
           registrationConfirmation = { releaseDir, snapshotSha, buildNow, digest };
         }
         if (managed) {
-          const { digestTree } = await import(pathToFileURL(join(workspace, 'scripts', 'publication-launcher.mjs')).href);
-          const paths = readdirSync(releaseDir, { recursive: true, withFileTypes: true });
-          const names = paths.filter((entry) => !entry.isDirectory())
-            .map((entry) => relative(releaseDir, join(entry.parentPath, entry.name)));
-          managedCandidate = { releaseDir, treeDigest: registrationConfirmation?.digest ?? await digestTree(releaseDir, names) };
+          const hashed = managedCandidateDigest(workspace, releaseDir, registrationConfirmation?.digest);
+          if (!hashed.ok) return hashed;
+          managedCandidate = { releaseDir, treeDigest: hashed.digest };
         }
         return { ok: true, releaseId, identity };
       },
