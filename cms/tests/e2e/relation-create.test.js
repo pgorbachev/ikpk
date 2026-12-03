@@ -267,21 +267,22 @@ describe('связь проведения с семинаром: content-admin',
       await relation.press('ArrowDown');
       await page.getByRole('option', { name: 'Create a relation' }).click();
       await page.locator('input[name="seminar"]').waitFor({ timeout: 10000 });
+      await page.locator('input[name="city"]').fill('Тестовый город связи');
       const created = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes(`/content-manager/collection-types/${uid}`), { timeout: 10000 });
-      const linked = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(`/content-manager/collection-types/api::seminar.seminar/${seminarId}`), { timeout: 10000 });
       await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
       const createResponse = await created;
       assert.ok(createResponse.ok(), `создание проведения: ${createResponse.status()} ${await createResponse.text()}`);
-      const linkedResponse = await linked;
-      assert.ok(linkedResponse.ok(), `связь с семинаром: ${linkedResponse.status()} ${await linkedResponse.text()}`);
       entryDocumentId = (await createResponse.json()).data.documentId;
-      const parentRequest = linkedResponse.request().postDataJSON();
-      const relationPayload = parentRequest.data?.schedule_entries ?? parentRequest.schedule_entries;
-      const connected = relationPayload.connect.find(item => item.documentId === entryDocumentId);
-      assert.ok(connected, 'PUT родительского семинара содержит новое проведение');
-      assert.deepEqual(connected, { id: entryDocumentId, documentId: entryDocumentId, locale: null });
+      await page.waitForURL(url => url.pathname.endsWith(seminarId), { timeout: 10000 });
+      await openSeminar();
+      await page.getByRole('listitem').filter({ hasText: 'Тестовый город связи' }).waitFor();
+      await page.reload();
+      await page.locator('input[name="schedule_entries"]').waitFor();
+      await page.getByRole('listitem').filter({ hasText: 'Тестовый город связи' }).waitFor();
       const entry = await app.documents(uid).findOne({ documentId: entryDocumentId, populate: ['seminar'] });
       assert.equal(entry.seminar.documentId, seminarId);
+      const seminar = await app.documents('api::seminar.seminar').findOne({ documentId: seminarId, status: 'draft', populate: ['schedule_entries'] });
+      assert.ok(seminar.schedule_entries.some(item => item.documentId === entryDocumentId));
     } finally {
       if (entryDocumentId) await app.documents(uid).delete({ documentId: entryDocumentId });
     }

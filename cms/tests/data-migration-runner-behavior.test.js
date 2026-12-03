@@ -39,17 +39,18 @@ function databaseDigest(path) {
 }
 
 function addExternalDependencies(f) {
+  const targetVersion = f.plan.transition?.targetVersion ?? '5.51.2';
   const dependencyRoot = join(f.root, 'immutable-deps', 'node_modules');
   const strapiRoot = join(dependencyRoot, '@strapi', 'strapi');
   mkdirSync(join(strapiRoot, 'bin'), { recursive: true });
   mkdirSync(join(dependencyRoot, '.bin'), { recursive: true });
-  writeFileSync(join(strapiRoot, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: '5.51.2' }));
+  writeFileSync(join(strapiRoot, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: targetVersion }));
   writeFileSync(join(strapiRoot, 'bin', 'cli.js'), 'export default true;\n');
   symlinkSync('../@strapi/strapi/bin/cli.js', join(dependencyRoot, '.bin', 'strapi'));
   symlinkSync(dependencyRoot, join(f.artifactDir, 'node_modules'));
   writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({
     name: 'ikpk-cms', lockfileVersion: 3,
-    packages: { 'node_modules/@strapi/strapi': { version: '5.51.2' } },
+    packages: { 'node_modules/@strapi/strapi': { version: targetVersion } },
   }));
   return dependencyRoot;
 }
@@ -71,23 +72,20 @@ function dbBytes(path) {
   return readFileSync(path);
 }
 
-function installFakeStrapi(f, { failOnLoad = false, noisy = false } = {}) {
+function installFakeStrapi(f, { failOnLoad = false } = {}) {
   const dependencyRoot = addExternalDependencies(f);
   const packageDir = join(dependencyRoot, '@strapi/strapi');
-  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: '5.51.2', main: 'index.js' }));
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@strapi/strapi', version: f.plan.transition?.targetVersion ?? '5.51.2', main: 'index.js' }));
   writeFileSync(join(packageDir, 'index.js'), `
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const Database = require(${JSON.stringify(cmsRequire.resolve('better-sqlite3'))});
-${noisy ? `const logger = require(${JSON.stringify(cmsRequire.resolve('@strapi/logger'))}).createLogger({ level: 'http' });
-const Strapi = require(${JSON.stringify(join(dirname(cmsRequire.resolve('@strapi/core')), 'Strapi.js'))});` : ''}
 exports.createStrapi = ({ appDir }) => {
  assert.equal(process.env.IKPK_MIGRATION_CLOSED_LOAD, 'true', 'migration flag must be set before Strapi construction');
  return {
   config: { get(name) { return name === 'database.connection' ? { client: process.env.DATABASE_CLIENT, connection: { filename: process.env.DATABASE_FILENAME } } : undefined; } },
   async load() {
-    ${noisy ? "process.stdout.write('Strapi load diagnostic\\n');" : ''}
     assert.equal(process.cwd(), appDir);
     assert.equal(process.env.TZ, 'UTC', 'closed Strapi must use UTC for date-sensitive bootstrap work');
     assert.equal(process.env.DATABASE_CLIENT, 'sqlite');
@@ -123,13 +121,6 @@ exports.createStrapi = ({ appDir }) => {
     `}
   },
   async destroy() {
-    ${noisy ? "process.stdout.write('Strapi destroy diagnostic\\n');" : ''}
-    ${noisy ? `await Strapi.prototype.destroy.call({
-      log: logger, runPluginsLifecycles: async () => {}, runUserLifecycles: async () => {},
-      get: (name) => name === 'admin' ? null : { destroy() {} },
-      ai: { mcp: { isRunning: () => false } },
-      server: { async destroy() {} }, eventHub: { destroy() {} }, db: null,
-    });` : ''}
     assert.equal(process.cwd(), appDir);
     assert.equal(process.env.TZ, 'UTC', 'destroy must remain inside the isolated UTC environment');
     assert.equal(process.env.DATABASE_CLIENT, 'sqlite');
@@ -146,35 +137,19 @@ exports.createStrapi = ({ appDir }) => {
 `);
 }
 
-test('CLI emits one JSON document while closed lifecycle diagnostics go to stderr', (t) => {
-  const f = fixture(t, { operationId: 'op-cli-json' });
-  installFakeStrapi(f, { noisy: true });
-  // Resolve this isolated fake via NODE_PATH; a node_modules link in the
-  // artifact would require a real host-issued root-sealed v3 attestation.
-  unlinkSync(join(f.artifactDir, 'node_modules'));
-  const snapshots = join(f.root, 'snapshots');
-  mkdirSync(snapshots, { mode: 0o700 });
-  const args = [runnerPath, 'prepare', '--operation-id', f.operationId,
-    '--source-db', f.sourceDbPath, '--source-cms-root', f.sourceCmsRoot,
-    '--candidate-db', f.candidateDbPath, '--artifact-dir', f.artifactDir,
-    '--receipt', f.receiptPath, '--stage-snapshot-dir', snapshots, '--stop-after-stage', 'schema'];
-  const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000,
-    env: { ...process.env, NODE_PATH: join(f.root, 'immutable-deps', 'node_modules') } });
-  assert.equal(child.status, 0, child.stderr || child.error?.message);
-  const result = JSON.parse(child.stdout);
-  assert.equal(result.operationId, f.operationId);
-  assert.equal(result.pausedAfterStage, 'schema');
-  assert.match(child.stderr, /Strapi load diagnostic/);
-  assert.match(child.stderr, /Strapi destroy diagnostic/);
-  assert.match(child.stderr, /Shutting down Strapi/);
-  assert.match(child.stderr, /Strapi has been shut down/);
-});
-
 test('CLI failure reports diagnostics only on stderr', () => {
   const child = spawnSync(process.execPath, [runnerPath, 'status'], { encoding: 'utf8', timeout: 120000 });
   assert.notEqual(child.status, 0);
   assert.equal(child.stdout, '');
   assert.match(child.stderr, /candidateDbPath must be an absolute path/);
+});
+
+test('CLI status emits one machine-readable JSON document for a prepared operation', async (t) => {
+  const f = await makePrepared(t);
+  const child = spawnSync(process.execPath, [runnerPath, 'status', '--operation-id', f.operationId,
+    '--candidate-db', f.candidateDbPath, '--receipt', f.receiptPath], { encoding: 'utf8', timeout: 120000 });
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+  assert.equal(JSON.parse(child.stdout).operationId, f.operationId);
 });
 
 function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) {
@@ -634,7 +609,7 @@ test('reviewed step waits for external hashes and durably binds them on resume',
   writeFileSync(reviewedStep.reviewFilePath,'changed again');await assert.rejects(runner.prepareMigration(args),/review file changed/);
 });
 
-test('CLI pauses at documents after committing schedule and rejects future review', async (t) => {
+test('isolated lifecycle pauses at documents after committing schedule and rejects future review', async (t) => {
   const f=fixture(t,{operationId:'op-real-reviewed-schedule'});
   const source=new Database(f.sourceDbPath);source.exec(`
     ALTER TABLE seminars ADD COLUMN document_id TEXT;ALTER TABLE seminars ADD COLUMN published_at TEXT;ALTER TABLE seminars ADD COLUMN duration TEXT;
@@ -658,29 +633,32 @@ test('CLI pauses at documents after committing schedule and rejects future revie
   const contentHelper=join(f.artifactDir,'database/migrations/data-steps/test-reviewed-content.mjs');writeFileSync(contentHelper,'export const apply = () => {};\n');f.plan.steps.push({...structuredClone(base),id:'reviewed-content-next',handler:'reviewed-content',path:'data-steps/test-reviewed-content.mjs',sha256:hash(readFileSync(contentHelper))});
   writeFileSync(join(f.artifactDir,'database/migrations/plan.json'),JSON.stringify(f.plan));
   installFakeStrapi(f); unlinkSync(join(f.artifactDir, 'node_modules'));
-  const cliArgs=[runnerPath,'prepare','--operation-id',f.operationId,'--source-db',f.sourceDbPath,
-    '--source-cms-root',f.sourceCmsRoot,'--candidate-db',f.candidateDbPath,'--artifact-dir',f.artifactDir,
-    '--receipt',f.receiptPath,'--stage-snapshot-dir',realpathSync(dir),'--source-commit-sha','a'.repeat(40)];
-  const cli=(extra=[])=>spawnSync(process.execPath,[...cliArgs,...extra],{encoding:'utf8',timeout:120000,
+  const lifecycleArgs={operationId:f.operationId,sourceDbPath:f.sourceDbPath,sourceCmsRoot:f.sourceCmsRoot,
+    candidateDbPath:f.candidateDbPath,artifactDir:f.artifactDir,receiptPath:f.receiptPath,
+    stageSnapshotDir:realpathSync(dir),sourceCommitSha:'a'.repeat(40)};
+  const harness=`const runner = await import(${JSON.stringify(pathToFileURL(runnerPath).href)});
+    const args = JSON.parse(process.argv[1]);
+    const secrets = Object.fromEntries(['JWT_SECRET','APP_KEYS','ADMIN_JWT_SECRET','API_TOKEN_SALT','TRANSFER_TOKEN_SALT','ENCRYPTION_KEY'].map(key => [key, 'isolated-fixture-secret-value-32chars']));
+    try { const result = await runner.prepareMigration({...args, lifecycleAdapter: runner.productionLifecycle((await import('node:fs')).realpathSync(args.artifactDir), secrets)}); process.stdout.write(JSON.stringify(result)); }
+    catch (error) { process.stderr.write(error.message); process.exitCode = 1; }`;
+  const run=(reviewedStep)=>spawnSync(process.execPath,['--input-type=module','-e',harness,JSON.stringify({...lifecycleArgs,reviewedStep})],{encoding:'utf8',timeout:120000,
     env:{...process.env,NODE_PATH:join(f.root,'immutable-deps','node_modules')}});
-  const initial=cli(); assert.equal(initial.status,0,initial.stderr); assert.equal(JSON.parse(initial.stdout).waitingForReview,'reviewed-schedule-real');
+  const initial=run(); assert.equal(initial.status,0,initial.stderr); assert.equal(JSON.parse(initial.stdout).waitingForReview,'reviewed-schedule-real');
   const {planScheduleDataMigration}=await import('../scripts/migrate-schedule-data.mjs');const db=new Database(f.candidateDbPath,{readonly:true});const decisions={paid:[],free:[],online:[],acceptedExceptions:[]},plan=planScheduleDataMigration(db,{decisions});db.close();
   const reviewed=Buffer.from(JSON.stringify({decisions,plan})),reviewFilePath=join(realpathSync(f.root),'schedule-review.json');writeFileSync(reviewFilePath,reviewed,{mode:0o600});
   const reviewedStep={id:'reviewed-schedule-real',reviewFilePath,expectedReviewFileSha256:hash(reviewed),expectedPlanDigest:plan.planDigest};
-  const reviewArgs=['--review-step',reviewedStep.id,'--review-file',reviewedStep.reviewFilePath,
-    '--review-file-sha256',reviewedStep.expectedReviewFileSha256,'--review-plan-digest',reviewedStep.expectedPlanDigest];
-  const future=cli(['--review-step','reviewed-documents-real',...reviewArgs.slice(2)]);
+  const future=run({...reviewedStep,id:'reviewed-documents-real'});
   assert.notEqual(future.status,0); assert.match(future.stderr,/review is required for earlier step: reviewed-schedule-real/);
-  const result=cli(reviewArgs); assert.equal(result.status,0,result.stderr); assert.equal(JSON.parse(result.stdout).waitingForReview,'reviewed-documents-real');
-  const replay=cli(reviewArgs);assert.equal(replay.status,0,replay.stderr);assert.equal(JSON.parse(replay.stdout).waitingForReview,'reviewed-documents-real');
-  writeFileSync(reviewFilePath,'altered');const changed=cli(reviewArgs);assert.notEqual(changed.status,0);assert.match(changed.stderr,/review file changed/);writeFileSync(reviewFilePath,reviewed);
-  unlinkSync(reviewFilePath);const missing=cli(reviewArgs);assert.notEqual(missing.status,0);assert.match(missing.stderr,/review|ENOENT/i);writeFileSync(reviewFilePath,reviewed,{mode:0o600});
+  const result=run(reviewedStep); assert.equal(result.status,0,result.stderr); assert.equal(JSON.parse(result.stdout).waitingForReview,'reviewed-documents-real');
+  const replay=run(reviewedStep);assert.equal(replay.status,0,replay.stderr);assert.equal(JSON.parse(replay.stdout).waitingForReview,'reviewed-documents-real');
+  writeFileSync(reviewFilePath,'altered');const changed=run(reviewedStep);assert.notEqual(changed.status,0);assert.match(changed.stderr,/review file changed/);writeFileSync(reviewFilePath,reviewed);
+  unlinkSync(reviewFilePath);const missing=run(reviewedStep);assert.notEqual(missing.status,0);assert.match(missing.stderr,/review|ENOENT/i);writeFileSync(reviewFilePath,reviewed,{mode:0o600});
   const candidate=new Database(f.candidateDbPath,{readonly:true});try{assert.deepEqual(candidate.prepare('SELECT duration FROM seminars ORDER BY id').all().map(x=>x.duration),['24 часа','24 часа']);assert.deepEqual(candidate.prepare('SELECT duration FROM schedule_entries ORDER BY id').all().map(x=>x.duration),[null,null]);assert.equal(candidate.prepare('SELECT count(*) n FROM ikpk_data_migration_history WHERE step_id=?').get(reviewedStep.id).n,1);}finally{candidate.close();}
-  const waiting=cli(); assert.equal(waiting.status,0,waiting.stderr); assert.equal(JSON.parse(waiting.stdout).waitingForReview,'reviewed-documents-real');
+  const waiting=run(); assert.equal(waiting.status,0,waiting.stderr); assert.equal(JSON.parse(waiting.stdout).waitingForReview,'reviewed-documents-real');
   const {inspectVersions,capturePlan}=await import('../scripts/documents-migration-writer.mjs');const read=new Database(f.candidateDbPath,{readonly:true});const html='<p>certificate</p>';const item={documentId:'s',route:'/institut-klinicheskoy-prikladnoy-kineziologii/group/example',sourceHtml:html,sourceSha256:hash(html),snapshotSha256:'a'.repeat(64),sourceLinks:[],rulesVersion:'v1',approved:true,eligibleForAutomaticWrite:true,readyForReviewOnly:false,migrationDate:'2026-11-14',migrationAuthor:'editor',proposal:{documents_state:'issued',documents:[{document:'Certificate'}],training_registries:[],nmo:null}};item.reviewedPreimages=inspectVersions(read,'s');const documentPlan=capturePlan(read,[item]);read.close();
   const documentBytes=Buffer.from(JSON.stringify(documentPlan)),documentFile=join(realpathSync(f.root),'documents-review.json');writeFileSync(documentFile,documentBytes,{mode:0o600});
   const documentBinding={id:'reviewed-documents-real',reviewFilePath:documentFile,expectedReviewFileSha256:hash(documentBytes),expectedPlanDigest:documentPlan.digest};
-  const done=cli(['--review-step',documentBinding.id,'--review-file',documentBinding.reviewFilePath,'--review-file-sha256',documentBinding.expectedReviewFileSha256,'--review-plan-digest',documentBinding.expectedPlanDigest]);
+  const done=run(documentBinding);
   assert.equal(done.status,0,done.stderr);assert.equal(JSON.parse(done.stdout).waitingForReview,'reviewed-content-next');
   const afterDocs=new Database(f.candidateDbPath,{readonly:true});try{assert.deepEqual(afterDocs.prepare('SELECT documents_state FROM seminars ORDER BY id').all().map(x=>x.documents_state),['issued','issued']);assert.equal(afterDocs.prepare('SELECT count(*) n FROM ikpk_data_migration_history WHERE step_id=?').get(documentBinding.id).n,1);}finally{afterDocs.close();}
 });
@@ -1146,6 +1124,10 @@ test('activation switches to a paired code+DB cohort and rollback restores the v
   symlinkSync(oldDb, join(priorCohort, 'data.db'));
   writeFileSync(join(priorCohort, 'cohort.json'), JSON.stringify({ schemaVersion: 1, planSha256: hash(readFileSync(join(oldCode, 'database/migrations/plan.json'))), artifactSha256: artifactDigest(oldCode), artifactIdentityKind: 'content-tree-sha256', databaseSha256: databaseDigest(oldDb), codeRelease: realpathSync(oldCode), databasePath: realpathSync(oldDb), staticRelease: 'old-static', configRef: 'old-config', mediaRef: 'old-media' }));
   symlinkSync(priorCohort, activePairPath);
+  const beforeDeniedActivation = databaseDigest(f.candidateDbPath);
+  await assert.rejects(() => f.runner.activateMigration({ candidateDbPath: f.candidateDbPath, codeRelease: newCode, activePairPath, sandboxRoot, receiptPath: f.receiptPath, operationId: f.operationId }), /sealed node_modules dependency provenance/i);
+  assert.equal(databaseDigest(f.candidateDbPath), beforeDeniedActivation);
+  assert.equal(realpathSync(activePairPath), realpathSync(priorCohort));
   await f.runner.activateMigration({ candidateDbPath: f.candidateDbPath, codeRelease: newCode, activePairPath, sandboxRoot, receiptPath: f.receiptPath, operationId: f.operationId, lifecycleAdapter: f.lifecycleAdapter });
   const activated = realpathSync(activePairPath);
   assert.equal(realpathSync(join(activated, 'code')), realpathSync(newCode));
@@ -1423,6 +1405,108 @@ test('the migration manifest rejects a duplicate v2 step ID before candidate cre
   f.plan.steps.push(structuredClone(f.plan.steps.find(step => step.id === occurrenceV2)));
   writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
   await assert.rejects(() => runner.prepareMigration(args), /duplicate.*step|step.*duplicate/i);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
+// The transition fixture models the approved upgrade; step provenance remains
+// historical and is deliberately not rewritten to the target version.
+function configureStrapiTransition(f, { source = '5.51.2', external = false } = {}) {
+  f.plan.transition = { sourceVersions: ['5.51.2', '5.65.0'], targetVersion: '5.65.0' };
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': source } }));
+  writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  if (external) {
+    return addExternalDependencies(f);
+  }
+}
+
+test('Strapi transition accepts first upgrade and following delivery without replaying historical steps', async t => {
+  const f = fixture(t, { operationId: 'strapi-upgrade-first' });
+  const historicalSources = f.plan.steps.map(step => step.source.strapiVersion);
+  configureStrapiTransition(f);
+  const runner = await loadRunner();
+  const first = await runner.prepareMigration(prepareArgs(f));
+  assert.equal(first.phase, 'prepared');
+  assert.deepEqual(f.plan.steps.map(step => step.source.strapiVersion), historicalSources);
+  const secondDir = join(f.root, 'strapi-following');
+  mkdirSync(secondDir, { mode: 0o700 }); chmodSync(secondDir, 0o700);
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  const secondDb = join(secondDir, 'candidate.db');
+  const second = await runner.prepareMigration({ ...prepareArgs(f), sourceDbPath: f.candidateDbPath,
+    candidateDbPath: secondDb, receiptPath: join(secondDir, 'receipt.json'), operationId: 'strapi-upgrade-next',
+    lifecycleAdapter: { ...f.lifecycleAdapter, async runDataStep() { throw new Error('historical data step was replayed'); } } });
+  assert.equal(second.phase, 'prepared');
+  const db = new Database(secondDb, { readonly: true });
+  try { assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ikpk_data_migration_history').get().count, 1); }
+  finally { db.close(); }
+});
+
+test('Strapi transition following delivery retains sealed cohort and reviewed history', async t => {
+  const f = await inheritedFixture(t);
+  configureStrapiTransition(f.next, { source: '5.65.0' });
+  const result = await f.runner.prepareMigration(f.args);
+  assert.equal(result.phase, 'prepared');
+  const receipt = JSON.parse(readFileSync(f.next.receiptPath));
+  assert.deepEqual(receipt.seminarStepHistory, f.history);
+  assert.equal(receipt.compositionAudit.mode, 'inherited-cohort');
+});
+
+test('Strapi transition tests the target dependency identity before requiring sealed provenance', async t => {
+  const f = fixture(t, { operationId: 'strapi-target-proof' });
+  configureStrapiTransition(f, { external: true });
+  const before = hash(readFileSync(f.sourceDbPath));
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /root-sealed dependency attestation/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+});
+
+for (const mutation of ['source', 'lock', 'installed']) test(`Strapi transition rejects a mismatched ${mutation} before candidate creation`, async t => {
+  const f = fixture(t, { operationId: `strapi-bad-${mutation}` });
+  const deps = configureStrapiTransition(f, { external: true });
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.60.0' } }));
+  if (mutation === 'lock') writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/@strapi/strapi': { version: '5.51.2' } } }));
+  if (mutation === 'installed') writeFileSync(join(deps, '@strapi/strapi/package.json'), JSON.stringify({ version: '5.51.2' }));
+  const before = hash(readFileSync(f.sourceDbPath));
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), mutation === 'source' ? /source.*version|version.*source/i : mutation === 'lock' ? /lock.*5\.65\.0/i : /node_modules.*5\.51\.2.*5\.65\.0/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
+for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`Strapi transition refuses ${mutation} substitution on resume without changing candidate`, async t => {
+  const f = fixture(t, { operationId: `strapi-resume-${mutation}` });
+  configureStrapiTransition(f);
+  const runner = await loadRunner();
+  assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
+  const before = hash(readFileSync(f.candidateDbPath));
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  if (mutation === 'plan') { f.plan.transition.targetVersion = '5.64.0'; writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan)); }
+  if (mutation === 'artifact') writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.64.0' } }));
+  if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source|version|plan|artifact|receipt|binding|changed|different|mismatch/i);
+  assert.equal(hash(readFileSync(f.candidateDbPath)), before);
+});
+
+test('production CLI rejects an unsealed NODE_PATH Strapi before creating or modifying a database', t => {
+  const f = fixture(t, { operationId: 'unsealed-node-path' });
+  installFakeStrapi(f);
+  unlinkSync(join(f.artifactDir, 'node_modules'));
+  const sourceBefore = hash(readFileSync(f.sourceDbPath));
+  const snapshots = join(f.root, 'snapshots');
+  mkdirSync(snapshots, { mode: 0o700 });
+  const args = [runnerPath, 'prepare', '--operation-id', f.operationId,
+    '--source-db', f.sourceDbPath, '--source-cms-root', f.sourceCmsRoot,
+    '--candidate-db', f.candidateDbPath, '--artifact-dir', f.artifactDir,
+    '--receipt', f.receiptPath, '--stage-snapshot-dir', snapshots, '--stop-after-stage', 'schema'];
+  const child = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000,
+    env: { ...process.env, NODE_PATH: join(f.root, 'immutable-deps', 'node_modules') } });
+  assert.notEqual(child.status, 0, 'production CLI must not load Strapi from unsealed NODE_PATH');
+  assert.equal(child.stdout, '');
+  assert.match(child.stderr, /sealed node_modules dependency provenance is required/i);
+  assert.equal(hash(readFileSync(f.sourceDbPath)), sourceBefore);
   assert.equal(existsSync(f.candidateDbPath), false);
   assert.equal(existsSync(f.receiptPath), false);
 });

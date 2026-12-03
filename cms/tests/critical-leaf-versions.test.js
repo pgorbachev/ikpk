@@ -24,12 +24,11 @@ const compareVersions = (left, right) => {
 };
 
 for (const [name, minimum] of Object.entries(requiredVersions)) {
-  test(`CMS lockfile pins patched ${name}`, () => {
-    const actual = lock.packages[`node_modules/${name}`]?.version;
-    assert.ok(actual, `CMS lockfile does not resolve ${name}`);
-    assert.ok(
-      compareVersions(actual, minimum) >= 0,
-      `CMS lockfile resolves vulnerable ${name}@${actual}; require >= ${minimum}`
-    );
+  test(`CMS lockfile has no vulnerable ${name}`, () => {
+    const entries = Object.entries(lock.packages).filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
+    for (const [path, { version }] of entries) {
+      assert.ok(version && compareVersions(version, minimum) >= 0,
+        `CMS lockfile resolves vulnerable ${name}@${version} at ${path}; require >= ${minimum}`);
+    }
   });
 }

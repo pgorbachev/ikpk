@@ -1,7 +1,7 @@
 /**
  * Validate Strapi's post-login redirect after the query parser has decoded it
- * once. Decode once more to preserve the old consumer's behavior, then check
- * the path through any remaining encoding layers before navigating to it.
+ * once. Check further encoding layers for unsafe paths without decoding the
+ * destination used for navigation, which would alter encoded query delimiters.
  */
 export function safeAdminRedirect(candidate: unknown, origin: string): string {
   if (typeof candidate !== 'string' || candidate.length === 0) return '/';
@@ -29,7 +29,7 @@ export function safeAdminRedirect(candidate: unknown, origin: string): string {
 
     const trustedOrigin = new URL(origin);
     if (trustedOrigin.protocol !== 'http:' && trustedOrigin.protocol !== 'https:') return '/';
-    const target = new URL(decoded, trustedOrigin);
+    const target = new URL(candidate, trustedOrigin);
     if (
       target.origin !== trustedOrigin.origin ||
       target.username !== '' ||

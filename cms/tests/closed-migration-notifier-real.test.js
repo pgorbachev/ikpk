@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 const cmsRoot = resolve(import.meta.dirname, '..');
 const cmsRequire = createRequire(join(cmsRoot, 'package.json'));
 
-test('real Strapi 5.51.2 disables notifier during isolated migration construction', (t) => {
+test('real Strapi 5.65.0 disables notifier during isolated migration construction', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ikpk-notifier-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'dist/config'), { recursive: true });
@@ -35,5 +35,5 @@ test('real Strapi 5.51.2 disables notifier during isolated migration constructio
     env: { ...process.env, IKPK_MIGRATION_CLOSED_LOAD: 'true', STRAPI_TELEMETRY_DISABLED: 'true' },
   });
   assert.equal(result.status, 0, result.error?.message || result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { version: '5.51.2', updatesEnabled: false, bytes: '{}' });
+  assert.deepEqual(JSON.parse(result.stdout), { version: '5.65.0', updatesEnabled: false, bytes: '{}' });
 });

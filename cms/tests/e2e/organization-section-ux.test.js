@@ -15,6 +15,8 @@ const organizationLabel = 'Сведения об образовательной 
 let app, browser, base;
 const email = 'org-section-super-admin@example.invalid';
 const documentsEmail = 'site-documents-super-admin@example.invalid';
+const editorEmail = 'site-documents-editor@example.invalid';
+const outsiderEmail = 'site-documents-outsider@example.invalid';
 const password = 'Organization-section-super-admin-password-2026';
 
 before(async () => {
@@ -42,6 +44,11 @@ before(async () => {
   const role = await app.service('admin::role').findOne({ code: 'strapi-super-admin' });
   for (const accountEmail of [email, documentsEmail]) {
     await app.service('admin::user').create({ email: accountEmail, password, firstname: 'Org', lastname: 'Editor', isActive: true, preferedLanguage: 'ru', roles: [role.id] });
+  }
+  const editorRole = await app.service('admin::role').findOne({ code: 'strapi-editor' });
+  const outsiderRole = await app.service('admin::role').create({ name: 'Outside documents', code: 'outside-documents' });
+  for (const [accountEmail, assignedRole] of [[editorEmail, editorRole], [outsiderEmail, outsiderRole]]) {
+    await app.service('admin::user').create({ email: accountEmail, password, firstname: 'Org', lastname: 'Role', isActive: true, preferedLanguage: 'ru', roles: [assignedRole.id] });
   }
 
   const pages = app.documents('api::page.page');
@@ -464,4 +471,43 @@ test('document purpose uses Strapi selection only when needed and upload remains
       'successful upload clears the selected file and action');
     assert.equal(uploadAttempts, 2, 'the same file can be selected again after the failed request');
   } finally { await page.close(); }
+});
+
+test('editor and super admin publish two PDF versions; an unrelated role is denied', { timeout: 360_000 }, async () => {
+  for (const [accountEmail, name] of [[editorEmail, 'PDF редактора'], [documentsEmail, 'PDF администратора']]) {
+    const page = await login(accountEmail);
+    try {
+      await page.goto(`${base}/admin/content-manager`);
+      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click();
+      await page.getByRole('heading', { name: 'Другие страницы', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Документы организации' }).click();
+      await page.getByRole('heading', { name: 'Документы организации' }).waitFor();
+      await page.locator('input[name="name"]').fill(name);
+      await page.getByRole('button', { name: 'Создать карточку' }).click();
+      const file = page.getByLabel(`PDF для ${name}`);
+      const card = page.locator('div').filter({ has: page.getByRole('heading', { name, exact: true }) }).filter({ has: file }).last();
+      for (const number of [1, 2]) {
+        await file.setInputFiles({ name: `version-${number}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4\n% version ${number}\n%%EOF\n`) });
+        const uploaded = page.waitForResponse(response => /\/admin\/site-documents\/\d+\/versions$/.test(response.url()) && response.request().method() === 'POST');
+        await card.getByRole('button', { name: 'Загрузить PDF' }).click();
+        assert.ok((await uploaded).ok(), 'PDF upload must succeed');
+        const version = card.getByText(`Версия ${number} ·`, { exact: false });
+        await version.waitFor();
+        const published = page.waitForResponse(response => /\/admin\/site-documents\/\d+\/versions\/\d+\/publish$/.test(response.url()) && response.request().method() === 'POST');
+        await card.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+        assert.ok((await published).ok(), 'PDF publication must succeed');
+        await card.getByText(new RegExp(`Версия ${number}.*Опубликована`)).waitFor();
+      }
+      assert.equal(await card.getByText(/Версия 1 ·/).count(), 1);
+      assert.equal(await card.getByText(/Версия 2 ·/).count(), 1);
+    } finally { await page.close(); }
+  }
+  const outsider = await login(outsiderEmail);
+  try {
+    const auth = await outsider.request.post(`${base}/admin/login`, { data: { email: outsiderEmail, password } });
+    assert.equal(auth.status(), 200);
+    const { data: { accessToken } } = await auth.json();
+    const response = await outsider.request.get(`${base}/admin/site-documents`, { headers: { authorization: `Bearer ${accessToken}` } });
+    assert.equal(response.status(), 403);
+  } finally { await outsider.close(); }
 });

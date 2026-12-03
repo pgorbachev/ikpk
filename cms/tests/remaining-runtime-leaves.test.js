@@ -70,6 +70,11 @@ function packageRoot(entry, expectedName) {
 for (const [packagePath, name, minimum] of lockedFloors) {
   test(`CMS lock raises ${packagePath} (${name}) to ${minimum}+`, () => {
     const actual = lock.packages[packagePath]?.version;
+    if (packagePath.startsWith('node_modules/nodemon/') && !lock.packages['node_modules/nodemon']) {
+      assert.equal(Object.keys(lock.packages).some(path => path.endsWith('/node_modules/nodemon')), false);
+      assert.equal(actual, undefined);
+      return;
+    }
     assert.ok(actual, `CMS lockfile does not resolve ${packagePath}`);
     assert.ok(
       compareVersions(actual, minimum) >= 0,
@@ -83,6 +88,10 @@ for (const [consumer, via, name, expectedPath, minimum] of consumers) {
     `installed ${consumer}${via ? ` -> ${via}` : ''} resolves patched ${name} from ${expectedPath}`,
     { skip: !hasInstalledGraph && 'CMS node_modules is not installed in this RED worktree' },
     () => {
+      if (consumer === 'nodemon' && !lock.packages['node_modules/nodemon']) {
+        assert.throws(() => cmsRequire.resolve(consumer), { code: 'MODULE_NOT_FOUND' });
+        return;
+      }
       const consumerEntry = cmsRequire.resolve(consumer);
       const consumerRequire = createRequire(consumerEntry);
       const dependencyEntry = via
