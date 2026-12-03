@@ -435,6 +435,8 @@ class OperatorAdmissionTests(unittest.TestCase):
 
         def ssh(arguments, **kwargs):
             calls.append((arguments, kwargs))
+            if arguments[0] == "status" and profile == "staging194":
+                return json.dumps({"operationId": operation_id, "phase": "idle"}).encode()
             if arguments[0] == "status":
                 return json.dumps({"oldPair": {"cmsPath": "/opt/ikpk-cms/releases/old",
                     "staticPath": f"/var/www/ikpk/releases/{SHA}-old-release", "staticProjector": {"sourceSha": SHA, "snapshotId": "snap:" + "c" * 64, "releaseMetadataSha256": "e" * 64}, "historicalRegistryManifest": None}}).encode()
@@ -463,8 +465,8 @@ class OperatorAdmissionTests(unittest.TestCase):
 
     def test_staging194_direct_cms_update_preserves_admission_and_remote_sequence_without_auto_space_checks(self):
         local_space, target_space, calls, _, paired_admission, cms_admission, artifact_fetch, make_archive = self._direct_cms_update("staging194")
-        self.assertEqual([call[0][0] for call in calls], ["cms-update"])
-        self.assertEqual(calls[0][1].get("profile"), "staging194")
+        self.assertEqual([call[0][0] for call in calls], ["status", "cms-update"])
+        self.assertTrue(all(call[1].get("profile") == "staging194" for call in calls))
         cms_admission.assert_called_once_with(SHA, "staging194")
         paired_admission.assert_not_called()
         artifact_fetch.assert_called_once_with({"sourceSha": SHA, "runId": 123, "attempt": 1}, SHA)
@@ -524,7 +526,7 @@ class OperatorAdmissionTests(unittest.TestCase):
              patch.object(staging193, "ssh_remote", side_effect=ssh):
             staging193.invoke(args)
 
-        self.assertEqual(order, ["target-preflight", "local-preflight", "admission", "fetch-cms",
+        self.assertEqual(order, ["target-preflight", "status", "local-preflight", "admission", "fetch-cms",
                                  "status", "fetch-helper", "install-helper", "cms-update"])
         install.assert_called_once_with(b"verified helper", helper["payloadSha256"], args.operation_id)
         self.assertEqual(archived[0]["hostHelperArtifact"], helper)
@@ -625,10 +627,13 @@ class OperatorAdmissionTests(unittest.TestCase):
             command="recover", operation_id="staging194-helper-recovery", backup_dir=None)
         with tempfile.TemporaryDirectory(prefix="ikpk-staging194-helper-recovery-") as temporary, \
              patch.object(staging193, "backup_root", return_value=Path(temporary)), \
-             patch.object(staging193, "ssh_remote", return_value=json.dumps({"phase": "recovered"}).encode()) as remote, \
+             patch.object(staging193, "ssh_remote", side_effect=lambda command, **_kw: json.dumps(
+                 {"operationId": args.operation_id, "sourceSha": SHA, "phase": "fenced"}
+                 if command[0] == "status" else {"phase": "recovered"}).encode()) as remote, \
              patch.object(staging193, "fetch_host_helper_artifact") as fetch, \
              patch.object(staging193, "install_staging194_host_helper", create=True) as install:
             staging193.invoke(args)
+        self.assertEqual([call.args[0][0] for call in remote.call_args_list], ["status", "recover"])
         self.assertEqual(remote.call_args.args[0], ["recover", "--operation-id", args.operation_id])
         fetch.assert_not_called()
         install.assert_not_called()
@@ -642,7 +647,8 @@ class OperatorAdmissionTests(unittest.TestCase):
             def ssh(command, **_kwargs):
                 calls.append(command)
                 if command[0] == "status":
-                    return json.dumps({"phase": "idle"}).encode()
+                    return json.dumps({"operationId": args.operation_id, "sourceSha": SHA,
+                                       "phase": "fenced"}).encode()
                 return json.dumps({"phase": "committed",
                     "recoveryOutcome": "verified-forward-commit"}).encode()
             with self.subTest(profile=profile), patch.object(staging193, "ssh_remote", side_effect=ssh):
@@ -651,7 +657,10 @@ class OperatorAdmissionTests(unittest.TestCase):
 
         args = SimpleNamespace(profile="staging194", host=None, command="recover",
             operation_id="unverified-forward-recovery", backup_dir=None)
-        with patch.object(staging193, "ssh_remote", return_value=json.dumps({"phase": "committed"}).encode()):
+        def unverified(command, **_kwargs):
+            return json.dumps({"operationId": args.operation_id, "sourceSha": SHA, "phase": "fenced"}
+                              if command[0] == "status" else {"phase": "committed"}).encode()
+        with patch.object(staging193, "ssh_remote", side_effect=unverified):
             with self.assertRaisesRegex(staging193.Refusal, "explicit recovery did not complete"):
                 staging193.invoke(args)
 
@@ -669,9 +678,10 @@ class OperatorAdmissionTests(unittest.TestCase):
 
         def remote(command, **_kwargs):
             phase = "fenced" if command[0] == "status" else "cms-activated"
-            return json.dumps({"operationId": args.operation_id, "phase": phase}).encode()
+            return json.dumps({"operationId": args.operation_id, "phase": phase, "sourceSha": SHA,
+                               "backupPolicy": "staging-local-v1", "hostHelperRuntimeIdentity": "f" * 64}).encode()
 
-        with patch.object(staging193, "_check_target_space", return_value={"filesystems": []}), \
+        with patch.object(staging193, "_check_target_space", return_value={"filesystems": [], "backupPolicy": "staging-local-v1"}), \
              patch.object(staging193, "_check_local_space", return_value=[]), \
              patch.object(staging193, "validate_sha_and_ci", return_value=provenance), \
              patch.object(staging193, "fetch_cms_candidate_artifact", return_value=b"cms"), \
@@ -696,6 +706,9 @@ class OperatorAdmissionTests(unittest.TestCase):
 
             def ssh(arguments, **_kwargs):
                 calls.append(arguments)
+                if arguments[0] == "status":
+                    return json.dumps({"operationId": args.operation_id, "sourceSha": SHA,
+                                       "phase": "fenced"}).encode()
                 if arguments[0] == "cms-update":
                     return json.dumps({"offhostBackupRequired": True,
                                        "backupSha256": "b" * 64}).encode()
@@ -719,7 +732,7 @@ class OperatorAdmissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(staging193.Refusal, "workflow proofs changed before CMS activation"):
                     staging193.invoke(args)
 
-        self.assertEqual([call[0] for call in calls], ["cms-update", "export-backup"])
+        self.assertEqual([call[0] for call in calls], ["status", "cms-update", "export-backup"])
         self.assertEqual(admission.call_count, 2)
 
     def test_other_direct_cms_update_profiles_do_not_gain_auto_space_checks(self):
@@ -1390,6 +1403,8 @@ class OperatorAdmissionTests(unittest.TestCase):
                 preflight = space_preflight_response(arguments)
                 if preflight is not None:
                     return preflight
+                if arguments[0] == "status":
+                    return json.dumps({"operationId": "prefence", "sourceSha": SHA, "phase": "fenced"}).encode()
                 return responses.pop(0)
 
             def save_backup(directory, operation_id, _source_sha, payload, _digest):
@@ -1411,12 +1426,12 @@ class OperatorAdmissionTests(unittest.TestCase):
             preflight_calls = [call for call in calls if "--space-preflight" in call[0]]
             operation_calls = [call for call in calls if "--space-preflight" not in call[0]]
             self.assertEqual(preflight_calls, [])
-            self.assertEqual(len(operation_calls), 3)
-            self.assertEqual(operation_calls[0][1], archive)
-            self.assertIn("--archive-sha256", operation_calls[0][0])
-            self.assertIsNone(operation_calls[2][1])
-            self.assertNotIn("--archive-sha256", operation_calls[2][0])
-            self.assertIn("--offhost-sha256", operation_calls[2][0])
+            self.assertEqual([call[0][0] for call in operation_calls], ["status", "cms-update", "export-backup", "cms-update"])
+            self.assertEqual(operation_calls[1][1], archive)
+            self.assertIn("--archive-sha256", operation_calls[1][0])
+            self.assertIsNone(operation_calls[3][1])
+            self.assertNotIn("--archive-sha256", operation_calls[3][0])
+            self.assertIn("--offhost-sha256", operation_calls[3][0])
 
 
 class PairedCmsAdmissionRecheckTests(unittest.TestCase):
@@ -1443,6 +1458,8 @@ class PairedCmsAdmissionRecheckTests(unittest.TestCase):
 
             def ssh(arguments, **_kwargs):
                 calls.append(arguments)
+                if arguments[0] == "status" and profile == "staging194":
+                    return json.dumps({"operationId": operation_id, "sourceSha": SHA, "phase": "fenced"}).encode()
                 if arguments[0] == "status":
                     return json.dumps({"phase": "idle", "oldPair": {"cmsPath": old_cms_path,
                         "staticPath": f"/var/www/ikpk/releases/{'d' * 40}-old-release", "staticProjector": {"sourceSha": "d" * 40, "snapshotId": "snap:" + "c" * 64, "releaseMetadataSha256": "e" * 64}, "historicalRegistryManifest": None}}).encode()

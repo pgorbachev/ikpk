@@ -2,6 +2,12 @@
 
 This legacy-named runbook now describes the custom staging194 operator: its root-owned config and SSH binding target `https://194.226.99.10`. The existing dev `cms-update`/`static-publish` sequence remains unchanged and still admits only exact `dev` plus its successful `Tests` push run. `staging.ikpk.su` resolves to a different host and is not used here. CMS migration/build runs under the CMS account; the bounded host helper performs systemd, Nginx, database, and pointer operations only for that existing dev workflow.
 
+## Disposable paired staging194 operations
+
+The owner designated 194 a disposable test stand: its availability and recovery are not guaranteed. New paired staging194 operations keep a local, journal-bound capture for the migration and possible recovery but do not export or confirm an off-host backup. The operator requires a compatible, verified helper; an older helper rejects the new contract before starting an operation. Existing unfinished operations retain their original contract. Production profiles and initial-prod keep their existing requirements.
+
+The helper records the mode in the operation start and seals the local capture digest in the journal. After fencing, the operator rechecks exact source and CI and explicitly continues under the same ID; migration review, seed and pauses retain their existing handling. A failed operation may leave the stand unavailable. If local recovery is attempted, the actual locally retained archive, manifest, database, media and private PDFs are verified before restoring; missing or changed evidence refuses recovery. Do not invent an off-host confirmation. Static candidate export for browser acceptance is separate from backup and remains required.
+
 ## Staging194 helper lock cutover
 
 Before the first helper installation that replaces a legacy staging194 launcher, require an explicit exclusive owner handoff confirming that no legacy helper command remains in flight. The legacy launcher imported its host modules before acquiring the destination lock, so the lock by itself cannot exclude a process that already loaded the old helper and has not yet reached the lock. Do not perform that first replacement without the handoff. After cutover, the generated staging194 launcher acquires the existing `/var/www/ikpk/.publication.lock` before importing the helper for every host action that uses that destination lock. `status`, `space-preflight`, and `validate-config` remain outside this pre-import lock path; production profiles are unchanged.
@@ -23,7 +29,7 @@ python3 scripts/rehearsal/staging193.py cms-update --operation-id <id> --source-
 python3 scripts/rehearsal/staging193.py static-publish --operation-id <id> --source-sha <40-hex-sha>
 ```
 
-`cms-update` closes and verifies the writer fence, stops writers, checkpoints SQLite, exports and verifies the actual database/media bytes off-host, then builds and migrates the CMS artifact. That package uses the previously active CMS release as migration provenance and links `public/uploads` to the original external media tree. `static-publish` builds the staging193 profile from the operation's sealed CMS capture, retains old hashed assets alongside the candidate, exports those exact bytes for local browser acceptance without deploy credentials, rechecks canonical source CI, then atomically switches static and verifies `release.json`, routes, captured media and retained hashed asset URLs. Only after both acceptances does it commit durably and reopen writers.
+`cms-update` closes and verifies the writer fence, stops writers, checkpoints SQLite and migrates the CMS artifact. New disposable paired staging194 operations use the local journal-bound capture described above; legacy operations and production retain their existing off-host backup contracts. The package uses the previously active CMS release as migration provenance and links `public/uploads` to the original external media tree. `static-publish` builds the staging193 profile from the operation's sealed CMS capture, retains old hashed assets alongside the candidate, exports those exact bytes for local browser acceptance without deploy credentials, rechecks canonical source CI, then atomically switches static and verifies `release.json`, routes, captured media and retained hashed asset URLs. Only after both acceptances does it commit durably and reopen writers.
 
 ## Static-only staging194 main refresh
 
@@ -62,7 +68,7 @@ The host checks the current candidate against the durable committed tree digest 
 
 Legacy `/media/` is captured from the selected current static release and restored by returning to the old static pointer; its tree digest is verified before recovery completes and writers reopen. Recovery writes media files only under mutable `/uploads/`.
 
-Before global commit, recover explicitly with the same ID. If a final backup exists, recovery requires the exact off-host archive; before backup creation it preserves the old live database and editor writes. A durable `committed` or `recovered` journal row forbids another database restore. If commit succeeded but reopening did not, retry `static-publish` to finish reopening.
+Before global commit, recover explicitly with the same ID if suitable evidence exists. A disposable staging194 operation uses its verified local capture; legacy and production operations retain their original off-host archive requirements. Before backup creation recovery preserves the old live database and editor writes. A durable `committed` or `recovered` journal row forbids another database restore. If commit succeeded but reopening did not, retry `static-publish` to finish reopening.
 
 Run accepted release A first. Re-measure disk afterward. Do not remove anything until the owner approves an exact path list after readback; retain runtime dependencies, backups, journal, receipts, and logs. Then run pre-commit failure/recovery and release C after a new editor record is written.
 
@@ -92,8 +98,9 @@ the compiled schema; unprotected legacy artifacts cannot authorize the exception
 If the audited database or cohort binding changes, stop and recover rather than
 reusing the prior audit result.
 
-The first invocation exports the off-host backup and runs until the next required
-review. A successful pause prints `migrationPaused: true` and the runner's waiting
+The first invocation runs until the next required review. A new disposable staging194
+operation uses its local capture without exporting an off-host backup; legacy and
+production operations retain their existing off-host backup confirmation. A successful pause prints `migrationPaused: true` and the runner's waiting
 reason; the detailed receipt and paths are available through the private export. Writers remain
 fenced and the live database/code pointers remain on the old cohort. Retain the
 same operation ID, source SHA, proof archive and digest on every invocation. A pause
@@ -134,8 +141,9 @@ one of the following bindings (absolute paths below are local review files):
 
 Resume with both `--migration-review /absolute/manifest.json` and
 `--migration-review-sha256 <manifest-file-sha256>` in addition to the previous
-command's arguments. Review bytes travel on stdin after off-host backup confirmation,
-not in a shell argument. The complete base64-encoded transport is limited to 64 MiB;
+command's arguments. Review bytes travel on stdin, not in a shell argument. Legacy and production
+operations require their existing off-host backup confirmation first; new disposable
+staging194 operations continue after their local capture is sealed. The complete base64-encoded transport is limited to 64 MiB;
 this includes all bindings and JSON overhead, not just the review file. The runner
 also limits individual composition and registry review files to 50,000,000 bytes;
 other per-step limits remain in force. A large or combined submission can still

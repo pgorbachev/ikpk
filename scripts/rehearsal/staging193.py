@@ -864,6 +864,20 @@ def parse_host_json(payload: bytes) -> dict:
     return result
 
 
+def staging_operation_status(operation_id: str) -> dict:
+    try:
+        status = parse_host_json(ssh_remote(["status", "--operation-id", operation_id], profile="staging194"))
+    except Refusal as error:
+        if str(error) not in FRESH_OPERATION_STATUS_ERRORS:
+            raise
+        return {"operationId": operation_id, "phase": "idle"}
+    if status.get("operationId") != operation_id or status.get("backupPolicy") not in (None, "staging-local-v1"):
+        raise Refusal("staging operation status or backup policy differs")
+    if status.get("phase") not in ("idle", "acquiring", "fenced", "cms-activated", "new-pair-accepted", "committed", "recovered"):
+        raise Refusal("staging operation status has an invalid phase")
+    return status
+
+
 def backup_root(requested: Optional[str], profile: str = "staging194") -> Path:
     defaults = {
         "initial-prod": Path.home() / ".local/share/ikpk-initial-prod/backups",
@@ -920,10 +934,13 @@ def _source_tree_bytes(sha: str) -> int:
 
 def _check_local_space(sha: Optional[str], profile: str, command: str, backup_dir: Optional[str],
                        *, static_export_estimate_bytes: Optional[int] = None,
-                       backup_required_bytes: Optional[int] = None) -> list[dict]:
+                       backup_required_bytes: Optional[int] = None,
+                       backup_policy: Optional[str] = None) -> list[dict]:
+    if backup_policy is not None and (backup_policy != "staging-local-v1" or profile != "staging194" or command != "cms-update"):
+        raise Refusal("local backup policy is restricted to paired staging194")
     estimated_bytes = _source_tree_bytes(sha or "")
     paths = {"temporary data": Path(tempfile.gettempdir()), "source checkout": ROOT}
-    if command == "cms-update":
+    if command == "cms-update" and backup_policy is None:
         default = Path.home() / (".local/share/ikpk-production-paired/backups" if profile == "production-paired"
                                  else ".local/share/ikpk-initial-prod/backups" if profile == "initial-prod"
                                  else ".local/share/ikpk-rehearsal/staging194/backups")
@@ -2961,12 +2978,20 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
             backup_required = None
             if preflight_kind == "cms-update" and type(target_space.get("backupBytes")) is int:
                 backup_required = target_space["backupBytes"] + target_space.get("backupReserveBytes", 0)
-            if backup_required is None:
+            local_policy = target_space.get("backupPolicy") if profile == "staging194" and preflight_kind == "cms-update" else None
+            if local_policy not in (None, "staging-local-v1"):
+                raise Refusal("target returned an invalid staging backup policy")
+            if profile == "staging194" and preflight_kind == "cms-update" and local_policy is None:
+                status = staging_operation_status(args.operation_id)
+                if status.get("phase") == "idle" or status.get("backupPolicy") == "staging-local-v1":
+                    local_policy = "staging-local-v1"
+            if backup_required is None and local_policy is None:
                 local_space = _check_local_space(getattr(args, "source_sha", None), profile, preflight_kind,
                                                  getattr(args, "backup_dir", None))
             else:
                 local_space = _check_local_space(getattr(args, "source_sha", None), profile, preflight_kind,
-                    getattr(args, "backup_dir", None), backup_required_bytes=backup_required)
+                    getattr(args, "backup_dir", None), backup_required_bytes=backup_required,
+                    **({"backup_policy": local_policy} if local_policy else {}))
         if args.command == "space-preflight":
             return {"operationId": args.operation_id, "operationKind": preflight_kind,
                     "localFilesystems": local_space, "target": target_space}
@@ -3007,22 +3032,24 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
         helper_payload = None
         helper_identity = None
         resume_phase = None
+        recorded_helper_identity = None
+        staging_status = staging_operation_status(args.operation_id) if profile == "staging194" else None
+        legacy_resume = False
+        if staging_status and staging_status.get("phase") != "idle":
+            if staging_status.get("sourceSha") != args.source_sha:
+                raise Refusal("staging operation source SHA differs from the requested continuation")
+            legacy_resume = staging_status.get("backupPolicy") is None
+            if staging_status.get("hostHelperRuntimeIdentity") is not None and not install_host_helper:
+                raise Refusal("staging continuation requires --install-host-helper to revalidate its recorded helper")
         if install_host_helper:
             # A read-only status check makes an interrupted same-ID continuation
             # reuse the installed helper rather than replacing it on resume.
-            try:
-                status = parse_host_json(ssh_remote(["status", "--operation-id", args.operation_id], profile=profile))
-            except Refusal as error:
-                if str(error) not in FRESH_OPERATION_STATUS_ERRORS:
-                    raise
-                # The previous verified helper reports this exact refusal for a
-                # genuinely new ID. The replacement installer rechecks the
-                # journal and markers under both host locks before any writes.
-                resume_phase = "idle"
-            else:
-                if status.get("operationId") != args.operation_id:
-                    raise Refusal("host status does not match the requested operation ID")
-                resume_phase = status.get("phase")
+            resume_phase = staging_status["phase"]
+            if resume_phase not in ("idle", "acquiring", "fenced", "cms-activated"):
+                raise Refusal(f"same-ID CMS continuation is not available from host phase {resume_phase!r}")
+            recorded_helper_identity = staging_status.get("hostHelperRuntimeIdentity")
+            if recorded_helper_identity is not None and not re.fullmatch(r"[a-f0-9]{64}", str(recorded_helper_identity)):
+                raise Refusal("staging operation has invalid recorded helper identity")
             helper_payload = fetch_host_helper_artifact(provenance, args.source_sha)
             helper_evidence = provenance.get("hostHelperArtifact")
             if not isinstance(helper_evidence, dict):
@@ -3031,22 +3058,62 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                     provenance.get("runId"), provenance.get("attempt")):
                 raise Refusal("host helper artifact is not bound to the exact admitted Tests run and attempt")
             helper_identity = _host_helper_runtime_identity(helper_payload)
+            if recorded_helper_identity is not None and recorded_helper_identity != helper_identity:
+                raise Refusal("staging operation helper identity differs from its journal start")
             provenance["hostHelperRuntimeIdentity"] = helper_identity
             if resume_phase == "idle":
                 install_staging194_host_helper(helper_payload, helper_evidence["payloadSha256"], args.operation_id)
-            elif resume_phase not in ("acquiring", "fenced", "cms-activated"):
-                raise Refusal(f"same-ID CMS continuation is not available from host phase {resume_phase!r}")
         archive, digest = (make_archive(args.source_sha, provenance, cms_artifact=cms_artifact, **({"seminar_proof": seminar_proof} if seminar_proof is not None else {}))
                            if cms_artifact is not None else make_archive(args.source_sha, provenance))
         provenance_b64 = base64.b64encode(json.dumps(provenance, sort_keys=True, separators=(",", ":")).encode()).decode("ascii")
         common = ["cms-update", "--operation-id", args.operation_id, "--source-sha", args.source_sha,
                   "--provenance-b64", provenance_b64]
+        if profile == "staging194" and not legacy_resume:
+            # An old helper rejects this option before it can create an operation.
+            common.append("--staging-local-backup")
         if helper_identity is not None:
             common.extend(["--expected-host-helper-identity", helper_identity])
-        first = parse_host_json(ssh_remote(common + ["--archive-sha256", hashlib.sha256(archive).hexdigest()], profile=profile,
-                                           input_bytes=archive))
-        backup_dir = backup_root(args.backup_dir, profile)
-        if first.get("offhostBackupRequired"):
+        try:
+            first = parse_host_json(ssh_remote(common + ["--archive-sha256", hashlib.sha256(archive).hexdigest()], profile=profile,
+                                               input_bytes=archive))
+        except Refusal as error:
+            # Old argparse rejects unknown options before dispatch or mutation.
+            parser_rejection = f"error: unrecognized arguments: --expected-host-helper-identity {helper_identity}"
+            if not (legacy_resume and recorded_helper_identity is None and helper_identity is not None
+                    and str(error).startswith("host operation failed (2): ")
+                    and str(error).endswith(parser_rejection)):
+                raise
+            provenance.pop("hostHelperArtifact", None)
+            provenance.pop("hostHelperRuntimeIdentity", None)
+            archive, digest = make_archive(args.source_sha, provenance, cms_artifact=cms_artifact,
+                **({"seminar_proof": seminar_proof} if seminar_proof is not None else {}))
+            provenance_b64 = base64.b64encode(json.dumps(provenance, sort_keys=True, separators=(",", ":")).encode()).decode("ascii")
+            common = ["cms-update", "--operation-id", args.operation_id, "--source-sha", args.source_sha,
+                      "--provenance-b64", provenance_b64]
+            first = parse_host_json(ssh_remote(common + ["--archive-sha256", hashlib.sha256(archive).hexdigest()],
+                                               profile=profile, input_bytes=archive))
+        if first.get("disposableContinuationRequired") is True:
+            if (profile != "staging194" or legacy_resume or first.get("phase") != "fenced"
+                    or first.get("operationId") != args.operation_id or first.get("sourceSha") != args.source_sha
+                    or first.get("backupPolicy") != "staging-local-v1" or first.get("offhostBackupRequired")):
+                raise Refusal("invalid disposable staging continuation response")
+            if validate_sha_and_ci(args.source_sha, profile) != ci_admission:
+                raise Refusal("staging194 exact-SHA workflow proofs changed before CMS activation; operation remains fenced for same-ID recovery")
+            resume_args = common + ["--staging-local-continue"]
+            if review_payload is not None:
+                resume_args += ["--migration-review-sha256", hashlib.sha256(review_payload).hexdigest()]
+                completed = parse_host_json(ssh_remote(resume_args, profile=profile, input_bytes=review_payload))
+            else:
+                completed = parse_host_json(ssh_remote(resume_args, profile=profile))
+            if completed.get("migrationPaused") is True:
+                print(json.dumps(migration_pause_summary(completed), sort_keys=True))
+                return completed
+            if completed.get("phase") != "cms-activated":
+                raise Refusal(f"CMS command ended in an unexpected state: {completed.get('phase')}")
+        elif first.get("offhostBackupRequired"):
+            if profile == "staging194" and not legacy_resume:
+                raise Refusal("new disposable staging operation cannot export an off-host backup")
+            backup_dir = backup_root(args.backup_dir, profile)
             remote_backup = ssh_remote(["export-backup", "--operation-id", args.operation_id], profile=profile)
             old_cms_path = None
             if profile == "production-paired":
@@ -3255,6 +3322,21 @@ def invoke(args: argparse.Namespace, *, admission: Optional[dict] = None) -> Opt
                         report_static_cleanup(no_mutation)
                         return
                     raise Refusal("production pre-activation recovery returned an unexpected phase")
+        if profile == "staging194":
+            try:
+                status = staging_operation_status(args.operation_id)
+            except Refusal as error:
+                if str(error) != ("host operation failed (2): ikpk-rehearsal: "
+                                  "site publication marker exists; operation status is unknown"):
+                    raise
+                status = {"backupPolicy": "staging-local-v1"}
+            if status.get("backupPolicy") == "staging-local-v1":
+                result = parse_host_json(ssh_remote(["recover", "--operation-id", args.operation_id], profile=profile))
+                if result.get("phase") != "recovered" and not verified_forward_commit(result):
+                    raise Refusal(f"explicit recovery did not complete: {result.get('phase')}")
+                if verified_forward_commit(result):
+                    report_static_cleanup(result)
+                return
         backup_dir = backup_root(args.backup_dir, profile)
         target = backup_dir / f"{args.operation_id}.tar"
         metadata = target.with_suffix(".json")

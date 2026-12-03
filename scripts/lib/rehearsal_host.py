@@ -377,6 +377,14 @@ def _space_preflight(config: dict[str, Any], operation_id: str, operation_kind: 
                               "backupBytes": backup_archive_bytes,
                               "installedSourceSha": installed_source_sha,
                               "installedSourceShaStatus": "known" if installed_source_sha else "unknown"}
+    if config.get("profile", "staging194") == "staging194" and operation_kind == "cms-update":
+        rows = RehearsalState(Path(config["stateDir"])).read_journal_for_cleanup()
+        relevant = [row for row in rows if row.get("operationId") == operation_id]
+        starts = [row for row in relevant if row.get("record") == "start"]
+        if len(starts) > 1:
+            raise HostFailure("operation has duplicate backup policy records")
+        if not relevant or (starts and starts[0].get("backupPolicy") == "staging-local-v1"):
+            report["backupPolicy"] = "staging-local-v1"
     if production_static_capture:
         report["staticCaptureBytes"] = production_static_capture_bytes
         if config.get("profile") == "production-static":
@@ -4855,21 +4863,28 @@ def _start_acquisition(config: dict[str, Any], state: RehearsalState, operation_
                        source_sha: str, *, recovery: bool = False,
                        cms_artifact: Optional[dict[str, Any]] = None,
                        host_helper_artifact: Optional[dict[str, Any]] = None,
-                       host_helper_identity: Optional[str] = None) -> dict[str, Any]:
+                       host_helper_identity: Optional[str] = None,
+                       backup_policy: Optional[str] = None) -> dict[str, Any]:
     if not recovery:
         _assert_site_refresh_idle(config)
     prior = next((row for row in state._operation_rows(operation_id) if row.get("record") == "start"), None)
+    if recovery and prior:
+        backup_policy = prior.get("backupPolicy")
+    if backup_policy is not None and (backup_policy != "staging-local-v1" or config.get("profile", "staging194") != "staging194"):
+        raise HostFailure("backup policy is invalid for this profile")
     old_pair = prior.get("oldPair") if prior else _old_pair(config)
     _write_site_publication_marker(config, operation_id)
     if host_helper_artifact is None and host_helper_identity is None:
         if cms_artifact is None:
-            state.begin(operation_id, source_sha, old_pair)
+            state.begin(operation_id, source_sha, old_pair, **({"backup_policy": backup_policy} if backup_policy else {}))
         else:
-            state.begin(operation_id, source_sha, old_pair, cms_artifact=cms_artifact)
+            state.begin(operation_id, source_sha, old_pair, cms_artifact=cms_artifact,
+                        **({"backup_policy": backup_policy} if backup_policy else {}))
     else:
         state.begin(operation_id, source_sha, old_pair, cms_artifact=cms_artifact,
                     host_helper_artifact=host_helper_artifact,
-                    host_helper_identity=host_helper_identity)
+                    host_helper_identity=host_helper_identity,
+                    **({"backup_policy": backup_policy} if backup_policy else {}))
     _set_flag(config, True)
     _write_gate(config, True)
     _verify_site_refresh_idle(config, recovery=recovery)
@@ -7711,6 +7726,23 @@ def _backup_manifest(config: dict[str, Any], operation_id: str, directory: Optio
     return {**manifest, "archiveSha256": expected_archive_sha}
 
 
+def _seal_staging_local_backup(config: dict[str, Any], state: RehearsalState,
+                               operation_id: str, source_sha: str,
+                               manifest: dict[str, Any], *, create: bool) -> None:
+    """Bind the actual local recovery source to the durable operation journal."""
+    if config.get("profile", "staging194") != "staging194":
+        raise HostFailure("staging local backup policy is invalid for this profile")
+    rows = [r for r in state._operation_rows(operation_id) if r.get("record") == "staging-local-backup-sealed"]
+    path = Path(config["backupRoot"]) / operation_id / "manifest.json"
+    expected = {"version": 1, "record": "staging-local-backup-sealed", "operationId": operation_id,
+                "sourceSha": source_sha, "archiveSha256": manifest["archiveSha256"],
+                "manifestSha256": sha256_file(path)}
+    if not rows and create:
+        state._append(expected)
+    elif len(rows) != 1 or rows[0] != expected:
+        raise HostFailure("local backup digest differs from its operation journal seal")
+
+
 def _import_offhost_backup(config: dict[str, Any], operation_id: str, payload: bytes,
                            expected_sha256: str) -> Path:
     try:
@@ -7819,6 +7851,28 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         tempfile.tempdir = str(_validate_staging194_temporary_root(config))
     profile = config.get("profile", "staging194")
     op, sha = args.operation_id, args.source_sha
+    requested_local = getattr(args, "staging_local_backup", False)
+    local_continue = getattr(args, "staging_local_continue", False)
+    if local_continue and not requested_local:
+        raise HostFailure("staging local continuation requires the local backup policy")
+    if (requested_local or local_continue) and config.get("profile", "staging194") != "staging194":
+        raise HostFailure("staging local backup policy is restricted to staging194")
+    prior_start = next((row for row in state._operation_rows(op) if row.get("record") == "start"), None)
+    if prior_start and prior_start.get("backupPolicy") == "staging-local-v1" and config.get("profile", "staging194") != "staging194":
+        raise HostFailure("staging local backup policy is invalid for this profile")
+    if prior_start is None and local_continue:
+        raise HostFailure("staging local continuation requires an existing operation")
+    if prior_start is not None and prior_start.get("backupPolicy") == "staging-local-v1" and not requested_local:
+        raise HostFailure("staging local backup policy must be supplied on continuation")
+    if prior_start is not None and prior_start.get("backupPolicy") is None and local_continue:
+        raise HostFailure("legacy backup policy cannot use staging local continuation")
+    if prior_start is None and profile == "staging194" and hasattr(args, "staging_local_backup") and not requested_local:
+        raise HostFailure("new staging194 operation requires the local backup policy")
+    backup_policy = prior_start.get("backupPolicy") if prior_start else ("staging-local-v1" if requested_local else None)
+    if backup_policy == "staging-local-v1" and getattr(args, "offhost_sha256", None):
+        raise HostFailure("staging local backup policy cannot accept an off-host digest")
+    if local_continue and not any(row.get("record") == "staging-local-backup-sealed" for row in state._operation_rows(op)):
+        raise HostFailure("staging local continuation requires a journaled local backup seal")
     if not SHA_RE.fullmatch(sha):
         raise HostFailure("source SHA must be a full lowercase commit ID")
     try:
@@ -7853,8 +7907,15 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         cms_artifact = _trusted_cms_artifact(provenance)
     try:
         phase = state.phase(op)
-    except RehearsalRefusal:
-        phase = None
+    except RehearsalRefusal as error:
+        if (str(error) == "operation has no maintenance marker or terminal journal record"
+                and prior_start is not None and state._read_marker() is None
+                and prior_start.get("backupPolicy") == "staging-local-v1"
+                and len(state._operation_rows(op)) == 1
+                and not state._is_terminal(op)):
+            phase = {"operationId": op, "sourceSha": prior_start.get("sourceSha"), "phase": "acquiring"}
+        else:
+            phase = None
     if phase and phase.get("sourceSha") not in (None, sha):
         raise HostFailure("operation ID is already bound to another source SHA")
     source_root = _candidate_root(config, sha, op)
@@ -7879,6 +7940,10 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         _verify_fence(config)
         _wait_health(config["cmsHealthUrl"], 1200)
         proof = _database_process_proof(_service_pid(config["cmsUnit"]), Path(config["cmsDatabase"]))
+        if backup_policy == "staging-local-v1":
+            _seal_staging_local_backup(config, state, op, sha, manifest, create=False)
+            return {"operationId": op, "sourceSha": sha, "phase": "cms-activated",
+                    "cmsDatabaseProof": proof, "backupPolicy": backup_policy}
         if not args.offhost_sha256:
             return {"operationId": op, "sourceSha": sha, "phase": "cms-activated",
                     "offhostBackupRequired": True, "backupSha256": manifest["archiveSha256"]}
@@ -7910,7 +7975,11 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
     if "seminarProofArtifact" in provenance:
         proof_admission = _verify_seminar_proof(source_root, provenance)
         previous_proof = next((row.get("proof") for row in state._operation_rows(op) if row.get("record") == "seminar-proof-admitted"), None)
-        if phase and previous_proof != proof_admission:
+        rows = state._operation_rows(op)
+        preproof_start_gap = (phase and phase.get("phase") in ("acquiring", "fenced")
+                              and prior_start is not None and prior_start.get("backupPolicy") == "staging-local-v1"
+                              and all(row.get("record") in ("start", "fenced-baseline") for row in rows))
+        if phase and previous_proof != proof_admission and not (preproof_start_gap and previous_proof is None):
             raise HostFailure("seminar proof differs from durable root journal admission")
     site_workspace = None
     if profile == "production-paired" or (profile == "staging194" and config.get("siteBuildWorkspaceRoot")):
@@ -7926,11 +7995,14 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         _pre_fence_staging194_process(config)
     if helper_artifact is not None:
         phase = _start_acquisition(config, state, op, sha, cms_artifact=cms_artifact,
-            host_helper_artifact=helper_artifact, host_helper_identity=expected_helper_identity)
+            host_helper_artifact=helper_artifact, host_helper_identity=expected_helper_identity,
+            **({"backup_policy": backup_policy} if backup_policy else {}))
     elif cms_artifact is not None:
-        phase = _start_acquisition(config, state, op, sha, cms_artifact=cms_artifact)
+        phase = _start_acquisition(config, state, op, sha, cms_artifact=cms_artifact,
+                                   **({"backup_policy": backup_policy} if backup_policy else {}))
     else:
-        phase = _start_acquisition(config, state, op, sha)
+        phase = _start_acquisition(config, state, op, sha,
+                                   **({"backup_policy": backup_policy} if backup_policy else {}))
     if "seminarProofArtifact" in provenance and not any(row.get("record") == "seminar-proof-admitted" for row in state._operation_rows(op)):
         state._append({"version": 1, "record": "seminar-proof-admitted", "operationId": op, "sourceSha": sha, "proof": provenance["seminarProofArtifact"]})
     backup_manifest_path = Path(config["backupRoot"]) / op / "manifest.json"
@@ -7939,10 +8011,15 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
         manifest = _backup(config, op)
     else:
         manifest = _backup_manifest(config, op)
-    if not args.offhost_sha256:
+    if backup_policy == "staging-local-v1":
+        _seal_staging_local_backup(config, state, op, sha, manifest, create=not local_continue)
+        if not local_continue:
+            return {"operationId": op, "sourceSha": sha, "phase": phase["phase"],
+                    "disposableContinuationRequired": True, "backupPolicy": backup_policy}
+    elif not args.offhost_sha256:
         return {"operationId": op, "sourceSha": sha, "phase": phase["phase"],
                 "offhostBackupRequired": True, "backupSha256": manifest["archiveSha256"]}
-    if args.offhost_sha256 != manifest["archiveSha256"]:
+    elif args.offhost_sha256 != manifest["archiveSha256"]:
         raise HostFailure("operator-confirmed off-host backup digest differs from actual captured bytes")
     start = next((row for row in state._operation_rows(op) if row.get("record") == "start"), None)
     if not start or not isinstance(start.get("oldPair", {}).get("cmsPath"), str):
@@ -8037,9 +8114,10 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
     _wait_health(config["cmsHealthUrl"], 1200)
     _verify_fence(config)
     state.mark_cms_activated(op)
-    return {"operationId": op, "sourceSha": sha, "phase": "cms-activated",
-            "backupSha256": manifest["archiveSha256"], "captureDirectory": str(capture),
-            "cmsDatabaseProof": proof, "cmsPayloadSha256": cms_payload_sha}
+    backup_evidence = ({"backupPolicy": backup_policy, "localBackupSha256": manifest["archiveSha256"]}
+                       if backup_policy == "staging-local-v1" else {"backupSha256": manifest["archiveSha256"]})
+    return {"operationId": op, "sourceSha": sha, "phase": "cms-activated", **backup_evidence,
+            "captureDirectory": str(capture), "cmsDatabaseProof": proof, "cmsPayloadSha256": cms_payload_sha}
 
 
 def _store_static(config: dict[str, Any], source_sha: str, operation_id: str, built: Path, digest: str) -> Path:
@@ -9502,6 +9580,64 @@ def _restore_media(config: dict[str, Any], backup_dir: Path, manifest: dict[str,
         os.chown(destination, int(item["uid"]), int(item["gid"]))
 
 
+def _verify_staging_local_recovery(config: dict[str, Any], state: RehearsalState,
+                                   operation_id: str, source_sha: str,
+                                   directory: Path, manifest: dict[str, Any]) -> None:
+    """Verify every source before any local restore changes the live pair."""
+    import sqlite3
+    _seal_staging_local_backup(config, state, operation_id, source_sha, manifest, create=False)
+    archive_path = directory / "backup.tar"
+    if (directory.is_symlink() or archive_path.is_symlink() or not archive_path.is_file()
+            or (directory / "manifest.json").is_symlink()
+            or (directory / "media").is_symlink()
+            or (directory / "private-pdfs").is_symlink()):
+        raise HostFailure("local backup archive is unsafe")
+    try:
+        with tarfile.open(archive_path, "r:") as archive:
+            members = [item for item in archive.getmembers() if item.name == "manifest.json"]
+            if len(members) != 1 or not members[0].isfile() or members[0].size > 16 * 1024 * 1024:
+                raise HostFailure("local backup archive manifest is unsafe")
+            archived = json.load(archive.extractfile(members[0]))
+        if archived != {k: v for k, v in manifest.items() if k != "archiveSha256"}:
+            raise HostFailure("local backup manifest differs from sealed archive")
+        database = directory / "database.sqlite"
+        if database.is_symlink() or not database.is_file() or sha256_file(database) != manifest.get("databaseSha256"):
+            raise HostFailure("local backup database digest differs")
+        db = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+        try:
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise HostFailure("local backup database integrity failed")
+        finally:
+            db.close()
+        media_manifest = directory / "media-manifest.json"
+        if media_manifest.is_symlink() or sha256_file(media_manifest) != manifest.get("mediaManifestSha256"):
+            raise HostFailure("local backup media manifest digest differs")
+        if json.loads(media_manifest.read_text(encoding="utf-8")) != {"media": manifest.get("media")}:
+            raise HostFailure("local backup media inventory differs")
+        _verify_private_pdf_backup(directory, manifest)
+        roots = {item["prefix"]: Path(item["path"]) for item in config["mediaRoots"]}
+        uploads = roots.get("/uploads/")
+        if uploads is None or uploads.is_symlink() or not uploads.is_dir():
+            raise HostFailure("local backup uploads target is unsafe")
+        for item in manifest["media"]:
+            prefix = next((p for p in roots if item.get("url", "").startswith(p)), None)
+            if not prefix or item.get("originalName") != item["url"][len(prefix):]:
+                raise HostFailure("local backup media path differs")
+            rel, source_rel = Path(item["originalName"]), Path(item["file"])
+            if (rel.is_absolute() or source_rel.is_absolute() or any(p in (".", "..") for p in rel.parts)
+                    or any(p in (".", "..") for p in source_rel.parts) or source_rel.parent != Path("media")):
+                raise HostFailure("local backup media path is unsafe")
+            source = directory / source_rel
+            if (source.is_symlink() or not source.is_file() or source.stat().st_size != item["size"]
+                    or sha256_file(source) != item["sha256"]):
+                raise HostFailure("local backup media digest differs")
+        for entry in uploads.rglob("*"):
+            if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+                raise HostFailure("live uploads contain an unsafe object")
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, tarfile.TarError) as error:
+        raise HostFailure(f"local backup integrity verification failed: {error}") from error
+
+
 def _capture_private_documents(config: dict[str, Any], database: Path, destination: Path,
                                *, active_only: bool = False) -> list[dict]:
     try:
@@ -9540,6 +9676,13 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
     start = next((row for row in state._operation_rows(operation_id) if row.get("record") == "start"), None)
     if not start:
         raise HostFailure("operation has no journaled old pair")
+    local_backup = start.get("backupPolicy") == "staging-local-v1"
+    if local_backup and config.get("profile", "staging194") != "staging194":
+        raise HostFailure("staging local backup policy is invalid for this profile")
+    if local_backup:
+        local_manifest = Path(config["backupRoot"]) / operation_id / "manifest.json"
+        if not local_manifest.is_file():
+            raise HostFailure("local backup manifest is unavailable; recovery cannot reopen writers")
     old_pair = _effective_old_pair(state, operation_id)
     if (config.get("profile", "staging194") in ("staging194", "production-paired")
             and {"staticReleaseRoot", "currentStatic"}.issubset(config)
@@ -9747,10 +9890,14 @@ def _recover(config: dict[str, Any], state: RehearsalState, operation_id: str,
                 return {"operationId": operation_id, "phase": "recovered", "restoredPair": old_pair,
                         "dataRestored": False}
     if server_manifest.exists():
-        if not offhost_dir.is_dir() or offhost_dir.is_symlink():
-            raise HostFailure("explicit recovery requires the actual verified off-host backup bytes")
-        manifest = _backup_manifest(config, operation_id, offhost_dir)
-        backup_dir = offhost_dir
+        if local_backup:
+            manifest = _backup_manifest(config, operation_id)
+            _verify_staging_local_recovery(config, state, operation_id, start["sourceSha"], backup_dir, manifest)
+        else:
+            if not offhost_dir.is_dir() or offhost_dir.is_symlink():
+                raise HostFailure("explicit recovery requires the actual verified off-host backup bytes")
+            manifest = _backup_manifest(config, operation_id, offhost_dir)
+            backup_dir = offhost_dir
         database = backup_dir / "database.sqlite"
         if sha256_file(database) != manifest["databaseSha256"]:
             raise HostFailure("old database backup bytes fail their captured digest")
@@ -9815,6 +9962,14 @@ def _status_or_idle_if_fresh(state: RehearsalState, operation_id: str,
     except RehearsalRefusal as error:
         if str(error) != "operation has no maintenance marker or terminal journal record":
             raise
+        history = state.read_journal_for_cleanup()
+        rows = [row for row in history if row.get("operationId") == operation_id]
+        if (state._read_marker() is None and len(rows) == 1 and rows[0].get("record") == "start"
+                and rows[0].get("backupPolicy") == "staging-local-v1"
+                and state._unfinished_operation_ids(history) == {operation_id}
+                and SHA_RE.fullmatch(rows[0].get("sourceSha", ""))):
+            return {"operationId": operation_id, "sourceSha": rows[0]["sourceSha"],
+                    "phase": "acquiring", "backupPolicy": "staging-local-v1"}
         history = state.read_journal_for_cleanup(validate_history=True)
         if (state._read_marker() is not None
                 or any(row.get("operationId") == operation_id for row in history)
@@ -10130,6 +10285,9 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                 verify_lock()
                 return {"_bytes": output.getvalue()}
         if args.action == "export-backup":
+            start = next((row for row in state._operation_rows(args.operation_id) if row.get("record") == "start"), None)
+            if start and start.get("backupPolicy") == "staging-local-v1":
+                raise HostFailure("staging local backup policy prohibits off-host backup export")
             manifest = _backup_manifest(config, args.operation_id)
             return {"_stream": str(Path(config["backupRoot"]) / args.operation_id / "backup.tar"),
                     "sha256": manifest["archiveSha256"]}
@@ -10137,6 +10295,9 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             return {"_bytes": _export_static(config, state, args.operation_id, args.source_sha)}
         if args.action in ("recover", "restore"):
             backup_sha = getattr(args, "backup_sha256", None)
+            start = next((row for row in state._operation_rows(args.operation_id) if row.get("record") == "start"), None)
+            if backup_sha and start and start.get("backupPolicy") == "staging-local-v1":
+                raise HostFailure("staging local backup policy refuses off-host recovery import")
             if profile == "production-paired" and args.action == "recover" and backup_sha:
                 raise HostFailure("production-paired backup recovery must use the local provenance operator")
             if backup_sha:
@@ -10173,6 +10334,11 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
                     phase["oldPair"] = start["oldPair"]
             elif profile == "staging194":
                 phase = _status_or_idle_if_fresh(state, args.operation_id, config)
+                start = next((row for row in state._operation_rows(args.operation_id) if row.get("record") == "start"), None)
+                if start and "backupPolicy" in start:
+                    phase["backupPolicy"] = start["backupPolicy"]
+                if start and "hostHelperRuntimeIdentity" in start:
+                    phase["hostHelperRuntimeIdentity"] = start["hostHelperRuntimeIdentity"]
             else:
                 phase = state.phase(args.operation_id)
             return phase
@@ -10195,6 +10361,8 @@ def main(argv: Optional[list[str]] = None, *, publication_lock_fd: Optional[int]
             command.add_argument("--provenance-b64", required=True)
             if name == "cms-update":
                 command.add_argument("--offhost-sha256")
+                command.add_argument("--staging-local-backup", action="store_true")
+                command.add_argument("--staging-local-continue", action="store_true")
                 command.add_argument("--migration-review-sha256")
                 command.add_argument("--expected-host-helper-identity")
             else:

@@ -615,7 +615,16 @@ jobs:
 
       - name: Verify staging193 rehearsal command and recovery boundaries
         working-directory: .
-        run: python3 -m unittest scripts.tests.test_rehearsal_state scripts.tests.test_rehearsal_host scripts.tests.test_rehearsal_install scripts.tests.test_cms_workspace_cleanup scripts.tests.test_rehearsal_operator scripts.tests.test_host_helper_artifact scripts.tests.test_production_static_release_admission scripts.tests.test_housekeeping_cleanup -v
+        run: >-
+          python3 -m unittest scripts.tests.test_rehearsal_state scripts.tests.test_rehearsal_host
+          scripts.tests.test_rehearsal_install scripts.tests.test_cms_workspace_cleanup
+          scripts.tests.test_rehearsal_operator scripts.tests.test_host_helper_artifact
+          scripts.tests.test_production_static_release_admission scripts.tests.test_housekeeping_cleanup
+          scripts.tests.test_staging194_disposable_policy scripts.tests.test_staging194_disposable_state
+          scripts.tests.test_staging194_disposable_host scripts.tests.test_staging194_disposable_cms_update
+          scripts.tests.test_staging194_disposable_space scripts.tests.test_staging194_disposable_recover_dispatch
+          scripts.tests.test_staging194_disposable_preflight_integration scripts.tests.test_staging194_disposable_legacy_resume
+          scripts.tests.test_staging194_disposable_export scripts.tests.test_staging194_duplicate_start_dispatch -v
 
       - name: Verify seminar migration admission and recovery
         working-directory: .
