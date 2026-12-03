@@ -137,11 +137,19 @@ class RehearsalState:
         if self.journal_path.is_symlink():
             raise RehearsalRefusal("journal must not be a symlink")
         rows = []
+        starts = set()
         try:
             for line in raw.splitlines():
                 value = json.loads(line)
                 if not isinstance(value, dict) or value.get("version") != 1:
                     raise ValueError("invalid journal record")
+                if value.get("record") == "start" and "backupPolicy" in value and value["backupPolicy"] != "staging-local-v1":
+                    raise RehearsalRefusal("invalid backup policy in operation journal")
+                if value.get("record") == "start":
+                    operation = value.get("operationId")
+                    if not isinstance(operation, str) or operation in starts:
+                        raise RehearsalRefusal("duplicate or malformed operation start")
+                    starts.add(operation)
                 rows.append(value)
         except ValueError as error:
             raise RehearsalRefusal("append-only operation journal is malformed") from error
@@ -182,8 +190,9 @@ class RehearsalState:
         if raw and not raw.endswith(b"\n"):
             raise RehearsalRefusal("operation journal has an incomplete tail; recover it before cleanup")
         rows = []
+        starts = set()
         known_records = {
-            "start", "fenced-baseline", "migration-attempt-started", "migration-pause-sealed", "migration-pause-invalidated", "seminar-proof-admitted", "migration-review-admitted", "migration-review-submitted", "new-bundle", "committed", "recovered",
+            "start", "fenced-baseline", "staging-local-backup-sealed", "migration-attempt-started", "migration-pause-sealed", "migration-pause-invalidated", "seminar-proof-admitted", "migration-review-admitted", "migration-review-submitted", "new-bundle", "committed", "recovered",
             "static-main-start", "static-main-prepared", "static-main-switch-intent",
             "static-main-switched", "static-main-committed", "static-main-recovered",
             "static-main-rolled-back", "static-main-rollback-intent",
@@ -200,9 +209,15 @@ class RehearsalState:
                         or value.get("record") not in known_records):
                     raise ValueError("unknown journal record")
                 record = value["record"]
+                if record == "start" and "backupPolicy" in value and value["backupPolicy"] != "staging-local-v1":
+                    raise ValueError("invalid backup policy")
                 operation_id = value.get("operationId")
                 if not isinstance(operation_id, str) or not OPERATION_ID.fullmatch(operation_id):
                     raise ValueError("operation identity is missing or malformed")
+                if record == "start":
+                    if operation_id in starts:
+                        raise ValueError("duplicate operation start")
+                    starts.add(operation_id)
                 if record.startswith("static-main-") and value.get("operationKind") != "static-main":
                     raise ValueError("static-main phase has no matching operation kind")
                 if record.startswith("paired-") and value.get("operationKind") != "paired":
@@ -360,8 +375,11 @@ class RehearsalState:
     def begin(self, operation_id: str, source_sha: str, old_pair: dict,
               cms_artifact: Optional[dict] = None,
               host_helper_artifact: Optional[dict] = None,
-              host_helper_identity: Optional[str] = None) -> dict:
+              host_helper_identity: Optional[str] = None,
+              backup_policy: Optional[str] = None) -> dict:
         self._validate_identity(operation_id, source_sha)
+        if backup_policy not in (None, "staging-local-v1"):
+            raise RehearsalRefusal("invalid backup policy")
         if not isinstance(old_pair, dict) or not old_pair:
             raise RehearsalRefusal("start record must identify the old CMS/static pair")
         with self.lock():
@@ -376,6 +394,8 @@ class RehearsalState:
                               if row.get("record") == "start" and row.get("sourceSha") == source_sha), None)
                 if start is None:
                     raise RehearsalRefusal("maintenance marker has no matching journal start record")
+                if start.get("backupPolicy") != backup_policy:
+                    raise RehearsalRefusal("operation backup policy differs from its journal start")
                 if cms_artifact is not None and start.get("cmsArtifact") != cms_artifact:
                     raise RehearsalRefusal("operation CMS artifact identity differs from its journal start")
                 if (host_helper_artifact is not None
@@ -390,6 +410,7 @@ class RehearsalState:
             if operation_id in unfinished:
                 start = next(row for row in history if row.get("record") == "start" and row.get("operationId") == operation_id)
                 if (start.get("sourceSha") != source_sha or start.get("oldPair") != old_pair
+                        or start.get("backupPolicy") != backup_policy
                         or (cms_artifact is not None and start.get("cmsArtifact") != cms_artifact)
                         or (host_helper_artifact is not None
                             and start.get("hostHelperArtifact") != host_helper_artifact)
@@ -420,6 +441,8 @@ class RehearsalState:
             }
             start = {"version": 1, "record": "start", "operationId": operation_id,
                      "sourceSha": source_sha, "oldPair": old_pair}
+            if backup_policy is not None:
+                start["backupPolicy"] = backup_policy
             if cms_artifact is not None:
                 start["cmsArtifact"] = cms_artifact
             if host_helper_artifact is not None:

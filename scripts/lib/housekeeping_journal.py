@@ -86,9 +86,12 @@ def validate_journal_history(rows):
                 raise ValueError('duplicate start')
             if record == 'start':
                 old = _pair(row)
+                if 'backupPolicy' in row and row['backupPolicy'] != 'staging-local-v1':
+                    raise ValueError('invalid backup policy')
                 refs.update(old)
                 states[op] = {'kind': 'paired', 'phase': 'start', 'sha': sha, 'cms': old[0],
-                              'old_static_digest': row['oldPair'].get('staticTreeSha256')}
+                              'old_static_digest': row['oldPair'].get('staticTreeSha256'),
+                              'backup_policy': row.get('backupPolicy')}
             else:
                 if row.get('operationKind') != 'static-main':
                     raise ValueError('invalid operation kind')
@@ -111,7 +114,12 @@ def validate_journal_history(rows):
             if (record == 'organization-seed-admitted'
                     and row.get('operationKind') not in (None, 'paired')):
                 raise ValueError('invalid organization seed operation kind')
-            if record == 'fenced-baseline' and phase == 'start' and not state.get('baseline'):
+            if record == 'staging-local-backup-sealed' and phase == 'start' and not state.get('local_backup'):
+                if (state.get('backup_policy') != 'staging-local-v1'
+                        or not _digest(row.get('archiveSha256')) or not _digest(row.get('manifestSha256'))):
+                    raise ValueError('invalid local backup seal')
+                state['local_backup'] = row
+            elif record == 'fenced-baseline' and phase == 'start' and not state.get('baseline'):
                 old = _pair(row)
                 if old[0] != state['cms']:
                     raise ValueError('baseline changed CMS')

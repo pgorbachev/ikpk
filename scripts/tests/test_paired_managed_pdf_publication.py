@@ -279,12 +279,13 @@ class PairedManagedPdfPublicationTests(unittest.TestCase):
                                                   provenance_b64="e30=")
         config = {"profile": "production-paired", "staticReleaseRoot": str(self.releases),
                   "currentStatic": str(self.current)}
+        state = type("EmptyJournal", (), {"_operation_rows": lambda self, operation_id: []})()
         with patch.object(rehearsal_host, "_reconcile_paired_managed_pdf_state") as reconcile, \
              patch.object(rehearsal_host, "_validate_paired_ci_workflows", side_effect=RuntimeError("stop")), \
              patch.object(rehearsal_host, "_trusted_cms_artifact", return_value={}), \
              patch.object(rehearsal_host, "_has_main_release_admission", return_value=True):
             with self.assertRaisesRegex(RuntimeError, "stop"):
-                rehearsal_host._cms_update(config, object(), args)
+                rehearsal_host._cms_update(config, state, args)
         reconcile.assert_called_once_with(config)
 
     def test_compatible_same_pdf_and_unmanaged_pair_remain_eligible_for_recovery(self):
