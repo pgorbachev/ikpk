@@ -45,7 +45,7 @@ function runReleaseGate(t, { plannedBytes = Buffer.alloc(0), actualBytes = Buffe
   const scripts = join(release, 'scripts');
   mkdirSync(migrations, { recursive: true });
   mkdirSync(scripts, { recursive: true });
-  for (const name of ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs']) {
+  for (const name of ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-strapi-565-core-store.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs']) {
     copyFileSync(join(repoRoot, 'cms/scripts', name), join(scripts, name));
   }
   const planSteps = steps ?? [{
@@ -59,7 +59,7 @@ function runReleaseGate(t, { plannedBytes = Buffer.alloc(0), actualBytes = Buffe
     readback: { fixture: true },
   }];
   if (planSteps.length) writeFileSync(join(migrations, 'step.js'), actualBytes);
-  const integrity = ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs'].map((name) => ({
+  const integrity = ['run-data-migrations.mjs', 'audit-data-migration.mjs', 'audit-strapi-565-core-store.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs'].map((name) => ({
     path: `scripts/${name}`,
     sha256: sha256(readFileSync(join(scripts, name))),
   }));

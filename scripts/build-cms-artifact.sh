@@ -88,6 +88,7 @@ cp scripts/run-data-migrations.mjs \
   scripts/audit-schedule-migration-v2.mjs \
   scripts/audit-documents-migration.mjs \
   scripts/audit-data-migration.mjs \
+  scripts/audit-strapi-565-core-store.mjs \
   scripts/audit-occurrence-start-time.mjs \
   scripts/audit-schema-snapshot.mjs \
   scripts/organization-content-seed-manifest.mjs \

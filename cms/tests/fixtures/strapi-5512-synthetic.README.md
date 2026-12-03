@@ -1,0 +1,7 @@
+# Synthetic Strapi 5.51.2 database
+
+`strapi-5512-synthetic.sqlite.gz` was generated locally from an empty SQLite database by loading the IKPK CMS at commit `8367b3b49e2e554faff3c8d8819fbeb231102f6e` with its exact `@strapi/strapi` 5.51.2 dependencies, `DATABASE_CLIENT=sqlite`, and `IKPK_MIGRATION_CLOSED_LOAD=true`. It contains no records copied from a staging or production database and no admin users. Its two generated default token keys were replaced with deterministic dummy strings and encrypted tokens removed.
+
+The fixture adds one explicitly synthetic document, version, and active-version links. Its hash is for the bytes `%PDF-1.4\n% synthetic fixture\n%%EOF\n`; no real PDF is included. Component `id` list metadata was normalized to its stable post-bootstrap state, and the synthetic upload metrics timestamp was set to 2100 so the random weekly refresh does not obscure the tested transition. The gzip is written with `gzip -n` and the test checks source bytes remain unchanged.
+
+The runner test uses the real `productionLifecycle` and locally installed Strapi 5.65.0. Its injected lifecycle adapter intentionally bypasses the Linux-only root-sealed dependency mount check; that check has separate tests and remains required in production. The fixture plan keeps the already-applied native migration; unrelated reviewed historical data migrations are intentionally outside this framework transition test.

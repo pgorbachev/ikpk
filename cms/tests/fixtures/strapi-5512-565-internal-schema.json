@@ -1,0 +1,68 @@
+{
+  "source": {
+    "strapi_ai_metadata_jobs": [
+      "CREATE TABLE `strapi_ai_metadata_jobs` (`id` integer not null primary key autoincrement, `status` varchar(255) not null, `created_at` datetime null, `completed_at` datetime null)"
+    ],
+    "strapi_history_versions": [
+      "CREATE TABLE \"strapi_history_versions\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `content_type` varchar(255) NOT NULL, `related_document_id` varchar(255) NULL, `locale` varchar(255) NULL, `status` varchar(255) NULL, `data` json NULL, `schema` json NULL, `created_at` datetime NULL, `created_by_id` integer NULL, CONSTRAINT `strapi_history_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_history_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_history_versions_created_by_id_fk` on `strapi_history_versions` (`created_by_id`)"
+    ],
+    "strapi_release_actions": [
+      "CREATE TABLE \"strapi_release_actions\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `type` varchar(255) NULL, `content_type` varchar(255) NULL, `entry_document_id` varchar(255) NULL, `locale` varchar(255) NULL, `is_entry_valid` boolean NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, CONSTRAINT `strapi_release_actions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_release_actions_created_by_id_fk` on `strapi_release_actions` (`created_by_id`)",
+      "CREATE INDEX `strapi_release_actions_documents_idx` on `strapi_release_actions` (`document_id`, `locale`, `published_at`)",
+      "CREATE INDEX `strapi_release_actions_updated_by_id_fk` on `strapi_release_actions` (`updated_by_id`)"
+    ],
+    "strapi_releases": [
+      "CREATE TABLE \"strapi_releases\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `name` varchar(255) NULL, `released_at` datetime NULL, `scheduled_at` datetime NULL, `timezone` varchar(255) NULL, `status` varchar(255) NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `locale` varchar(255) NULL, CONSTRAINT `strapi_releases_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_releases_created_by_id_fk` on `strapi_releases` (`created_by_id`)",
+      "CREATE INDEX `strapi_releases_documents_idx` on `strapi_releases` (`document_id`, `locale`, `published_at`)",
+      "CREATE INDEX `strapi_releases_updated_by_id_fk` on `strapi_releases` (`updated_by_id`)"
+    ],
+    "strapi_webhooks": [
+      "CREATE TABLE `strapi_webhooks` (`id` integer not null primary key autoincrement, `name` varchar(255) null, `url` text null, `headers` json null, `events` json null, `enabled` boolean null)"
+    ],
+    "strapi_migrations_internal": [
+      "CREATE TABLE `strapi_migrations_internal` (`id` integer not null primary key autoincrement, `name` varchar(255), `time` datetime)"
+    ]
+  },
+  "target": {
+    "strapi_ai_metadata_jobs": [
+      "CREATE TABLE `strapi_ai_metadata_jobs` (`id` integer not null primary key autoincrement, `status` varchar(255) not null, `created_at` datetime null, `completed_at` datetime null, `heartbeat_at_ms` bigint null)"
+    ],
+    "strapi_history_versions": [
+      "CREATE TABLE \"strapi_history_versions\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `content_type` varchar(255) NOT NULL, `related_document_id` varchar(255) NULL, `locale` varchar(255) NULL, `status` varchar(255) NULL, `data` json NULL, `schema` json NULL, `created_at` datetime NULL, `created_by_id` integer NULL, `source` varchar(255) null, `author_type` varchar(255) null, `author_model` varchar(255) null, `author_id` varchar(255) null, CONSTRAINT `strapi_history_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_history_versions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_history_versions_created_by_id_fk` on `strapi_history_versions` (`created_by_id`)"
+    ],
+    "strapi_release_actions": [
+      "CREATE TABLE \"strapi_release_actions\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `type` varchar(255) NULL, `content_type` varchar(255) NULL, `entry_document_id` varchar(255) NULL, `locale` varchar(255) NULL, `is_entry_valid` boolean NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `outcome` varchar(255) null, `reason` json null, CONSTRAINT `strapi_release_actions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_release_actions_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_release_actions_created_by_id_fk` on `strapi_release_actions` (`created_by_id`)",
+      "CREATE INDEX `strapi_release_actions_documents_idx` on `strapi_release_actions` (`document_id`, `locale`, `published_at`)",
+      "CREATE INDEX `strapi_release_actions_updated_by_id_fk` on `strapi_release_actions` (`updated_by_id`)"
+    ],
+    "strapi_releases": [
+      "CREATE TABLE \"strapi_releases\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `name` varchar(255) NULL, `released_at` datetime NULL, `scheduled_at` datetime NULL, `timezone` varchar(255) NULL, `status` varchar(255) NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `locale` varchar(255) NULL, `release_condition` varchar(255) null, `total_published_entries` integer null, `total_unpublished_entries` integer null, `total_skipped_entries` integer null, `failure_reason` varchar(255) null, CONSTRAINT `strapi_releases_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_releases_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_releases_created_by_id_fk` on `strapi_releases` (`created_by_id`)",
+      "CREATE INDEX `strapi_releases_documents_idx` on `strapi_releases` (`document_id`, `locale`, `published_at`)",
+      "CREATE INDEX `strapi_releases_updated_by_id_fk` on `strapi_releases` (`updated_by_id`)"
+    ],
+    "strapi_webhooks": [
+      "CREATE TABLE `strapi_webhooks` (`id` integer not null primary key autoincrement, `name` varchar(255) null, `url` text null, `headers` json null, `events` json null, `enabled` boolean null, `content_type_events` json null)"
+    ],
+    "strapi_audit_logs": [
+      "CREATE TABLE \"strapi_audit_logs\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `document_id` varchar(255) NULL, `action` varchar(255) NULL, `date` datetime NULL, `payload` json NULL, `created_at` datetime NULL, `updated_at` datetime NULL, `published_at` datetime NULL, `created_by_id` integer NULL, `updated_by_id` integer NULL, `locale` varchar(255) NULL, CONSTRAINT `strapi_audit_logs_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_audit_logs_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_audit_logs_created_by_id_fk` FOREIGN KEY (`created_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL, CONSTRAINT `strapi_audit_logs_updated_by_id_fk` FOREIGN KEY (`updated_by_id`) REFERENCES `admin_users` (`id`) ON DELETE SET NULL)",
+      "CREATE INDEX `strapi_audit_logs_created_by_id_fk` on `strapi_audit_logs` (`created_by_id`)",
+      "CREATE INDEX `strapi_audit_logs_documents_idx` on `strapi_audit_logs` (`document_id`, `locale`, `published_at`)",
+      "CREATE INDEX `strapi_audit_logs_updated_by_id_fk` on `strapi_audit_logs` (`updated_by_id`)"
+    ],
+    "strapi_audit_logs_user_lnk": [
+      "CREATE TABLE \"strapi_audit_logs_user_lnk\" (`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL, `audit_log_id` integer NULL, `user_id` integer NULL, CONSTRAINT `strapi_audit_logs_user_lnk_fk` FOREIGN KEY (`audit_log_id`) REFERENCES `strapi_audit_logs` (`id`) ON DELETE CASCADE, CONSTRAINT `strapi_audit_logs_user_lnk_ifk` FOREIGN KEY (`user_id`) REFERENCES `admin_users` (`id`) ON DELETE CASCADE, CONSTRAINT `strapi_audit_logs_user_lnk_fk` FOREIGN KEY (`audit_log_id`) REFERENCES `strapi_audit_logs` (`id`) ON DELETE CASCADE, CONSTRAINT `strapi_audit_logs_user_lnk_ifk` FOREIGN KEY (`user_id`) REFERENCES `admin_users` (`id`) ON DELETE CASCADE)",
+      "CREATE INDEX `strapi_audit_logs_user_lnk_fk` on `strapi_audit_logs_user_lnk` (`audit_log_id`)",
+      "CREATE INDEX `strapi_audit_logs_user_lnk_ifk` on `strapi_audit_logs_user_lnk` (`user_id`)",
+      "CREATE UNIQUE INDEX `strapi_audit_logs_user_lnk_uq` on `strapi_audit_logs_user_lnk` (`audit_log_id`, `user_id`)"
+    ],
+    "strapi_migrations_internal": [
+      "CREATE TABLE `strapi_migrations_internal` (`id` integer not null primary key autoincrement, `name` varchar(255), `time` datetime)"
+    ]
+  }
+}
