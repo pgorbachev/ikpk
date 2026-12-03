@@ -3,7 +3,7 @@ import { Box, Button, Flex, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
 import { useNavigate } from 'react-router-dom';
 
-type Capabilities = { contacts: boolean; books: boolean; studentDocumentForm: boolean; documents: boolean; organizationPages: boolean };
+type Capabilities = { contacts: boolean; books: boolean; studentDocumentForm: boolean; organizationPages: boolean };
 
 export default function SitePages() {
   const client = useFetchClient();
@@ -16,10 +16,9 @@ export default function SitePages() {
       client.get('/admin/site-phones').then(() => true, (error) => error?.status !== 403),
       client.get('/admin/site-books').then(() => true, () => false),
       client.get('/admin/site-student-document-form').then(() => true, () => false),
-      client.get('/admin/site-documents').then(() => true, () => false),
       client.get('/admin/organization-pages').then(() => true, () => false),
-    ]).then(([contacts, books, studentDocumentForm, documents, organizationPages]) => {
-      if (active) setCapabilities({ contacts, books, studentDocumentForm, documents, organizationPages });
+    ]).then(([contacts, books, studentDocumentForm, organizationPages]) => {
+      if (active) setCapabilities({ contacts, books, studentDocumentForm, organizationPages });
     });
     return () => { active = false; };
   }, [client]);
@@ -37,13 +36,10 @@ export default function SitePages() {
     {capabilities?.studentDocumentForm && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-student-document-form')}>
       Оплата
     </Button>}
-    {capabilities?.documents && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-documents')}>
-      Документы организации
-    </Button>}
     {capabilities?.organizationPages && <Button variant="secondary" onClick={() => navigate('/content-manager/collection-types/site-organization-pages')}>
       Сведения и политика
     </Button>}
-    {capabilities && !capabilities.contacts && !capabilities.books && !capabilities.studentDocumentForm && !capabilities.documents && !capabilities.organizationPages &&
+    {capabilities && !capabilities.contacts && !capabilities.books && !capabilities.studentDocumentForm && !capabilities.organizationPages &&
       <Typography textColor="danger600">Для этой роли нет разрешённых страниц.</Typography>}
   </Flex></Box>;
 }

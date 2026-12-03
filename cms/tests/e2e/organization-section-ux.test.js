@@ -123,9 +123,12 @@ test('editor displays Russian collection navigation and institute fields', { tim
     await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute`);
     await page.getByRole('heading', { name: 'Институты', exact: true }).waitFor();
     const navigation = page.getByRole('navigation', { name: 'Контент' });
-    for (const name of ['Все страницы', 'Другие страницы', 'Преподаватели', 'Институты', 'Новости', 'Акции', 'Видеоплейлисты', 'Пользователи сайта']) {
+    for (const name of ['Все страницы', 'Другие страницы', 'Документы', 'Преподаватели', 'Институты', 'Новости', 'Акции', 'Видеоплейлисты', 'Пользователи сайта']) {
       await navigation.getByRole('link', { name, exact: true }).waitFor();
     }
+    await navigation.getByRole('link', { name: 'Документы', exact: true }).click();
+    await page.waitForURL(/\/admin\/content-manager\/collection-types\/site-documents$/);
+    await page.getByRole('heading', { name: 'Документы организации', exact: true }).waitFor();
     await navigation.getByPlaceholder('Поиск', { exact: true }).waitFor();
     await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute/create`);
     for (const name of ['Название института', 'Краткое название института', 'Адрес института']) {
@@ -133,6 +136,18 @@ test('editor displays Russian collection navigation and institute fields', { tim
     }
     await page.getByText('Короткий адрес страницы после ikpk.su/. Меняйте его только если нужно изменить ссылку.', { exact: true }).waitFor();
     await page.getByText('Служебное поле для связи с записью старого сайта. Существующее значение лучше сохранить.', { exact: true }).waitFor();
+  } finally { await page.close(); }
+});
+
+test('the Editor opens documents from the sidebar and other managed pages remain accessible', { timeout: 360_000 }, async () => {
+  const page = await login(editorEmail);
+  try {
+    await page.goto(`${base}/admin/content-manager/collection-types/site-pages`);
+    await page.getByRole('button', { name: 'Сведения и политика', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Документы организации', exact: true }).count(), 0);
+    const navigation = page.getByRole('navigation', { name: 'Контент' });
+    await navigation.getByRole('link', { name: 'Документы', exact: true }).click();
+    await page.getByRole('heading', { name: 'Документы организации', exact: true }).waitFor();
   } finally { await page.close(); }
 });
 
@@ -478,9 +493,8 @@ test('editor and super admin publish two PDF versions; an unrelated role is deni
     const page = await login(accountEmail);
     try {
       await page.goto(`${base}/admin/content-manager`);
-      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click();
-      await page.getByRole('heading', { name: 'Другие страницы', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Документы организации' }).click();
+      await page.getByRole('navigation', { name: 'Контент' })
+        .getByRole('link', { name: 'Документы', exact: true }).click();
       await page.getByRole('heading', { name: 'Документы организации' }).waitFor();
       await page.locator('input[name="name"]').fill(name);
       await page.getByRole('button', { name: 'Создать карточку' }).click();
