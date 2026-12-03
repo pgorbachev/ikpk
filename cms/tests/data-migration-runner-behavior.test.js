@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -217,7 +218,7 @@ function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) 
   cpSync(sourceMigrations, join(artifactDir, 'database/migrations'), { recursive: true });
   mkdirSync(join(artifactDir, 'scripts'), { recursive: true });
   mkdirSync(join(artifactDir, 'database/migrations/data-steps'), { recursive: true });
-  const packagedScripts = ['run-data-migrations.mjs', 'seminar-migration-snapshot.mjs', 'audit-seminar-migration-composition.mjs', 'audit-migration-stage-ledger.mjs', 'audit-seminar-schema-sync.mjs', 'audit-schedule-business-rules.mjs', 'audit-schedule-migration.mjs', 'migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs', 'audit-documents-migration.mjs', 'audit-content-migration.mjs', 'verify-seminar-proof-artifact.py', 'audit-data-migration.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs', 'organization-content-seed-manifest.mjs', 'organization-content-seed-strapi.mjs', 'organization-content-seed-writer.mjs'];
+  const packagedScripts = ['run-data-migrations.mjs', 'seminar-migration-snapshot.mjs', 'audit-seminar-migration-composition.mjs', 'audit-migration-stage-ledger.mjs', 'audit-seminar-schema-sync.mjs', 'audit-schedule-business-rules.mjs', 'audit-schedule-migration.mjs', 'migrate-schedule-data-v2.mjs', 'audit-schedule-business-rules-v2.mjs', 'audit-schedule-migration-v2.mjs', 'migration-review-cli.mjs', 'audit-documents-migration.mjs', 'audit-content-migration.mjs', 'verify-seminar-proof-artifact.py', 'audit-data-migration.mjs', 'audit-strapi-565-core-store.mjs', 'audit-occurrence-start-time.mjs', 'audit-schema-snapshot.mjs', 'institute-method-author-classification.mjs', 'normalize-null-documents-state.mjs', 'organization-content-seed-manifest.mjs', 'organization-content-seed-strapi.mjs', 'organization-content-seed-writer.mjs'];
   for (const name of packagedScripts) {
     const source = join(repoRoot, 'cms/scripts', name);
     const destination = join(artifactScripts, name);
@@ -226,6 +227,8 @@ function fixture(t, { operationId = 'op-fixture-1', statusShape = 'old' } = {}) 
   for (const name of ['classification.mjs', 'normalize-documents-state.mjs']) copyFileSync(join(sourceMigrations, 'data-steps', name), join(artifactDir, 'database/migrations/data-steps', name));
   writeFileSync(join(artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.51.2' } }));
   const plan = JSON.parse(readFileSync(join(sourceMigrations, 'plan.json'), 'utf8'));
+  // The fake lifecycle below does not perform Strapi framework schema sync.
+  plan.transition = { sourceVersions: ['5.51.2'], targetVersion: '5.51.2' };
   const allPlanSteps = plan.steps;
   plan.steps = plan.steps.filter(({ kind, handler }) => kind === 'strapi-native' || handler === 'classification');
   plan.integrity.files = packagedScripts.map((name) => ({ path: `scripts/${name}`, sha256: hash(readFileSync(join(artifactScripts, name))) }));
@@ -1421,20 +1424,24 @@ function configureStrapiTransition(f, { source = '5.51.2', external = false } = 
   }
 }
 
-test('Strapi transition accepts first upgrade and following delivery without replaying historical steps', async t => {
-  const f = fixture(t, { operationId: 'strapi-upgrade-first' });
-  const historicalSources = f.plan.steps.map(step => step.source.strapiVersion);
+test('fake closed lifecycle cannot authorize a 5.51.2 to 5.65.0 transition without framework schema sync', async t => {
+  const f = fixture(t, { operationId: 'strapi-incomplete-framework-sync' });
   configureStrapiTransition(f);
+  const before = databaseDigest(f.sourceDbPath);
   const runner = await loadRunner();
-  const first = await runner.prepareMigration(prepareArgs(f));
-  assert.equal(first.phase, 'prepared');
-  assert.deepEqual(f.plan.steps.map(step => step.source.strapiVersion), historicalSources);
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /preservation audit did not pass|schema sync|framework/i);
+  assert.equal(databaseDigest(f.sourceDbPath), before);
+});
+
+test('following unchanged 5.51.2 delivery does not replay historical steps', async t => {
+  const f = fixture(t, { operationId: 'strapi-unchanged-first' });
+  const runner = await loadRunner();
+  assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
   const secondDir = join(f.root, 'strapi-following');
   mkdirSync(secondDir, { mode: 0o700 }); chmodSync(secondDir, 0o700);
-  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
   const secondDb = join(secondDir, 'candidate.db');
   const second = await runner.prepareMigration({ ...prepareArgs(f), sourceDbPath: f.candidateDbPath,
-    candidateDbPath: secondDb, receiptPath: join(secondDir, 'receipt.json'), operationId: 'strapi-upgrade-next',
+    candidateDbPath: secondDb, receiptPath: join(secondDir, 'receipt.json'), operationId: 'strapi-unchanged-next',
     lifecycleAdapter: { ...f.lifecycleAdapter, async runDataStep() { throw new Error('historical data step was replayed'); } } });
   assert.equal(second.phase, 'prepared');
   const db = new Database(secondDb, { readonly: true });
@@ -1478,11 +1485,11 @@ for (const mutation of ['source', 'lock', 'installed']) test(`Strapi transition 
 
 for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`Strapi transition refuses ${mutation} substitution on resume without changing candidate`, async t => {
   const f = fixture(t, { operationId: `strapi-resume-${mutation}` });
-  configureStrapiTransition(f);
+  configureStrapiTransition(f, { source: '5.65.0' });
   const runner = await loadRunner();
   assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
   const before = hash(readFileSync(f.candidateDbPath));
-  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.51.2' } }));
   if (mutation === 'plan') { f.plan.transition.targetVersion = '5.64.0'; writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan)); }
   if (mutation === 'artifact') writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.64.0' } }));
   if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
@@ -1509,4 +1516,70 @@ test('production CLI rejects an unsealed NODE_PATH Strapi before creating or mod
   assert.equal(hash(readFileSync(f.sourceDbPath)), sourceBefore);
   assert.equal(existsSync(f.candidateDbPath), false);
   assert.equal(existsSync(f.receiptPath), false);
+});
+
+test('partial closed-load Strapi 5.65 framework schema sync is rejected by the preservation audit', async t => {
+  const f = fixture(t, { operationId: 'strapi-565-partial-schema-integration' });
+  configureStrapiTransition(f);
+  const ddl = JSON.parse(readFileSync(join(repoRoot, 'cms/tests/fixtures/strapi-5512-565-internal-schema.json')));
+  const source = new Database(f.sourceDbPath);
+  for (const sql of ddl.source.strapi_ai_metadata_jobs) source.exec(sql);
+  source.close();
+  const original = f.lifecycleAdapter.loadClosed;
+  f.lifecycleAdapter.loadClosed = async options => {
+    const instance = await original(options);
+    const candidate = new Database(options.candidateDbPath);
+    candidate.exec('ALTER TABLE strapi_ai_metadata_jobs ADD COLUMN heartbeat_at_ms bigint null');
+    candidate.close();
+    return instance;
+  };
+  const runner = await loadRunner();
+  const before = databaseDigest(f.sourceDbPath);
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /preservation audit did not pass|schema sync|framework/i);
+  assert.equal(databaseDigest(f.sourceDbPath), before);
+});
+
+
+test('real Strapi 5.65 closed-load migrates a synthetic Strapi 5.51 database through the actual runner and preservation audit', { timeout: 240000 }, async t => {
+  const f = fixture(t, { operationId: 'strapi-real-synthetic-upgrade' });
+  const synthetic = gunzipSync(readFileSync(join(repoRoot, 'cms/tests/fixtures/strapi-5512-synthetic.sqlite.gz')));
+  writeFileSync(f.sourceDbPath, synthetic);
+  configureStrapiTransition(f);
+  // Historical data migrations have already run or are outside this isolated
+  // framework test; the real native migration and preservation gate remain.
+  f.plan.steps = f.plan.steps.filter(step => step.kind === 'strapi-native');
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  const realApp = join(f.root, 'real-strapi-app'); mkdirSync(realApp);
+  for (const path of ['config','src','database','public','types']) {
+    const source = join(repoRoot, 'cms', path);
+    if (existsSync(source)) cpSync(source, join(realApp, path), { recursive: true });
+  }
+  for (const path of ['package.json','tsconfig.json']) copyFileSync(join(repoRoot, 'cms', path), join(realApp, path));
+  symlinkSync(realpathSync(join(repoRoot, 'cms/node_modules')), join(realApp, 'node_modules'));
+  mkdirSync(join(realApp,'public','uploads'), {recursive:true});
+  const { compileStrapi } = cmsRequire('@strapi/strapi');
+  await compileStrapi({ appDir: realApp });
+  const runner = await loadRunner();
+  const secrets = Object.fromEntries(['JWT_SECRET','APP_KEYS','ADMIN_JWT_SECRET','API_TOKEN_SALT','TRANSFER_TOKEN_SALT','ENCRYPTION_KEY']
+    .map(name => [name, 'fixture-secret-at-least-thirty-two-characters']));
+  const adapter = runner.productionLifecycle(realApp, secrets);
+  const oldPrivate = process.env.IKPK_PRIVATE_DOCUMENTS_ROOT;
+  const privateRoot = join(f.root,'private-documents'); mkdirSync(privateRoot,{mode:0o700});
+  process.env.IKPK_PRIVATE_DOCUMENTS_ROOT = privateRoot;
+  const before = databaseDigest(f.sourceDbPath);
+  try {
+    const result = await runner.prepareMigration({ ...prepareArgs(f), lifecycleAdapter: adapter });
+    assert.equal(result.phase, 'prepared');
+    assert.equal(JSON.parse(readFileSync(f.receiptPath)).preservation.passed, true);
+    assert.equal(databaseDigest(f.sourceDbPath), before);
+    const candidate = new Database(f.candidateDbPath, {readonly:true});
+    try {
+      assert.equal(candidate.prepare('SELECT name FROM site_documents WHERE id=1').get().name,'Synthetic document');
+      assert.equal(candidate.prepare('SELECT storage_key FROM site_document_versions WHERE id=1').get().storage_key,'synthetic.pdf');
+      assert.equal(candidate.prepare("SELECT count(*) n FROM strapi_migrations_internal WHERE name='upload::unsign-richtext-and-blocks-urls'").get().n,1);
+    } finally { candidate.close(); }
+  } finally {
+    if (oldPrivate === undefined) delete process.env.IKPK_PRIVATE_DOCUMENTS_ROOT;
+    else process.env.IKPK_PRIVATE_DOCUMENTS_ROOT = oldPrivate;
+  }
 });

@@ -658,7 +658,11 @@
       },
       {
         "path": "scripts/audit-data-migration.mjs",
-        "sha256": "7e70141c2e2e158a383f38ac598738fa3c57029ef1465670f0c3add91d7d9db8"
+        "sha256": "44ba9542488bba9af416cbc5f3c3e9c2736cc85727735064ef08e7bbaab4d631"
+      },
+      {
+        "path": "scripts/audit-strapi-565-core-store.mjs",
+        "sha256": "38f8f07fe170e341a9063d979f33e43f2fda484c4f33aef4c742588b154854da"
       },
       {
         "path": "scripts/audit-documents-migration.mjs",
@@ -690,7 +694,7 @@
       },
       {
         "path": "scripts/audit-schema-snapshot.mjs",
-        "sha256": "636b118a218fea628ef907b11e84c0b28b32a8f1c36da0f7832182edb1681da8"
+        "sha256": "1da4233d50c209c5ec5b3137351eb67755d21b8e0bb9e8c165a2a0640419445a"
       },
       {
         "path": "scripts/audit-seminar-migration-composition.mjs",
@@ -742,7 +746,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "61b3cb734e172bb357f5b8ba8ae834ff4d72ebb6e2e0bde51c1c01f497a16e33"
+        "sha256": "8a964d352f73cdd9b7b94b87de623e486d57d53ae7deaaa9924831846293f7e6"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",

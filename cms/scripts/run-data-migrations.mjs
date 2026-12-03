@@ -533,6 +533,10 @@ function resolvePlan(artifactDir, { fingerprint = true } = {}) {
     const digest = hash(readFileSync(fullPath));
     if (digest !== file.sha256) fail(`integrity file SHA-256 mismatch for ${file.path}: expected ${file.sha256}, found ${digest}`);
   }
+  const strapiAudit = 'scripts/audit-strapi-565-core-store.mjs';
+  if (existsSync(join(root, strapiAudit)) && !integrityPaths.has(strapiAudit)) {
+    fail('packaged Strapi upgrade auditor lacks its required plan integrity entry');
+  }
   const programSchema = 'src/api/course-group/content-types/course-group/schema.json';
   if (existsSync(join(root, programSchema)) && !integrityPaths.has(programSchema)) {
     fail('packaged course-group schema lacks its required plan integrity entry');

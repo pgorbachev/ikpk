@@ -1,0 +1,1510 @@
+{
+  "source": {
+    "tables": [
+      {
+        "name": "strapi_releases",
+        "indexes": [
+          {
+            "name": "strapi_releases_documents_idx",
+            "columns": [
+              "document_id",
+              "locale",
+              "published_at"
+            ]
+          },
+          {
+            "name": "strapi_releases_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          },
+          {
+            "name": "strapi_releases_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_releases_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          },
+          {
+            "name": "strapi_releases_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "released_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "scheduled_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "updated_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "published_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "updated_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_release_actions",
+        "indexes": [
+          {
+            "name": "strapi_release_actions_documents_idx",
+            "columns": [
+              "document_id",
+              "locale",
+              "published_at"
+            ]
+          },
+          {
+            "name": "strapi_release_actions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          },
+          {
+            "name": "strapi_release_actions_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_release_actions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          },
+          {
+            "name": "strapi_release_actions_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "content_type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "entry_document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "is_entry_valid",
+            "type": "boolean",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "updated_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "published_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "updated_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          }
+        ]
+      },
+      {
+        "name": "strapi_webhooks",
+        "indexes": [],
+        "foreignKeys": [],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "url",
+            "type": "text",
+            "args": [
+              "longtext"
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "headers",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "events",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_history_versions",
+        "indexes": [
+          {
+            "name": "strapi_history_versions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_history_versions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "content_type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "related_document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "data",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "schema",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          }
+        ]
+      },
+      {
+        "name": "strapi_ai_metadata_jobs",
+        "indexes": [],
+        "foreignKeys": [],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "completed_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      }
+    ]
+  },
+  "target": {
+    "tables": [
+      {
+        "name": "strapi_releases",
+        "indexes": [
+          {
+            "name": "strapi_releases_documents_idx",
+            "columns": [
+              "document_id",
+              "locale",
+              "published_at"
+            ]
+          },
+          {
+            "name": "strapi_releases_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          },
+          {
+            "name": "strapi_releases_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_releases_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          },
+          {
+            "name": "strapi_releases_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "released_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "scheduled_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "timezone",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "release_condition",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "total_published_entries",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "total_unpublished_entries",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "total_skipped_entries",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "failure_reason",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "updated_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "published_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "updated_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_release_actions",
+        "indexes": [
+          {
+            "name": "strapi_release_actions_documents_idx",
+            "columns": [
+              "document_id",
+              "locale",
+              "published_at"
+            ]
+          },
+          {
+            "name": "strapi_release_actions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          },
+          {
+            "name": "strapi_release_actions_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_release_actions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          },
+          {
+            "name": "strapi_release_actions_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "content_type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "entry_document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "is_entry_valid",
+            "type": "boolean",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "outcome",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "reason",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "updated_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "published_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "updated_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          }
+        ]
+      },
+      {
+        "name": "strapi_audit_logs",
+        "indexes": [
+          {
+            "name": "strapi_audit_logs_documents_idx",
+            "columns": [
+              "document_id",
+              "locale",
+              "published_at"
+            ]
+          },
+          {
+            "name": "strapi_audit_logs_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          },
+          {
+            "name": "strapi_audit_logs_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_audit_logs_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          },
+          {
+            "name": "strapi_audit_logs_updated_by_id_fk",
+            "columns": [
+              "updated_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "action",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "date",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "payload",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "updated_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "published_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "updated_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_webhooks",
+        "indexes": [],
+        "foreignKeys": [],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "url",
+            "type": "text",
+            "args": [
+              "longtext"
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "headers",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "events",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "content_type_events",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_history_versions",
+        "indexes": [
+          {
+            "name": "strapi_history_versions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ]
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_history_versions_created_by_id_fk",
+            "columns": [
+              "created_by_id"
+            ],
+            "referencedTable": "admin_users",
+            "referencedColumns": [
+              "id"
+            ],
+            "onDelete": "SET NULL"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "content_type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "related_document_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "locale",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "data",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "schema",
+            "type": "jsonb",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "source",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "author_type",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "author_model",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "author_id",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "created_by_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          }
+        ]
+      },
+      {
+        "name": "strapi_ai_metadata_jobs",
+        "indexes": [],
+        "foreignKeys": [],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "created_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "completed_at",
+            "type": "datetime",
+            "args": [
+              {
+                "useTz": false,
+                "precision": 6
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          },
+          {
+            "name": "heartbeat_at_ms",
+            "type": "bigInteger",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": false
+          }
+        ]
+      },
+      {
+        "name": "strapi_audit_logs_user_lnk",
+        "indexes": [
+          {
+            "name": "strapi_audit_logs_user_lnk_fk",
+            "columns": [
+              "audit_log_id"
+            ]
+          },
+          {
+            "name": "strapi_audit_logs_user_lnk_ifk",
+            "columns": [
+              "user_id"
+            ]
+          },
+          {
+            "name": "strapi_audit_logs_user_lnk_uq",
+            "columns": [
+              "audit_log_id",
+              "user_id"
+            ],
+            "type": "unique"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "name": "strapi_audit_logs_user_lnk_fk",
+            "columns": [
+              "audit_log_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ],
+            "referencedTable": "strapi_audit_logs",
+            "onDelete": "CASCADE"
+          },
+          {
+            "name": "strapi_audit_logs_user_lnk_ifk",
+            "columns": [
+              "user_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ],
+            "referencedTable": "admin_users",
+            "onDelete": "CASCADE"
+          }
+        ],
+        "columns": [
+          {
+            "name": "id",
+            "type": "increments",
+            "args": [
+              {
+                "primary": true,
+                "primaryKey": true
+              }
+            ],
+            "defaultTo": null,
+            "notNullable": true,
+            "unsigned": false
+          },
+          {
+            "name": "audit_log_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          },
+          {
+            "name": "user_id",
+            "type": "integer",
+            "args": [],
+            "defaultTo": null,
+            "notNullable": false,
+            "unsigned": true
+          }
+        ]
+      }
+    ]
+  }
+}

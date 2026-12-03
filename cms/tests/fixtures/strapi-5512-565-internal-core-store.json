@@ -1,0 +1,2042 @@
+{
+  "source": {
+    "plugin_content_manager_configuration_content_types::plugin::content-releases.release": {
+      "value": {
+        "settings": {
+          "bulkable": true,
+          "filterable": true,
+          "searchable": true,
+          "pageSize": 10,
+          "relationOpenMode": "modal",
+          "mainField": "name",
+          "defaultSortBy": "name",
+          "defaultSortOrder": "ASC"
+        },
+        "metadatas": {
+          "id": {
+            "edit": {},
+            "list": {
+              "label": "id",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "name": {
+            "edit": {
+              "label": "name",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "name",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "releasedAt": {
+            "edit": {
+              "label": "releasedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "releasedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "scheduledAt": {
+            "edit": {
+              "label": "scheduledAt",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "scheduledAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "timezone": {
+            "edit": {
+              "label": "timezone",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "timezone",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "status": {
+            "edit": {
+              "label": "status",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "status",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "actions": {
+            "edit": {
+              "label": "actions",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true,
+              "mainField": "contentType"
+            },
+            "list": {
+              "label": "actions",
+              "searchable": false,
+              "sortable": false
+            }
+          },
+          "createdAt": {
+            "edit": {
+              "label": "createdAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "createdAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedAt": {
+            "edit": {
+              "label": "updatedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "updatedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdBy": {
+            "edit": {
+              "label": "createdBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "createdBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedBy": {
+            "edit": {
+              "label": "updatedBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "updatedBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "documentId": {
+            "edit": {},
+            "list": {
+              "label": "documentId",
+              "searchable": true,
+              "sortable": true
+            }
+          }
+        },
+        "layouts": {
+          "list": [
+            "id",
+            "name",
+            "releasedAt",
+            "scheduledAt"
+          ],
+          "edit": [
+            [
+              {
+                "name": "name",
+                "size": 6
+              },
+              {
+                "name": "releasedAt",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "scheduledAt",
+                "size": 6
+              },
+              {
+                "name": "timezone",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "status",
+                "size": 6
+              },
+              {
+                "name": "actions",
+                "size": 6
+              }
+            ]
+          ]
+        },
+        "uid": "plugin::content-releases.release"
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "plugin_content_manager_configuration_content_types::plugin::content-releases.release-action": {
+      "value": {
+        "settings": {
+          "bulkable": true,
+          "filterable": true,
+          "searchable": true,
+          "pageSize": 10,
+          "relationOpenMode": "modal",
+          "mainField": "contentType",
+          "defaultSortBy": "contentType",
+          "defaultSortOrder": "ASC"
+        },
+        "metadatas": {
+          "id": {
+            "edit": {},
+            "list": {
+              "label": "id",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "type": {
+            "edit": {
+              "label": "type",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "type",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "contentType": {
+            "edit": {
+              "label": "contentType",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "contentType",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "entryDocumentId": {
+            "edit": {
+              "label": "entryDocumentId",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "entryDocumentId",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "release": {
+            "edit": {
+              "label": "release",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true,
+              "mainField": "name"
+            },
+            "list": {
+              "label": "release",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "isEntryValid": {
+            "edit": {
+              "label": "isEntryValid",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "isEntryValid",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdAt": {
+            "edit": {
+              "label": "createdAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "createdAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedAt": {
+            "edit": {
+              "label": "updatedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "updatedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdBy": {
+            "edit": {
+              "label": "createdBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "createdBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedBy": {
+            "edit": {
+              "label": "updatedBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "updatedBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "documentId": {
+            "edit": {},
+            "list": {
+              "label": "documentId",
+              "searchable": true,
+              "sortable": true
+            }
+          }
+        },
+        "layouts": {
+          "list": [
+            "id",
+            "type",
+            "contentType",
+            "entryDocumentId"
+          ],
+          "edit": [
+            [
+              {
+                "name": "type",
+                "size": 6
+              },
+              {
+                "name": "contentType",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "entryDocumentId",
+                "size": 6
+              },
+              {
+                "name": "release",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "isEntryValid",
+                "size": 4
+              }
+            ]
+          ]
+        },
+        "uid": "plugin::content-releases.release-action"
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "strapi_content_types_schema": {
+      "value": {
+        "plugin::content-releases.release": {
+          "collectionName": "strapi_releases",
+          "info": {
+            "singularName": "release",
+            "pluralName": "releases",
+            "displayName": "Release"
+          },
+          "options": {
+            "draftAndPublish": false
+          },
+          "pluginOptions": {
+            "content-manager": {
+              "visible": false
+            },
+            "content-type-builder": {
+              "visible": false
+            }
+          },
+          "attributes": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "releasedAt": {
+              "type": "datetime"
+            },
+            "scheduledAt": {
+              "type": "datetime"
+            },
+            "timezone": {
+              "type": "string"
+            },
+            "status": {
+              "type": "enumeration",
+              "enum": [
+                "ready",
+                "blocked",
+                "failed",
+                "done",
+                "empty"
+              ],
+              "required": true
+            },
+            "actions": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release-action",
+              "mappedBy": "release"
+            },
+            "createdAt": {
+              "type": "datetime"
+            },
+            "updatedAt": {
+              "type": "datetime"
+            },
+            "publishedAt": {
+              "type": "datetime",
+              "configurable": false,
+              "writable": true,
+              "visible": true
+            },
+            "createdBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "updatedBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "locale": {
+              "writable": true,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "type": "string"
+            },
+            "localizations": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release",
+              "writable": false,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "unstable_virtual": true,
+              "joinColumn": {
+                "name": "document_id",
+                "referencedColumn": "document_id",
+                "referencedTable": "strapi_releases"
+              }
+            }
+          },
+          "plugin": "content-releases",
+          "globalId": "ContentReleasesRelease",
+          "uid": "plugin::content-releases.release",
+          "modelType": "contentType",
+          "kind": "collectionType",
+          "__schema__": {
+            "collectionName": "strapi_releases",
+            "info": {
+              "singularName": "release",
+              "pluralName": "releases",
+              "displayName": "Release"
+            },
+            "options": {
+              "draftAndPublish": false
+            },
+            "pluginOptions": {
+              "content-manager": {
+                "visible": false
+              },
+              "content-type-builder": {
+                "visible": false
+              }
+            },
+            "attributes": {
+              "name": {
+                "type": "string",
+                "required": true
+              },
+              "releasedAt": {
+                "type": "datetime"
+              },
+              "scheduledAt": {
+                "type": "datetime"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "status": {
+                "type": "enumeration",
+                "enum": [
+                  "ready",
+                  "blocked",
+                  "failed",
+                  "done",
+                  "empty"
+                ],
+                "required": true
+              },
+              "actions": {
+                "type": "relation",
+                "relation": "oneToMany",
+                "target": "plugin::content-releases.release-action",
+                "mappedBy": "release"
+              }
+            },
+            "kind": "collectionType"
+          },
+          "modelName": "release"
+        },
+        "plugin::content-releases.release-action": {
+          "collectionName": "strapi_release_actions",
+          "info": {
+            "singularName": "release-action",
+            "pluralName": "release-actions",
+            "displayName": "Release Action"
+          },
+          "options": {
+            "draftAndPublish": false
+          },
+          "pluginOptions": {
+            "content-manager": {
+              "visible": false
+            },
+            "content-type-builder": {
+              "visible": false
+            }
+          },
+          "attributes": {
+            "type": {
+              "type": "enumeration",
+              "enum": [
+                "publish",
+                "unpublish"
+              ],
+              "required": true
+            },
+            "contentType": {
+              "type": "string",
+              "required": true
+            },
+            "entryDocumentId": {
+              "type": "string"
+            },
+            "locale": {
+              "writable": true,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "type": "string"
+            },
+            "release": {
+              "type": "relation",
+              "relation": "manyToOne",
+              "target": "plugin::content-releases.release",
+              "inversedBy": "actions"
+            },
+            "isEntryValid": {
+              "type": "boolean"
+            },
+            "createdAt": {
+              "type": "datetime"
+            },
+            "updatedAt": {
+              "type": "datetime"
+            },
+            "publishedAt": {
+              "type": "datetime",
+              "configurable": false,
+              "writable": true,
+              "visible": true
+            },
+            "createdBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "updatedBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "localizations": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release-action",
+              "writable": false,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "unstable_virtual": true,
+              "joinColumn": {
+                "name": "document_id",
+                "referencedColumn": "document_id",
+                "referencedTable": "strapi_release_actions"
+              }
+            }
+          },
+          "plugin": "content-releases",
+          "globalId": "ContentReleasesReleaseAction",
+          "uid": "plugin::content-releases.release-action",
+          "modelType": "contentType",
+          "kind": "collectionType",
+          "__schema__": {
+            "collectionName": "strapi_release_actions",
+            "info": {
+              "singularName": "release-action",
+              "pluralName": "release-actions",
+              "displayName": "Release Action"
+            },
+            "options": {
+              "draftAndPublish": false
+            },
+            "pluginOptions": {
+              "content-manager": {
+                "visible": false
+              },
+              "content-type-builder": {
+                "visible": false
+              }
+            },
+            "attributes": {
+              "type": {
+                "type": "enumeration",
+                "enum": [
+                  "publish",
+                  "unpublish"
+                ],
+                "required": true
+              },
+              "contentType": {
+                "type": "string",
+                "required": true
+              },
+              "entryDocumentId": {
+                "type": "string"
+              },
+              "locale": {
+                "type": "string"
+              },
+              "release": {
+                "type": "relation",
+                "relation": "manyToOne",
+                "target": "plugin::content-releases.release",
+                "inversedBy": "actions"
+              },
+              "isEntryValid": {
+                "type": "boolean"
+              }
+            },
+            "kind": "collectionType"
+          },
+          "modelName": "release-action"
+        }
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    }
+  },
+  "target": {
+    "core_persisted_tables": {
+      "value": [
+        {
+          "name": "strapi_audit_logs"
+        },
+        {
+          "name": "strapi_audit_logs_user_lnk"
+        }
+      ],
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "plugin_content_manager_configuration_content_types::admin::audit-log": {
+      "value": {
+        "settings": {
+          "bulkable": true,
+          "filterable": true,
+          "searchable": true,
+          "pageSize": 10,
+          "relationOpenMode": "modal",
+          "mainField": "action",
+          "defaultSortBy": "action",
+          "defaultSortOrder": "ASC"
+        },
+        "metadatas": {
+          "id": {
+            "edit": {},
+            "list": {
+              "label": "id",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "action": {
+            "edit": {
+              "label": "action",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "action",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "date": {
+            "edit": {
+              "label": "date",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "date",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "user": {
+            "edit": {
+              "label": "user",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "user",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "payload": {
+            "edit": {
+              "label": "payload",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "payload",
+              "searchable": false,
+              "sortable": false
+            }
+          },
+          "createdAt": {
+            "edit": {
+              "label": "createdAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "createdAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedAt": {
+            "edit": {
+              "label": "updatedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "updatedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdBy": {
+            "edit": {
+              "label": "createdBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "createdBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedBy": {
+            "edit": {
+              "label": "updatedBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "updatedBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "documentId": {
+            "edit": {},
+            "list": {
+              "label": "documentId",
+              "searchable": true,
+              "sortable": true
+            }
+          }
+        },
+        "layouts": {
+          "list": [
+            "id",
+            "action",
+            "date",
+            "user"
+          ],
+          "edit": [
+            [
+              {
+                "name": "action",
+                "size": 6
+              },
+              {
+                "name": "date",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "user",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "payload",
+                "size": 12
+              }
+            ]
+          ]
+        },
+        "uid": "admin::audit-log"
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "plugin_content_manager_configuration_content_types::plugin::content-releases.release": {
+      "value": {
+        "settings": {
+          "bulkable": true,
+          "filterable": true,
+          "searchable": true,
+          "pageSize": 10,
+          "relationOpenMode": "modal",
+          "mainField": "name",
+          "defaultSortBy": "name",
+          "defaultSortOrder": "ASC"
+        },
+        "metadatas": {
+          "id": {
+            "edit": {},
+            "list": {
+              "label": "id",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "name": {
+            "edit": {
+              "label": "name",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "name",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "releasedAt": {
+            "edit": {
+              "label": "releasedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "releasedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "scheduledAt": {
+            "edit": {
+              "label": "scheduledAt",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "scheduledAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "timezone": {
+            "edit": {
+              "label": "timezone",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "timezone",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "status": {
+            "edit": {
+              "label": "status",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "status",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "releaseCondition": {
+            "edit": {
+              "label": "releaseCondition",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "releaseCondition",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "totalPublishedEntries": {
+            "edit": {
+              "label": "totalPublishedEntries",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "totalPublishedEntries",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "totalUnpublishedEntries": {
+            "edit": {
+              "label": "totalUnpublishedEntries",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "totalUnpublishedEntries",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "totalSkippedEntries": {
+            "edit": {
+              "label": "totalSkippedEntries",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "totalSkippedEntries",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "failureReason": {
+            "edit": {
+              "label": "failureReason",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "failureReason",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "actions": {
+            "edit": {
+              "label": "actions",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true,
+              "mainField": "contentType"
+            },
+            "list": {
+              "label": "actions",
+              "searchable": false,
+              "sortable": false
+            }
+          },
+          "createdAt": {
+            "edit": {
+              "label": "createdAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "createdAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedAt": {
+            "edit": {
+              "label": "updatedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "updatedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdBy": {
+            "edit": {
+              "label": "createdBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "createdBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedBy": {
+            "edit": {
+              "label": "updatedBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "updatedBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "documentId": {
+            "edit": {},
+            "list": {
+              "label": "documentId",
+              "searchable": true,
+              "sortable": true
+            }
+          }
+        },
+        "layouts": {
+          "list": [
+            "id",
+            "name",
+            "releasedAt",
+            "scheduledAt"
+          ],
+          "edit": [
+            [
+              {
+                "name": "name",
+                "size": 6
+              },
+              {
+                "name": "releasedAt",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "scheduledAt",
+                "size": 6
+              },
+              {
+                "name": "timezone",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "status",
+                "size": 6
+              },
+              {
+                "name": "actions",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "releaseCondition",
+                "size": 6
+              },
+              {
+                "name": "totalPublishedEntries",
+                "size": 4
+              }
+            ],
+            [
+              {
+                "name": "totalUnpublishedEntries",
+                "size": 4
+              },
+              {
+                "name": "totalSkippedEntries",
+                "size": 4
+              }
+            ],
+            [
+              {
+                "name": "failureReason",
+                "size": 6
+              }
+            ]
+          ]
+        },
+        "uid": "plugin::content-releases.release"
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "plugin_content_manager_configuration_content_types::plugin::content-releases.release-action": {
+      "value": {
+        "settings": {
+          "bulkable": true,
+          "filterable": true,
+          "searchable": true,
+          "pageSize": 10,
+          "relationOpenMode": "modal",
+          "mainField": "contentType",
+          "defaultSortBy": "contentType",
+          "defaultSortOrder": "ASC"
+        },
+        "metadatas": {
+          "id": {
+            "edit": {},
+            "list": {
+              "label": "id",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "type": {
+            "edit": {
+              "label": "type",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "type",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "contentType": {
+            "edit": {
+              "label": "contentType",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "contentType",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "entryDocumentId": {
+            "edit": {
+              "label": "entryDocumentId",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "entryDocumentId",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "release": {
+            "edit": {
+              "label": "release",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true,
+              "mainField": "name"
+            },
+            "list": {
+              "label": "release",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "isEntryValid": {
+            "edit": {
+              "label": "isEntryValid",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "isEntryValid",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "outcome": {
+            "edit": {
+              "label": "outcome",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "outcome",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "reason": {
+            "edit": {
+              "label": "reason",
+              "description": "",
+              "placeholder": "",
+              "visible": true,
+              "editable": true
+            },
+            "list": {
+              "label": "reason",
+              "searchable": false,
+              "sortable": false
+            }
+          },
+          "createdAt": {
+            "edit": {
+              "label": "createdAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "createdAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedAt": {
+            "edit": {
+              "label": "updatedAt",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true
+            },
+            "list": {
+              "label": "updatedAt",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "createdBy": {
+            "edit": {
+              "label": "createdBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "createdBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "updatedBy": {
+            "edit": {
+              "label": "updatedBy",
+              "description": "",
+              "placeholder": "",
+              "visible": false,
+              "editable": true,
+              "mainField": "firstname"
+            },
+            "list": {
+              "label": "updatedBy",
+              "searchable": true,
+              "sortable": true
+            }
+          },
+          "documentId": {
+            "edit": {},
+            "list": {
+              "label": "documentId",
+              "searchable": true,
+              "sortable": true
+            }
+          }
+        },
+        "layouts": {
+          "list": [
+            "id",
+            "type",
+            "contentType",
+            "entryDocumentId"
+          ],
+          "edit": [
+            [
+              {
+                "name": "type",
+                "size": 6
+              },
+              {
+                "name": "contentType",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "entryDocumentId",
+                "size": 6
+              },
+              {
+                "name": "release",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "isEntryValid",
+                "size": 4
+              },
+              {
+                "name": "outcome",
+                "size": 6
+              }
+            ],
+            [
+              {
+                "name": "reason",
+                "size": 12
+              }
+            ]
+          ]
+        },
+        "uid": "plugin::content-releases.release-action"
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    },
+    "strapi_content_types_schema": {
+      "value": {
+        "plugin::content-releases.release": {
+          "collectionName": "strapi_releases",
+          "info": {
+            "singularName": "release",
+            "pluralName": "releases",
+            "displayName": "Release"
+          },
+          "options": {
+            "draftAndPublish": false
+          },
+          "pluginOptions": {
+            "content-manager": {
+              "visible": false
+            },
+            "content-type-builder": {
+              "visible": false
+            }
+          },
+          "attributes": {
+            "name": {
+              "type": "string",
+              "required": true
+            },
+            "releasedAt": {
+              "type": "datetime"
+            },
+            "scheduledAt": {
+              "type": "datetime"
+            },
+            "timezone": {
+              "type": "string"
+            },
+            "status": {
+              "type": "enumeration",
+              "enum": [
+                "ready",
+                "blocked",
+                "failed",
+                "done",
+                "partial",
+                "empty"
+              ],
+              "required": true
+            },
+            "releaseCondition": {
+              "type": "enumeration",
+              "enum": [
+                "all_or_nothing",
+                "allow_partial"
+              ],
+              "default": "all_or_nothing",
+              "required": true
+            },
+            "totalPublishedEntries": {
+              "type": "integer"
+            },
+            "totalUnpublishedEntries": {
+              "type": "integer"
+            },
+            "totalSkippedEntries": {
+              "type": "integer"
+            },
+            "failureReason": {
+              "type": "enumeration",
+              "enum": [
+                "missed_schedule",
+                "failed_before_upgrade"
+              ]
+            },
+            "actions": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release-action",
+              "mappedBy": "release"
+            },
+            "createdAt": {
+              "type": "datetime"
+            },
+            "updatedAt": {
+              "type": "datetime"
+            },
+            "publishedAt": {
+              "type": "datetime",
+              "configurable": false,
+              "writable": true,
+              "visible": true
+            },
+            "createdBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "updatedBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "locale": {
+              "writable": true,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "type": "string"
+            },
+            "localizations": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release",
+              "writable": false,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "unstable_virtual": true,
+              "joinColumn": {
+                "name": "document_id",
+                "referencedColumn": "document_id",
+                "referencedTable": "strapi_releases"
+              }
+            }
+          },
+          "plugin": "content-releases",
+          "globalId": "ContentReleasesRelease",
+          "uid": "plugin::content-releases.release",
+          "modelType": "contentType",
+          "kind": "collectionType",
+          "__schema__": {
+            "collectionName": "strapi_releases",
+            "info": {
+              "singularName": "release",
+              "pluralName": "releases",
+              "displayName": "Release"
+            },
+            "options": {
+              "draftAndPublish": false
+            },
+            "pluginOptions": {
+              "content-manager": {
+                "visible": false
+              },
+              "content-type-builder": {
+                "visible": false
+              }
+            },
+            "attributes": {
+              "name": {
+                "type": "string",
+                "required": true
+              },
+              "releasedAt": {
+                "type": "datetime"
+              },
+              "scheduledAt": {
+                "type": "datetime"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "status": {
+                "type": "enumeration",
+                "enum": [
+                  "ready",
+                  "blocked",
+                  "failed",
+                  "done",
+                  "partial",
+                  "empty"
+                ],
+                "required": true
+              },
+              "releaseCondition": {
+                "type": "enumeration",
+                "enum": [
+                  "all_or_nothing",
+                  "allow_partial"
+                ],
+                "default": "all_or_nothing",
+                "required": true
+              },
+              "totalPublishedEntries": {
+                "type": "integer"
+              },
+              "totalUnpublishedEntries": {
+                "type": "integer"
+              },
+              "totalSkippedEntries": {
+                "type": "integer"
+              },
+              "failureReason": {
+                "type": "enumeration",
+                "enum": [
+                  "missed_schedule",
+                  "failed_before_upgrade"
+                ]
+              },
+              "actions": {
+                "type": "relation",
+                "relation": "oneToMany",
+                "target": "plugin::content-releases.release-action",
+                "mappedBy": "release"
+              }
+            },
+            "kind": "collectionType"
+          },
+          "modelName": "release"
+        },
+        "plugin::content-releases.release-action": {
+          "collectionName": "strapi_release_actions",
+          "info": {
+            "singularName": "release-action",
+            "pluralName": "release-actions",
+            "displayName": "Release Action"
+          },
+          "options": {
+            "draftAndPublish": false
+          },
+          "pluginOptions": {
+            "content-manager": {
+              "visible": false
+            },
+            "content-type-builder": {
+              "visible": false
+            }
+          },
+          "attributes": {
+            "type": {
+              "type": "enumeration",
+              "enum": [
+                "publish",
+                "unpublish"
+              ],
+              "required": true
+            },
+            "contentType": {
+              "type": "string",
+              "required": true
+            },
+            "entryDocumentId": {
+              "type": "string"
+            },
+            "locale": {
+              "writable": true,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "type": "string"
+            },
+            "release": {
+              "type": "relation",
+              "relation": "manyToOne",
+              "target": "plugin::content-releases.release",
+              "inversedBy": "actions"
+            },
+            "isEntryValid": {
+              "type": "boolean"
+            },
+            "outcome": {
+              "type": "enumeration",
+              "enum": [
+                "published",
+                "unpublished",
+                "skipped_invalid",
+                "skipped_not_approved",
+                "skipped_error",
+                "skipped_held",
+                "skipped_missed"
+              ]
+            },
+            "reason": {
+              "type": "json"
+            },
+            "createdAt": {
+              "type": "datetime"
+            },
+            "updatedAt": {
+              "type": "datetime"
+            },
+            "publishedAt": {
+              "type": "datetime",
+              "configurable": false,
+              "writable": true,
+              "visible": true
+            },
+            "createdBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "updatedBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "localizations": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "plugin::content-releases.release-action",
+              "writable": false,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "unstable_virtual": true,
+              "joinColumn": {
+                "name": "document_id",
+                "referencedColumn": "document_id",
+                "referencedTable": "strapi_release_actions"
+              }
+            }
+          },
+          "plugin": "content-releases",
+          "globalId": "ContentReleasesReleaseAction",
+          "uid": "plugin::content-releases.release-action",
+          "modelType": "contentType",
+          "kind": "collectionType",
+          "__schema__": {
+            "collectionName": "strapi_release_actions",
+            "info": {
+              "singularName": "release-action",
+              "pluralName": "release-actions",
+              "displayName": "Release Action"
+            },
+            "options": {
+              "draftAndPublish": false
+            },
+            "pluginOptions": {
+              "content-manager": {
+                "visible": false
+              },
+              "content-type-builder": {
+                "visible": false
+              }
+            },
+            "attributes": {
+              "type": {
+                "type": "enumeration",
+                "enum": [
+                  "publish",
+                  "unpublish"
+                ],
+                "required": true
+              },
+              "contentType": {
+                "type": "string",
+                "required": true
+              },
+              "entryDocumentId": {
+                "type": "string"
+              },
+              "locale": {
+                "type": "string"
+              },
+              "release": {
+                "type": "relation",
+                "relation": "manyToOne",
+                "target": "plugin::content-releases.release",
+                "inversedBy": "actions"
+              },
+              "isEntryValid": {
+                "type": "boolean"
+              },
+              "outcome": {
+                "type": "enumeration",
+                "enum": [
+                  "published",
+                  "unpublished",
+                  "skipped_invalid",
+                  "skipped_not_approved",
+                  "skipped_error",
+                  "skipped_held",
+                  "skipped_missed"
+                ]
+              },
+              "reason": {
+                "type": "json"
+              }
+            },
+            "kind": "collectionType"
+          },
+          "modelName": "release-action"
+        },
+        "admin::audit-log": {
+          "kind": "collectionType",
+          "collectionName": "strapi_audit_logs",
+          "info": {
+            "singularName": "audit-log",
+            "pluralName": "audit-logs",
+            "displayName": "Audit Log"
+          },
+          "options": {
+            "timestamps": false,
+            "draftAndPublish": false
+          },
+          "pluginOptions": {
+            "content-manager": {
+              "visible": false
+            },
+            "content-type-builder": {
+              "visible": false
+            }
+          },
+          "attributes": {
+            "action": {
+              "type": "string",
+              "required": true
+            },
+            "date": {
+              "type": "datetime",
+              "required": true
+            },
+            "user": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user"
+            },
+            "payload": {
+              "type": "json"
+            },
+            "createdAt": {
+              "type": "datetime"
+            },
+            "updatedAt": {
+              "type": "datetime"
+            },
+            "publishedAt": {
+              "type": "datetime",
+              "configurable": false,
+              "writable": true,
+              "visible": true
+            },
+            "createdBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "updatedBy": {
+              "type": "relation",
+              "relation": "oneToOne",
+              "target": "admin::user",
+              "configurable": false,
+              "writable": false,
+              "visible": false,
+              "useJoinTable": false,
+              "private": true
+            },
+            "locale": {
+              "writable": true,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "type": "string"
+            },
+            "localizations": {
+              "type": "relation",
+              "relation": "oneToMany",
+              "target": "admin::audit-log",
+              "writable": false,
+              "private": true,
+              "configurable": false,
+              "visible": false,
+              "unstable_virtual": true,
+              "joinColumn": {
+                "name": "document_id",
+                "referencedColumn": "document_id",
+                "referencedTable": "strapi_audit_logs"
+              }
+            }
+          },
+          "plugin": "admin",
+          "globalId": "AdminAuditLog",
+          "uid": "admin::audit-log",
+          "modelType": "contentType",
+          "__schema__": {
+            "collectionName": "strapi_audit_logs",
+            "info": {
+              "singularName": "audit-log",
+              "pluralName": "audit-logs",
+              "displayName": "Audit Log"
+            },
+            "options": {
+              "timestamps": false
+            },
+            "pluginOptions": {
+              "content-manager": {
+                "visible": false
+              },
+              "content-type-builder": {
+                "visible": false
+              }
+            },
+            "attributes": {
+              "action": {
+                "type": "string",
+                "required": true
+              },
+              "date": {
+                "type": "datetime",
+                "required": true
+              },
+              "user": {
+                "type": "relation",
+                "relation": "oneToOne",
+                "target": "admin::user"
+              },
+              "payload": {
+                "type": "json"
+              }
+            },
+            "kind": "collectionType"
+          },
+          "modelName": "audit-log"
+        }
+      },
+      "environment": null,
+      "tag": null,
+      "type": "object"
+    }
+  }
+}

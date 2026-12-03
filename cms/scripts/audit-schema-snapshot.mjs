@@ -51,6 +51,21 @@ const ALLOWED = new Map([
   }],
 ]);
 
+// Only a version-bound caller may populate expectedColumns for these 5.65 fields.
+for (const [table, columns] of Object.entries({
+  strapi_ai_metadata_jobs: { heartbeat_at_ms: ['bigInteger', /^bigint$/i] },
+  strapi_history_versions: Object.fromEntries(['source', 'author_type', 'author_model', 'author_id'].map(name => [name, ['string', /^varchar\s*\(\s*255\s*\)$/i]])),
+  strapi_release_actions: { outcome: ['string', /^varchar\s*\(\s*255\s*\)$/i], reason: ['jsonb', /^json$/i] },
+  strapi_releases: { release_condition: ['string', /^varchar\s*\(\s*255\s*\)$/i], total_published_entries: ['integer', /^integer$/i], total_unpublished_entries: ['integer', /^integer$/i], total_skipped_entries: ['integer', /^integer$/i], failure_reason: ['string', /^varchar\s*\(\s*255\s*\)$/i] },
+  strapi_webhooks: { content_type_events: ['jsonb', /^json$/i] },
+})) for (const [name, [type, sqlType]] of Object.entries(columns)) ALLOWED.set(`${table}.${name}`, {
+  table, name, sqlType, expected: { name, type, args: [], defaultTo: null, notNullable: false, unsigned: false },
+});
+const STRAPI_565_TABLE_SNAPSHOT_HASHES = new Map([
+  ['strapi_audit_logs', 'b366a41daa79299713313460c0a996eae18b15dd766e1926c64a845b93557941'], // gitleaks:allow - public schema checksum, not a credential
+  ['strapi_audit_logs_user_lnk', 'ff7252a9f6f23f72f23d35caa4fc822aa20e01e8135786d2f0b21f939a6e4c1b'], // gitleaks:allow - public schema checksum, not a credential
+]);
+
 const json = (value) => JSON.stringify(value);
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const fail = (message) => { throw new Error(`schema snapshot ${message}`); };
@@ -148,6 +163,12 @@ export function validateSchemaSnapshot({ sourceRows, candidateRows, actualColumn
     fail('table set changed');
   }
 
+  for (const name of expectedAddedTables) {
+    if (STRAPI_565_TABLE_SNAPSHOT_HASHES.has(name)
+        && sha256(json(candidateTables.get(name))) !== STRAPI_565_TABLE_SNAPSHOT_HASHES.get(name)) {
+      fail(`added table ${name} snapshot differs from the approved version`);
+    }
+  }
   const additions = [];
   for (const [tableName, candidateTable] of candidateTables) {
     const sourceTable = sourceTables.get(tableName);

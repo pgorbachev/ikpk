@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { validateSchemaSnapshot } from './audit-schema-snapshot.mjs';
+import { normalizeStrapi565CoreStore, isStrapi565AddedCoreStoreValue } from './audit-strapi-565-core-store.mjs';
 import { organizationContentSeedFingerprint } from './organization-content-seed-writer.mjs';
 import {
   OCCURRENCE_COLUMNS, OCCURRENCE_FIELDS, addOccurrenceFormFields, inspectOccurrenceSource, isOccurrenceTimeStep, matchesOccurrenceResult,
@@ -17,6 +18,27 @@ function readOrganizationModelSchema(model) {
   const source = new URL(`../${path}`, import.meta.url);
   return JSON.parse(readFileSync(existsSync(compiled) ? compiled : source, 'utf8'));
 }
+// These additive framework changes are accepted only for the exact audited
+// 5.51.2 -> 5.65.0 transition. User and editor data remain under normal audit.
+const STRAPI_565_COLUMNS = {
+  strapi_ai_metadata_jobs: { heartbeat_at_ms: ['bigint', 'bigInteger'] },
+  strapi_history_versions: Object.fromEntries(['source', 'author_type', 'author_model', 'author_id'].map(name => [name, ['varchar(255)', 'string']])),
+  strapi_release_actions: { outcome: ['varchar(255)', 'string'], reason: ['json', 'jsonb'] },
+  strapi_releases: { release_condition: ['varchar(255)', 'string'], total_published_entries: ['INTEGER', 'integer'], total_unpublished_entries: ['INTEGER', 'integer'], total_skipped_entries: ['INTEGER', 'integer'], failure_reason: ['varchar(255)', 'string'] },
+  strapi_webhooks: { content_type_events: ['json', 'jsonb'] },
+};
+const STRAPI_565_TABLE_DDL_HASHES = new Map([
+  ['strapi_audit_logs', '66a046b1ce973cb454ff1a9dc08ae03f5eccf83d514ea61d5d2ec8f43522f5fa'], // gitleaks:allow - public schema checksum, not a credential
+  ['strapi_audit_logs_user_lnk', '0005b751c3d68fbacc133ed6a7ca3c01e54c9898184684904d6561498552b812'], // gitleaks:allow - public schema checksum, not a credential
+]);
+const STRAPI_565_FIELDS = new Map([
+  ['strapi-super-admin\0plugin::content-manager.explorer.read\0plugin::content-releases.release', ['releaseCondition', 'totalPublishedEntries', 'totalUnpublishedEntries', 'totalSkippedEntries', 'failureReason']],
+  ['strapi-super-admin\0plugin::content-manager.explorer.read\0plugin::content-releases.release-action', ['outcome', 'reason']],
+]);
+const STRAPI_565_NEW_GRANTS = new Map([
+  ['strapi-super-admin\0plugin::content-manager.explorer.read\0admin::audit-log', ['action', 'date', 'user', 'payload'].sort()],
+  ['strapi-super-admin\0admin::debug-dump.read\0null', null],
+]);
 const HASH = /^[a-f0-9]{64}$/;
 const RUNNER_TABLES = new Set(['ikpk_migration_lineage', 'ikpk_migration_operations', 'ikpk_data_migration_history']);
 const OPTIONAL_INHERITED_DATA_STEPS = new Set(['organization-content-seed-v1', 'book-seller-normalize-v1']);
@@ -1385,12 +1407,16 @@ export function readOrganizationDocumentGrant(permission) {
   return json(permission.fields) === json([...fields].sort()) ? identity : null;
 }
 
-function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false, occurrenceTransition = false, organizationSeedTransition = false } = {}) {
+function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { seoOrderFallback = false, seoTransition = false, studentFormColumnAdded = false, occurrenceTransition = false, organizationSeedTransition = false, strapiUpgrade565 = false } = {}) {
   const source = permissionGraph(sourceDb, differences, 'source');
   const candidate = permissionGraph(candidateDb, differences, 'candidate');
-  if (!source || !candidate) return;
+  if (!source || !candidate) {
+    if (strapiUpgrade565) differences.push({ table: 'admin_permissions', kind: 'strapi-upgrade-permissions-missing' });
+    return;
+  }
   const allowedRecreatedFields = new Map(PERMISSION_FIELD_ADDITIONS);
   const allowedInPlaceFields = new Map(IN_PLACE_PERMISSION_FIELD_ADDITIONS);
+  if (strapiUpgrade565) for (const [identity, fields] of STRAPI_565_FIELDS) allowedRecreatedFields.set(identity, fields);
   if (studentFormColumnAdded) for (const [identity, fields] of STUDENT_FORM_PERMISSION_FIELD_ADDITIONS) {
     allowedRecreatedFields.set(identity, [...new Set([...(allowedRecreatedFields.get(identity) ?? []), ...fields])]);
   }
@@ -1433,8 +1459,15 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     ? [...editorCardGrants].filter(([identity]) => !priorCardGrants.has(identity))
     : []);
   const newOrganizationGrants = new Map(organizationSeedTransition ? [...ORGANIZATION_DOCUMENT_GRANTS] : []);
+  const newFrameworkGrants = new Map(strapiUpgrade565 ? [...STRAPI_565_NEW_GRANTS] : []);
+  if (strapiUpgrade565) for (const [identity, additions] of STRAPI_565_FIELDS) {
+    const permission = [...source.values()].find(item => permissionIdentity(item) === identity);
+    if (!permission || !Array.isArray(permission.fields)
+        || additions.some(field => permission.fields.includes(field)))
+      differences.push({ table: 'admin_permissions', kind: 'strapi-upgrade-source-grant-missing' });
+  }
   const replacedCardIds = new Set();
-  if (candidate.size !== source.size + newCardGrants.size + newOrganizationGrants.size) {
+  if (candidate.size !== source.size + newCardGrants.size + newOrganizationGrants.size + newFrameworkGrants.size) {
     differences.push({ table: 'admin_permissions', kind: 'logical-permission-count-mismatch' });
   }
   const recreated = [];
@@ -1472,6 +1505,21 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
   for (const [key, permission] of candidate) if (!source.has(key)) {
     const identity = readEditorCardGrant(permission);
     const organizationIdentity = readOrganizationDocumentGrant(permission);
+    const frameworkIdentity = permissionIdentity(permission);
+    if (newFrameworkGrants.has(frameworkIdentity)
+        && (permission.action !== 'admin::debug-dump.read' || permission.subject === null)
+        && json(permission.fields) === json(newFrameworkGrants.get(frameworkIdentity))
+        && json(permission.properties) === '{}' && json(permission.conditions) === '[]'
+        && permission.metadata.action_parameters === '{}'
+        && Object.entries(permission.metadata).every(([key, value]) => key === 'action_parameters'
+          || (['created_by_id', 'updated_by_id', 'locale'].includes(key) && value === null))
+        && json(permission.linkMetadata) === '{}') {
+      newFrameworkGrants.delete(frameworkIdentity);
+      addedCards += 1;
+      recreated.push({ role: permission.role, id: permission.id, documentId: permission.documentId,
+        ordinal: permission.permissionOrd, linkId: permission.linkId, timestamps: permission.timestamps });
+      continue;
+    }
     if (organizationIdentity && newOrganizationGrants.has(organizationIdentity)) {
       newOrganizationGrants.delete(organizationIdentity);
       addedCards += 1;
@@ -1494,7 +1542,7 @@ function comparePermissionGraphs(sourceDb, candidateDb, receipt, differences, { 
     const identity = readEditorCardGrant(permission);
     return identity ? [identity] : [];
   })) : new Set();
-  if (newCardGrants.size || newOrganizationGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
+  if (newCardGrants.size || newOrganizationGrants.size || newFrameworkGrants.size || recreated.length !== pendingFieldAdditions(allowedRecreatedFields, sourceValues, cardIdentities, seoTransition).length + replacedCardIds.size + addedCards
     || inPlace.length !== pendingFieldAdditions(allowedInPlaceFields, sourceValues, new Set(), seoTransition).length) {
     differences.push({ table: 'admin_permissions', kind: 'recreated-permission-count-mismatch' });
   }
@@ -2012,7 +2060,7 @@ function organizationContentTypesSchemaMatches(sourceValue, candidateValue, prog
   }
   return canonicalJson(expected) === canonicalJson(candidate);
 }
-function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false, occurrenceTransition = false, organizationSeedTransition = false } = {}) {
+function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSchema, { seoTransition = false, occurrenceTransition = false, organizationSeedTransition = false, strapiUpgrade565 = false } = {}) {
   let programSchemaNormalized = false;
   const sourceHasTable = tableNames(sourceDb).includes(CORE_STORE_TABLE);
   const candidateHasTable = tableNames(candidateDb).includes(CORE_STORE_TABLE);
@@ -2020,7 +2068,10 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
     differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-table-presence-mismatch' });
     return;
   }
-  if (!sourceHasTable) return false;
+  if (!sourceHasTable) {
+    if (strapiUpgrade565) differences.push({ table: CORE_STORE_TABLE, kind: 'strapi-upgrade-core-store-missing' });
+    return false;
+  }
   const rows = (db) => db.prepare(`SELECT * FROM ${quote(CORE_STORE_TABLE)} ORDER BY key`).all();
   const sourceRows = rows(sourceDb); const candidateRows = rows(candidateDb);
   const toMap = (items, side) => {
@@ -2037,10 +2088,29 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
   };
   const before = toMap(sourceRows, 'source'); const after = toMap(candidateRows, 'candidate');
   const organizationAdditions = new Set(organizationSeedTransition ? [...ORGANIZATION_CORE_CONFIGS.keys()].map((key) => json([key, null, null])) : []);
+  const frameworkAdditions = new Set(strapiUpgrade565 ? [
+    'core_persisted_tables', 'plugin_content_manager_configuration_content_types::admin::audit-log',
+  ].map(key => json([key, null, null])) : []);
+  if (strapiUpgrade565) for (const key of ['strapi_content_types_schema',
+    'plugin_content_manager_configuration_content_types::plugin::content-releases.release',
+    'plugin_content_manager_configuration_content_types::plugin::content-releases.release-action']) {
+    const identity = json([key, null, null]);
+    if (!before.has(identity) || !after.has(identity))
+      differences.push({ table: CORE_STORE_TABLE, kind: 'strapi-upgrade-core-store-missing', keySha256: sha(Buffer.from(key)) });
+  }
   const missingOrExtra = [...before.keys()].some((key) => !after.has(key))
-    || [...after.keys()].some((key) => !before.has(key) && !organizationAdditions.has(key));
-  if (missingOrExtra || after.size !== before.size + organizationAdditions.size) {
+    || [...after.keys()].some((key) => !before.has(key) && !organizationAdditions.has(key) && !frameworkAdditions.has(key));
+  if (missingOrExtra || after.size !== before.size + organizationAdditions.size + frameworkAdditions.size) {
     differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-key-set-mismatch' });
+  }
+  const oldIds = new Set(sourceRows.map(row => String(row.id)));
+  for (const identity of frameworkAdditions) {
+    const row = after.get(identity);
+    if (!row || row.type !== 'object' || row.environment !== null || row.tag !== null
+        || typeof row.id !== 'bigint' || row.id <= 0n || oldIds.has(String(row.id))
+        || sourceRows.some(old => typeof old.id !== 'bigint' || row.id <= old.id)
+        || !isStrapi565AddedCoreStoreValue(row.key, row.value))
+      differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(row?.key ?? 'strapi-config')) });
   }
   for (const identity of organizationAdditions) {
     const row = after.get(identity);
@@ -2058,6 +2128,13 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
       differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-row-metadata-changed', keySha256: sha(Buffer.from(key)) });
     }
     const occurrenceKey = occurrenceTransition && ['strapi_content_types_schema', 'plugin_content_manager_configuration_content_types::api::schedule-entry.schedule-entry'].includes(key);
+    const frameworkKey = strapiUpgrade565 && ['strapi_content_types_schema',
+      'plugin_content_manager_configuration_content_types::plugin::content-releases.release',
+      'plugin_content_manager_configuration_content_types::plugin::content-releases.release-action'].includes(key);
+    if (sourceRow.value === candidateRow.value && frameworkKey) {
+      differences.push({ table: CORE_STORE_TABLE, kind: 'strapi-upgrade-core-store-unchanged', keySha256: sha(Buffer.from(key)) });
+      continue;
+    }
     if (sourceRow.value === candidateRow.value && !occurrenceKey) {
       if (key === SEO_COMPONENT_CONFIG_KEY && seoTransition) {
         const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition, organizationSeedTransition);
@@ -2067,6 +2144,18 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
           differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(key)) });
         }
       }
+      continue;
+    }
+    const normalized565 = strapiUpgrade565 ? normalizeStrapi565CoreStore(key, sourceRow.value, candidateRow.value) : null;
+    if (frameworkKey && !normalized565) {
+      differences.push({ table: CORE_STORE_TABLE, kind: 'strapi-upgrade-core-store-invalid', keySha256: sha(Buffer.from(key)) });
+      continue;
+    }
+    if (strapiUpgrade565 && key.startsWith('plugin_content_manager_configuration_content_types::plugin::content-releases.')) {
+      let beforeValue, normalizedValue;
+      try { beforeValue = JSON.parse(sourceRow.value); normalizedValue = JSON.parse(normalized565); } catch { /* fail closed */ }
+      if (!normalized565 || canonicalJson(beforeValue) !== canonicalJson(normalizedValue))
+        differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(key)) });
       continue;
     }
     if (key === SEO_COMPONENT_CONFIG_KEY && !seoTransition) {
@@ -2084,14 +2173,14 @@ function compareCoreStore(sourceDb, candidateDb, differences, receipt, programSc
       continue;
     }
     if (key === 'strapi_content_types_schema' && organizationSeedTransition) {
-      if (!organizationContentTypesSchemaMatches(sourceRow.value, candidateRow.value, programSchema, occurrenceTransition)) {
+      if (!organizationContentTypesSchemaMatches(sourceRow.value, normalized565 ?? candidateRow.value, programSchema, occurrenceTransition)) {
         differences.push({ table: CORE_STORE_TABLE, kind: 'core-store-structure-mismatch', keySha256: sha(Buffer.from(key)) });
       }
       continue;
     }
     const expected = expectedCoreStoreValue(key, sourceRow.value, programSchema, occurrenceTransition, organizationSeedTransition);
     let candidateValue;
-    try { candidateValue = JSON.parse(candidateRow.value); } catch { candidateValue = null; }
+    try { candidateValue = JSON.parse(normalized565 ?? candidateRow.value); } catch { candidateValue = null; }
     let matches = Boolean(expected && candidateValue && canonicalJson(expected) === canonicalJson(candidateValue));
     if (!matches && key === COURSE_GROUP_CONFIG_KEY && candidateValue) {
       let original;
@@ -2142,6 +2231,9 @@ function validateSchemaHistory(sourceDb, candidateDb, candidateSchema, differenc
       'components_shared_seos.og_title': { name: 'og_title', type: 'string', args: [], defaultTo: null, notNullable: false, unsigned: false },
       'components_shared_seos.og_description': { name: 'og_description', type: 'text', args: ['longtext'], defaultTo: null, notNullable: false, unsigned: false },
     };
+    if (transforms.strapiUpgrade565) for (const [table, columns] of Object.entries(STRAPI_565_COLUMNS))
+      for (const [name, [, type]] of Object.entries(columns)) expectedColumns[`${table}.${name}`] =
+        { name, type, args: [], defaultTo: null, notNullable: false, unsigned: false };
     if (transforms.organizationSeed) {
       expectedColumns['teachers.hidden_from_listings'] = { name: 'hidden_from_listings', type: 'boolean', args: [], defaultTo: null, notNullable: false, unsigned: false };
       for (const column of ORGANIZATION_SEED_PAGE_COLUMNS) expectedColumns[`pages.${column.name}`] = {
@@ -2158,7 +2250,8 @@ function validateSchemaHistory(sourceDb, candidateDb, candidateSchema, differenc
     validateSchemaSnapshot({
       sourceRows, candidateRows, actualColumns,
       expectedColumns,
-      allowedAddedTables: transforms.organizationSeed?.schemaContract.addedTables ?? [],
+      allowedAddedTables: [...(transforms.organizationSeed?.schemaContract.addedTables ?? []),
+        ...(transforms.strapiUpgrade565 ? [...STRAPI_565_TABLE_DDL_HASHES.keys()] : [])],
     });
     return true;
   } catch {
@@ -2263,6 +2356,7 @@ function allowRunnerRows(sourceDb, candidateDb, plan, receipt, transforms, diffe
     if (RUNNER_TABLES.has(table) || sourceTables.has(table)) continue;
     if (table === 'strapi_migrations') continue;
     if (transforms.organizationSeed?.schemaContract.addedTables.includes(table)) continue;
+    if (transforms.strapiUpgrade565 && STRAPI_565_TABLE_DDL_HASHES.has(table)) continue;
     differences.push({ table, kind: 'unknown-table-added' });
   }
   for (const table of sourceTables) {
@@ -2353,6 +2447,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
   try {
     const sourceSchema = schema(source); const candidateSchema = schema(candidate);
     const transforms = deriveKnownTransforms(source, plan, receipt, organizationSeed);
+    transforms.strapiUpgrade565 = receipt.source?.strapiVersion === '5.51.2'
+      && manifest.transition?.targetVersion === '5.65.0'
+      && json(manifest.transition?.sourceVersions) === json(['5.51.2', '5.65.0'])
+      && json(plan.transition) === json(manifest.transition);
     const differences = [];
     const occurrenceTransition = Boolean(transforms.occurrence?.addingColumns);
     const acceptedSchemaSnapshot = validateSchemaHistory(source, candidate, candidateSchema, differences, occurrenceTransition, transforms);
@@ -2360,6 +2458,9 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       transforms.organizationSeed.schemaContract, differences);
     if (occurrenceTransition && sourceSchema.strapi_database_schema && !acceptedSchemaSnapshot) {
       differences.push({ table: 'strapi_database_schema', kind: 'occurrence-schema-snapshot-missing' });
+    }
+    if (transforms.strapiUpgrade565 && !acceptedSchemaSnapshot) {
+      differences.push({ table: 'strapi_database_schema', kind: 'strapi-upgrade-schema-snapshot-missing' });
     }
     const hasOgColumns = schema => BOOK_SEED_SEO_ADDITIONS.every(name => {
       const column = schema.components_shared_seos?.find(item => item.name === name);
@@ -2405,15 +2506,41 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       transforms.organizationSeed.postimage = auditOrganizationSeedPostimage(source, candidate, organizationSeed,
         transforms.organizationSeed, privateDocumentsDirectory, differences);
     }
+    if (transforms.strapiUpgrade565) {
+      for (const table of STRAPI_565_TABLE_DDL_HASHES.keys()) {
+        if (sourceSchema[table] || !candidateSchema[table])
+          differences.push({ table, kind: 'strapi-upgrade-table-missing' });
+      }
+      for (const table of [...Object.keys(STRAPI_565_COLUMNS), 'strapi_migrations_internal']) {
+        if (!sourceSchema[table] || !candidateSchema[table])
+          differences.push({ table, kind: 'strapi-upgrade-source-table-missing' });
+      }
+    }
     const tableSet = new Set([...Object.keys(sourceSchema), ...Object.keys(candidateSchema)]);
     for (const table of tableSet) {
       if (RUNNER_TABLES.has(table) || table === 'strapi_migrations') continue;
       const before = sourceSchema[table]; const after = candidateSchema[table];
       if (!before || !after) {
+        if (!before && after && transforms.strapiUpgrade565 && STRAPI_565_TABLE_DDL_HASHES.has(table)) {
+          const rel = relationalSchema(candidate, table);
+          if (sha(Buffer.from(json(rel.definitions))) !== STRAPI_565_TABLE_DDL_HASHES.get(table)
+              || candidate.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get().n !== 0n) {
+            differences.push({ table, kind: 'strapi-upgrade-table-mismatch' });
+          }
+          continue;
+        }
         if (!before && after && transforms.organizationSeed?.schemaContract.addedTables.includes(table)) continue;
         differences.push({ table, kind: before ? 'table-removed' : 'table-added' }); continue;
       }
       const expected = expectedColumns(before, table, transforms);
+      if (transforms.strapiUpgrade565) for (const name of Object.keys(STRAPI_565_COLUMNS[table] ?? {})) {
+        if (before.some(column => column.name === name))
+          differences.push({ table, kind: 'strapi-upgrade-preexisting-column', column: name });
+      }
+      const frameworkAdditions = transforms.strapiUpgrade565
+        ? Object.entries(STRAPI_565_COLUMNS[table] ?? {}).filter(([name]) => !before.some(column => column.name === name))
+          .map(([name, [type]]) => ({ name, type, notnull: 0, defaultValue: null, pk: 0 })) : [];
+      expected.push(...frameworkAdditions);
       const phoneAdditions = table === 'pages' && transforms.sitePhones
         ? Object.keys(CONTACT_PHONES).filter(name => !before.some(column => column.name === name))
           .map(name => ({ name, type: 'varchar(255)' })) : [];
@@ -2458,7 +2585,7 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       }
       const beforeRelations = normalizeRelationalSchema(relationalSchema(source, table), table, transforms);
       let afterRelations = relationalSchema(candidate, table);
-      for (const column of [...phoneAdditions, ...occurrenceColumns]) {
+      for (const column of [...phoneAdditions, ...occurrenceColumns, ...frameworkAdditions]) {
         afterRelations.definitions = afterRelations.definitions.map(item => normalizeAddedTableDefinition(item, table, column));
       }
       for (const column of organizationSeedAdditions) afterRelations.definitions = afterRelations.definitions
@@ -2476,6 +2603,10 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
           definitions: afterRelations.definitions.map((item) => normalizeAddedTableDefinition(item, table, column)) };
       }
       if (json(beforeRelations) !== json(afterRelations)) differences.push({ table, kind: 'relation-schema-mismatch', sourceSha256: sha(Buffer.from(json(beforeRelations))), candidateSha256: sha(Buffer.from(json(afterRelations))) });
+      for (const column of frameworkAdditions) {
+        if (candidate.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)} WHERE ${quote(column.name)} IS NOT NULL`).get().n !== 0n)
+          differences.push({ table, kind: 'strapi-upgrade-column-not-null', column: column.name });
+      }
       if (acceptedAddition && table === 'course_groups') acceptProgramEditorLabels(candidate, differences);
       else if (acceptedAddition && table === 'teachers' && transforms.organizationSeed) {
         // The narrow seed transaction initializes only NULL visibility values; row comparison above verifies every field.
@@ -2494,6 +2625,24 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       if (RUNNER_TABLES.has(table) || table === 'strapi_migrations' || table === CORE_STORE_TABLE
         || (table === 'strapi_database_schema' && acceptedSchemaSnapshot) || !candidateSchema[table]) continue;
       if (PERMISSION_CHANGE_TABLES.has(table)) continue;
+      if (table === 'strapi_migrations_internal' && transforms.strapiUpgrade565) {
+        const beforeRows = source.prepare(`SELECT * FROM ${quote(table)} ORDER BY id`).all();
+        const afterRows = candidate.prepare(`SELECT * FROM ${quote(table)} ORDER BY id`).all();
+        const name = 'upload::unsign-richtext-and-blocks-urls';
+        const additions = afterRows.filter(row => !beforeRows.some(old => old.id === row.id));
+        const window = lifecycleWindow(receipt);
+        const lastId = beforeRows.reduce((max, row) => row.id > max ? row.id : max, 0n);
+        const sequenceExists = source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").get();
+        const sequence = sequenceExists ? source.prepare("SELECT seq FROM sqlite_sequence WHERE name='strapi_migrations_internal'").get()?.seq : 0n;
+        const lastSequence = typeof sequence === 'bigint' && sequence > lastId ? sequence : lastId;
+        const addedTime = typeof additions[0]?.time === 'bigint' ? Number(additions[0].time) : additions[0]?.time;
+        if (additions.length !== 1 || additions[0].name !== name || beforeRows.some(row => row.name === name)
+            || additions[0].id !== lastSequence + 1n || !Number.isSafeInteger(addedTime) || !window
+            || addedTime < window.start || addedTime > window.end
+            || json(beforeRows.map(valueKey)) !== json(afterRows.filter(row => row.name !== name).map(valueKey)))
+          differences.push({ table, kind: 'strapi-upgrade-internal-history-mismatch' });
+        continue;
+      }
       const before = sourceSchema[table]; const after = candidateSchema[table];
       const expectedNames = new Set(expectedColumns(before, table, transforms).map(({ name }) => name));
       const rename = KNOWN_RENAMES.get(table);
@@ -2523,10 +2672,11 @@ export function auditMigration({ sourceDbPath, candidateDbPath, plan, receipt, o
       && candidatePageColumns.has('student_document_form_url');
     const permissionAudit = comparePermissionGraphs(source, candidate, receipt, differences, {
       seoOrderFallback, seoTransition, studentFormColumnAdded, occurrenceTransition,
-      organizationSeedTransition: Boolean(transforms.organizationSeed),
+      organizationSeedTransition: Boolean(transforms.organizationSeed), strapiUpgrade565: transforms.strapiUpgrade565,
     });
     const programSchemaNormalized = compareCoreStore(source, candidate, differences, receipt, programSchema, {
       seoTransition: seoOrderFallback, occurrenceTransition, organizationSeedTransition: Boolean(transforms.organizationSeed),
+      strapiUpgrade565: transforms.strapiUpgrade565,
     });
     const sourceCounts = countByTable(source, Object.keys(sourceSchema));
     const candidateCounts = countByTable(candidate, Object.keys(candidateSchema));
