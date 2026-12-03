@@ -1,8 +1,9 @@
 import { test } from 'node:test';
+import ts from 'typescript';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,39 @@ const here = dirname(fileURLToPath(import.meta.url));
 const helper = join(here, '../scripts/capture-staging194.py');
 const worker = new URL('../src/seminar-management/site-refresh-worker.js', import.meta.url).href;
 const put = (path, data, mode = 0o644) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, data, { mode }); };
+
+function compiledWorker(root) {
+  const configPath = join(here, '../tsconfig.json');
+  const config = ts.readConfigFile(configPath, ts.sys.readFile);
+  assert.equal(config.error, undefined);
+  const { options } = ts.convertCompilerOptionsFromJson(config.config.compilerOptions, dirname(configPath));
+  const output = join(root, 'compiled');
+  put(join(output, 'package.json'), '{"type":"commonjs"}');
+  for (const name of ['site-refresh-worker.js', 'site-refresh-operation.js']) {
+    const source = readFileSync(join(here, '../src/seminar-management', name), 'utf8');
+    const transpiled = ts.transpileModule(source, { compilerOptions: options, fileName: name });
+    put(join(output, name), transpiled.outputText);
+  }
+  return join(output, 'site-refresh-worker.js');
+}
+
+test('compiled CMS digests a managed PDF candidate and reuses the 194 checker digest', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ikpk-compiled-managed-digest-'));
+  try {
+    const entry = compiledWorker(root);
+    const candidate = join(root, 'candidate');
+    put(join(candidate, 'index.html'), 'test');
+    put(join(candidate, 'documents/site/version.pdf'), '%PDF-1.7');
+    const { managedCandidateDigest } = await import(entry);
+    const verifiedDigest = 'c'.repeat(64);
+    assert.deepEqual(managedCandidateDigest(join(root, 'unused'), candidate, verifiedDigest), { ok: true, digest: verifiedDigest });
+    const repo = join(here, '../..');
+    const { digestTree } = await import('../../scripts/publication-launcher.mjs');
+    const expected = await digestTree(candidate, ['index.html', 'documents/site/version.pdf']);
+    assert.deepEqual(managedCandidateDigest(repo, candidate), { ok: true, digest: expected });
+    assert.equal(managedCandidateDigest(join(root, 'missing'), candidate).ok, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 // Контракт кнопки: публикуется актуальный снимок, а не только открытая запись.
 // Проверяется настоящий адаптер на отдельной SQLite и двух наборах медиа.
@@ -99,12 +133,17 @@ test('дочерний процесс получает профиль и ист�
   assert.equal(env.CONTENT_ADMIN_PASSWORD, undefined);
 });
 
-test('операция 194 строит demo из нового серверного снимка без чата', () => {
+function checkStagingRefresh({ managed }) {
   const root = mkdtempSync(join(tmpdir(), 'ikpk194-worker-red-'));
   try {
     const ws = join(root, 'workspace'); const web = join(ws, 'web'); const site = join(root, 'site'); const captures = join(root, 'captures');
     const state = join(root, 'state.json'); const old = join(site, 'releases/previous'); const bin = join(root, 'bin');
     const operationToken = 'a'.repeat(32);
+    const workerEntry = managed ? compiledWorker(root) : worker;
+    if (managed) {
+      put(join(old, '.ikpk-managed-pdfs.json'), '{"documents":[]}');
+      mkdirSync(join(site, '.cms-publication-candidates'));
+    }
     put(join(old, 'release.json'), JSON.stringify({ commit: 'a'.repeat(40), snapshotId: 'snap:old' }));
     put(join(site, '.publication.lock'), '', 0o600); chmodSync(join(site, '.publication.lock'), 0o600);
     spawnSync('ln', ['-s', 'releases/previous', join(site, 'current')]);
@@ -114,20 +153,33 @@ test('операция 194 строит demo из нового серверно�
     // Контролируемая граница процесса: имитируется свежий снимок с новой записью.
     put(join(ws, 'cms/scripts/capture-staging194.py'), 'import os,sys,pathlib\np=pathlib.Path(os.environ["IKPK_CAPTURE_ROOT"])/sys.argv[1]\np.mkdir(parents=True)\n(p/"database.sqlite").write_text("updated-published")\n');
     put(join(ws, 'scripts/lib/seal-staging193-capture.mjs'), 'import fs from "node:fs"; const p=process.argv[2]; if(fs.readFileSync(p+"/database.sqlite","utf8")!=="updated-published")process.exit(2); fs.writeFileSync(p+"/sealed","yes");');
-    put(join(web, 'node_modules/tsx/dist/cli.mjs'), 'import fs from "node:fs"; const a=process.argv.slice(2); const i=a.indexOf("--server-capture"); if(a[0]==="scripts/check-staging194-registration-links.ts") { if(!["check","confirm"].includes(a[1])) process.exit(46); console.log("c".repeat(64)); process.exit(0); } if(i<0||fs.readFileSync(a[i+1]+"/sealed","utf8")!=="yes" || process.env.CONTENT_HISTORICAL_EXCEPTIONS_SHA256!=="'+ 'b'.repeat(64) +'") { console.error("sealed fresh capture and trusted registry required"); process.exit(41); } fs.mkdirSync(process.env.CONTENT_SNAPSHOT_DIR,{recursive:true}); fs.writeFileSync(process.env.CONTENT_SNAPSHOT_DIR+"/snapshot.json", JSON.stringify({snapshotId:"snap:new"}));');
-    put(join(bin, 'npm'), `#!/bin/sh\n[ "$1 $2" = "run build:demo193" ] || { echo "wrong build profile" >&2; exit 42; }\n[ "$3 $4" = "-- --staging194-registration-links" ] || exit 46\n[ "$CHAT_LOADER_SRC" = "none" ] || { echo "chat was not declared absent" >&2; exit 43; }\n[ "$CONTENT_HISTORICAL_EXCEPTIONS_SHA256" = "${'b'.repeat(64)}" ] || exit 45\n[ -z "\${CHAT_LOADER_PROFILE+x}" ] || { echo "unexpected chat profile" >&2; exit 44; }\nmkdir -p dist-demo193\nprintf 'new published content' > dist-demo193/index.html\n`, 0o755);
-    const runner = `import {readFileSync} from 'node:fs'; import {join} from 'node:path'; globalThis.fetch=async()=>({status:200,json:async()=>JSON.parse(readFileSync(join(process.env.IKPK_WEB_ROOT,'current','release.json'),'utf8'))}); const {executeRefresh}=await import(${JSON.stringify(worker)}); const r=await executeRefresh({registryReader:()=>({CONTENT_HISTORICAL_EXCEPTIONS_FILE:'/fixed/root-owned/registry.json',CONTENT_HISTORICAL_EXCEPTIONS_SHA256:'${'b'.repeat(64)}'})}); console.log(JSON.stringify(r));`;
+    put(join(web, 'node_modules/tsx/dist/cli.mjs'), 'import fs from "node:fs"; const a=process.argv.slice(2); const i=a.indexOf("--server-capture"); if(a[0]==="scripts/check-staging194-registration-links.ts") { if(!["check","confirm"].includes(a[1])) process.exit(46); if(a[1]==="confirm" && fs.existsSync(a[2]+"/.ikpk-managed-pdfs.json")) { console.error("CONTROLLED_CONFIRM_STOP"); process.exit(72); } console.log("c".repeat(64)); process.exit(0); } if(i<0||fs.readFileSync(a[i+1]+"/sealed","utf8")!=="yes" || process.env.CONTENT_HISTORICAL_EXCEPTIONS_SHA256!=="'+ 'b'.repeat(64) +'") { console.error("sealed fresh capture and trusted registry required"); process.exit(41); } fs.mkdirSync(process.env.CONTENT_SNAPSHOT_DIR,{recursive:true}); fs.writeFileSync(process.env.CONTENT_SNAPSHOT_DIR+"/snapshot.json", JSON.stringify({snapshotId:"snap:new"}));');
+    put(join(bin, 'npm'), `#!/bin/sh\n[ "$1 $2" = "run build:demo193" ] || { echo "wrong build profile" >&2; exit 42; }\n[ "$3 $4" = "-- --staging194-registration-links" ] || exit 46\n[ "$CHAT_LOADER_SRC" = "none" ] || { echo "chat was not declared absent" >&2; exit 43; }\n[ "$CONTENT_HISTORICAL_EXCEPTIONS_SHA256" = "${'b'.repeat(64)}" ] || exit 45\n[ -z "\${CHAT_LOADER_PROFILE+x}" ] || { echo "unexpected chat profile" >&2; exit 44; }\nmkdir -p dist-demo193\nprintf 'new published content' > dist-demo193/index.html\n${managed ? `printf '{"documents":[]}' > dist-demo193/.ikpk-managed-pdfs.json\n` : ''}`, 0o755);
+    const runner = `import {readFileSync} from 'node:fs'; import {join} from 'node:path'; globalThis.fetch=async()=>({status:200,json:async()=>JSON.parse(readFileSync(join(process.env.IKPK_WEB_ROOT,'current','release.json'),'utf8'))}); const {executeRefresh}=await import(${JSON.stringify(workerEntry)}); const r=await executeRefresh({registryReader:()=>({CONTENT_HISTORICAL_EXCEPTIONS_FILE:'/fixed/root-owned/registry.json',CONTENT_HISTORICAL_EXCEPTIONS_SHA256:'${'b'.repeat(64)}'})}); console.log(JSON.stringify(r));`;
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, IKPK_BUILD_WORKSPACE: ws, IKPK_WEB_ROOT: site, IKPK_REFRESH_STATE: state, IKPK_CAPTURE_PROFILE: 'staging194', IKPK_VERIFY_URL: 'https://194.226.99.10/release.json', IKPK_CAPTURE_DATABASE: join(root,'source.sqlite'), IKPK_CAPTURE_MEDIA: join(root,'uploads'), IKPK_CAPTURE_ROOT: captures, IKPK_MEDIA_CACHE: '/var/www/ikpk/current/media', IKPK_INSTALLED_COMMIT: 'a'.repeat(40) };
     delete env.CHAT_LOADER_SRC; delete env.CHAT_LOADER_PROFILE;
     env.IKPK_REFRESH_OWNER_PID = String(process.pid); env.IKPK_REFRESH_OPERATION_TOKEN = operationToken;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', runner], { env, encoding: 'utf8', timeout: 30000 });
     assert.equal(run.status, 0, run.stderr); const result = JSON.parse(run.stdout.trim());
+    if (managed) {
+      assert.equal(result.status, 'failed');
+      assert.match(result.detail, /CONTROLLED_CONFIRM_STOP/);
+      assert.equal(readlinkSync(join(site, 'current')), 'releases/previous');
+      return;
+    }
     assert.equal(result.status, 'succeeded', JSON.stringify(result));
     assert.equal(JSON.parse(readFileSync(join(site,'current/release.json'),'utf8')).snapshotId, 'snap:new');
     assert.equal(readFileSync(join(site,'current/index.html'),'utf8'), 'new published content');
   } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test('операция 194 строит demo из нового серверного снимка без чата', () => {
+  checkStagingRefresh({ managed: false });
 });
 
+test('CommonJS worker 194 принимает managed PDF с регистрационным digest и безопасно доходит до confirm', () => {
+  checkStagingRefresh({ managed: true });
+});
 
 test('профиль публикации из CMS на 194 явно отключает чат и изолирует формы и оплату', () => {
   const previousSrc = process.env.CHAT_LOADER_SRC;
