@@ -222,7 +222,8 @@ describe('deploy.sh run: этапы и остановка', () => {
     expect(boot).toContain(`env=trial domain=${IP} app_keys_set=yes`);
     expect(read('mock/artifact.log')).toContain('artifact');
     expect(r.out).toContain('deploy/trial/deploy.sh superadmin');
-    expect(r.out).toContain('форма\n  регистрации первого администратора на /admin НЕ появится');
+    expect(r.out).toContain('создать учётную запись Editor с email из CONTENT_ADMIN_EMAIL');
+    expect(r.out).toContain('установить пароль из CONTENT_ADMIN_PASSWORD');
     expect(r.out).toContain('deploy/trial/deploy.sh tunnel');
     expect(r.out).toContain('deploy/trial/deploy.sh run');
     expect(r.out).toContain('Full access');
