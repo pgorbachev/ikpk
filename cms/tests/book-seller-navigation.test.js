@@ -19,7 +19,10 @@ test('book editor navigation is injected under Content Manager only after the ex
   assert.match(code, /get\('\/admin\/site-student-document-form'\)\.then/);
   assert.match(code, /get\('\/admin\/site-documents'\)\.then/);
   assert.match(code, /\.catch\(\(\) => \{[\s\S]*setCanEditBooks\(false\)/);
-  assert.match(code, /const canOpenPages = canEditPhones \|\| canEditBooks \|\| canEditStudentDocumentForm \|\| canEditDocuments/);
+  assert.match(code, /const canOpenPages = canEditPhones \|\| canEditBooks \|\| canEditStudentDocumentForm;/);
+  assert.match(code, /const nativePageLinks = canOpenPages[\s\S]*\?\s*nativeCollectionTypeLinks\.map[\s\S]*:\s*nativeCollectionTypeLinks/);
+  assert.match(code, /title: 'Документы', to: '\/content-manager\/collection-types\/site-documents'/);
+  assert.match(code, /\.\.\.\(canEditDocuments \? \[managedDocumentsLink\] : \[\]\)/);
   assert.match(code, /title: 'Другие страницы', to: '\/content-manager\/collection-types\/site-pages'/);
   assert.match(code, /title: 'Все страницы'/);
   assert.doesNotMatch(code, /site-book-intro/);
@@ -39,7 +42,7 @@ test('book editor navigation is injected under Content Manager only after the ex
   assert.match(landing, /capabilities\?\.books &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-book-intro'\)/);
   assert.match(landing, /capabilities\?\.contacts &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-contact-phones'\)/);
   assert.match(landing, /capabilities\?\.studentDocumentForm &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-student-document-form'\)/);
-  assert.match(landing, /capabilities\?\.documents &&[\s\S]*navigate\('\/content-manager\/collection-types\/site-documents'\)/);
+  assert.doesNotMatch(landing, /site-documents|Документы организации/);
   assert.match(landing, />\s*Оплата\s*</);
   const payment = readFileSync(resolve(cmsRoot, 'src/admin/pages/SiteStudentDocumentForm.tsx'), 'utf8');
   assert.match(payment, /<Typography variant="alpha" tag="h1">Оплата<\/Typography>/);

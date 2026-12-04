@@ -51,11 +51,17 @@ export function bookSellerMenuLinkPlugin(): Plugin {
             .catch(() => { if (current) setCanEditDocuments(false); });
         return () => { current = false; };
     }, [get]);
-    const canOpenPages = canEditPhones || canEditBooks || canEditStudentDocumentForm || canEditDocuments;
+    const canOpenPages = canEditPhones || canEditBooks || canEditStudentDocumentForm;
     const managedPagesLink = { uid: 'ikpk-managed-pages', title: 'Другие страницы', to: '/content-manager/collection-types/site-pages' };
-    const collectionTypeLinks = canOpenPages
-        ? [...nativeCollectionTypeLinks.map(link => link.uid === 'api::page.page' ? { ...link, title: 'Все страницы' } : link), managedPagesLink]
-        : nativeCollectionTypeLinks;`);
+    const managedDocumentsLink = { uid: 'ikpk-site-documents', title: 'Документы', to: '/content-manager/collection-types/site-documents' };
+    const nativePageLinks = canOpenPages
+        ? nativeCollectionTypeLinks.map(link => link.uid === 'api::page.page' ? { ...link, title: 'Все страницы' } : link)
+        : nativeCollectionTypeLinks;
+    const collectionTypeLinks = [
+        ...nativePageLinks,
+        ...(canEditDocuments ? [managedDocumentsLink] : []),
+        ...(canOpenPages ? [managedPagesLink] : []),
+    ];`);
     },
     generateBundle() {
       if (!transformed) throw new Error('Strapi LeftMenu not found; update the Pages menu integration');
