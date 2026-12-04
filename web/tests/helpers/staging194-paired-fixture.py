@@ -29,6 +29,7 @@ snapshot_bytes = json.dumps(snapshot).encode()
 (tree / '.ikpk-registration-proof.json').write_text(json.dumps({
     'buildNow': build_now, 'snapshotFileSha256': hashlib.sha256(snapshot_bytes).hexdigest(),
 }), encoding='utf-8')
+(tree / '.ikpk-seminar-build-clock').write_text(build_now + '\n', encoding='utf-8')
 digest = operator._static_tree_sha256(tree)
 release = {"commit": source_sha, "operationId": operation_id, "snapshotId": snapshot["snapshotId"],
            "staticTreeSha256": digest}

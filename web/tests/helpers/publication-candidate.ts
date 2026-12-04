@@ -1,7 +1,7 @@
 import { test as base, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { readPublicationSnapshot } from '../../scripts/lib/publication-snapshot';
 import { contentFingerprint, snapshotId, type DemoPublicationSnapshot, type InitialProductionSnapshot, type ProductionStaticSnapshot } from '../../scripts/lib/content-snapshot';
 import { assertCaptureSnapshotContract } from '../../scripts/lib/capture-snapshot-contract';
@@ -52,6 +52,20 @@ export function candidateSiteOrigin(): string {
   const capture = JSON.parse(readFileSync(`${snapshotDir}/capture-manifest.json`, 'utf8')) as Record<string, unknown>;
   if (capture.siteUrl !== 'https://194.226.99.10') throw new Error('staging capture names an unexpected serving origin');
   return capture.siteUrl;
+}
+
+export function candidateBuildClock(treeDir: string): Date | undefined {
+  let clock: string;
+  if (process.env.PUBLICATION_LEGACY_SOURCE_CLOCK === '1') {
+    if (process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS !== '1') return undefined;
+    // The operator verifies the historical paired 194 registration proof.
+    clock = JSON.parse(readFileSync(join(treeDir, '.ikpk-registration-proof.json'), 'utf8')).buildNow;
+  } else {
+    clock = readFileSync(join(treeDir, '.ikpk-seminar-build-clock'), 'utf8').trim();
+  }
+  const buildNow = new Date(clock);
+  expect(Number.isFinite(buildNow.getTime()), 'candidate build clock is invalid').toBe(true);
+  return buildNow;
 }
 
 /** Reusable static production captures have their own proof path, separate from the one-off initial-prod admission. */

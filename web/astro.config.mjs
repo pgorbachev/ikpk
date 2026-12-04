@@ -8,6 +8,7 @@ import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
 import { teacherPageHref } from './src/lib/teacher-page-href.ts';
 import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
+import { seminarBuildClock } from './scripts/lib/seminar-build-clock.mjs';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
 const demoProfile = String(process.env.DEMO_PROFILE ?? '').trim();
@@ -109,6 +110,7 @@ function preparePdfReleaseIntegration() {
     },
   };
 }
+
 /**
  * Детальные плоские страницы каталогов (`/instituty/<slug>` и парные под
  * programmy/seminary/specialisty) — noindex-дубли иерархических страниц (см.
@@ -126,6 +128,7 @@ const isNoindexFlatDetail = (page) => /\/(instituty|programmy|seminary|specialis
 export default defineConfig({
   site: demoProfile === 'demo193' || demoOutput ? demoSite : 'https://ikpk.su',
   integrations: [
+    seminarBuildClock(),
     preparePdfReleaseIntegration(),
     sitemap({
       // Вне карты сайта:
