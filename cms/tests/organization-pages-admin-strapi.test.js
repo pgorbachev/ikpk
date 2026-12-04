@@ -1,3 +1,4 @@
+import { seedLegacyContentAdmin } from './legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -56,6 +57,7 @@ before(async () => {
   app.dirs.static.public = path.join(work, 'public');
   fs.mkdirSync(path.join(work, 'public/uploads'), { recursive: true });
   await app.load();
+  await seedLegacyContentAdmin(app);
   app.config.set('admin.autoOpen', false);
   await app.listen();
   base = `http://127.0.0.1:${app.server.httpServer.address().port}`;

@@ -228,12 +228,12 @@ stage_bootstrap() {
 stop_register() {
   cat >&2 <<MSG
 [deploy] СТОП (код 10): нет токена API Full access — его создаёт человек в панели Strapi.
-  Важно: учётная запись редактора контента (из secrets.env) создаётся CMS при старте, поэтому форма
-  регистрации первого администратора на /admin НЕ появится, а редактор не может выпускать токены.
   1. Создать super-admin штатной командой Strapi (интерактивно: пароль вводится в терминале, не в аргументах):
        $(resume_cmd superadmin)
   2. Отдельное окно терминала, держать открытым:   $(resume_cmd tunnel)
   3. Браузер: http://127.0.0.1:${LOCAL_PORT}/admin → войти этим super-admin →
+     На новой базе создать учётную запись Editor с email из CONTENT_ADMIN_EMAIL; завершить приглашение
+     и установить пароль из CONTENT_ADMIN_PASSWORD. Эти значения нужны для первого выпуска сайта.
      Settings → API Tokens → Create new API Token, Token type = Full access → скопировать значение.
   4. Сохранить токен без показа на экране:
        ( umask 077; mkdir -p "${STATE_DIR}"; read -rs -p 'токен: ' t; printf '%s' "\$t" > "${STATE_DIR}/api-token" )

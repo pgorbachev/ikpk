@@ -1,5 +1,6 @@
 // Browser-level contract for the occurrence editor. Run separately from `npm test`:
 // node --test tests/e2e/seminar-price-ui.test.js (requires cms and web dependencies).
+import { seedLegacyContentAdmin } from '../legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -40,6 +41,7 @@ describe('цена проведения в админке', { timeout: 360000 },
     fs.mkdirSync(path.join(cmsRoot, 'public/uploads'), { recursive: true });
     app = require('@strapi/strapi').createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
     await app.load();
+    await seedLegacyContentAdmin(app);
     app.config.set('admin.autoOpen', false);
     await app.listen();
     base = `http://127.0.0.1:${port}`;

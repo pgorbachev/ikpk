@@ -11,6 +11,7 @@
 //
 // Долгий (несколько минут: сборка Strapi и две сборки сайта), поэтому вне `npm test` и вне
 // проверок PR. Запуск: `npm run test:e2e` из cms/ — нужны `npm ci` в cms/ и web/.
+import { seedLegacyContentAdmin } from '../legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -221,6 +222,7 @@ describe('семинар из админки доходит до опублик�
     const { createStrapi } = loadCommonjs('@strapi/strapi');
     app = createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
     await app.load();
+    await seedLegacyContentAdmin(app);
     // В development Strapi сам открывает админку в браузере разработчика при каждом запуске.
     app.config.set('admin.autoOpen', false);
     await app.listen();
