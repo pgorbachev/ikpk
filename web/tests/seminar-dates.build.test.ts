@@ -20,6 +20,11 @@ describe('страница программы: ближайшая будущая
   beforeAll(() => { fixture = buildSeminarDatesFixture(); }, 150_000);
   afterAll(() => fixture?.close());
 
+  it('сохраняет в артефакте время сборки, по которому отобраны сеансы', () => {
+    const clock = readFileSync(join(fixture.outDir, '.ikpk-seminar-build-clock'), 'utf8').trim();
+    expect(clock).toBe(new Date(fixture.buildNow).toISOString());
+  });
+
   it('каждая карточка показывает свою ближайшую дату, включая год, либо телефон менеджера', () => {
     const { pages, outDir } = fixture;
     const html = readFileSync(join(outDir, pages.institute.slug, pages.group.slug, 'index.html'), 'utf8');

@@ -1,5 +1,5 @@
 // @ts-check
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
@@ -109,6 +109,24 @@ function preparePdfReleaseIntegration() {
     },
   };
 }
+
+/** @returns {import('astro').AstroIntegration} */
+function seminarBuildClock() {
+  let buildNow = '';
+  return {
+    name: 'seminar-build-clock',
+    hooks: {
+      'astro:build:start': () => {
+        const clock = new Date(process.env.SEMINAR_BUILD_NOW || Date.now());
+        if (!Number.isFinite(clock.getTime())) throw new Error('Invalid SEMINAR_BUILD_NOW');
+        buildNow = process.env.SEMINAR_BUILD_NOW = clock.toISOString();
+      },
+      'astro:build:done': ({ dir }) => {
+        writeFileSync(new URL('.ikpk-seminar-build-clock', dir), `${buildNow}\n`);
+      },
+    },
+  };
+}
 /**
  * Детальные плоские страницы каталогов (`/instituty/<slug>` и парные под
  * programmy/seminary/specialisty) — noindex-дубли иерархических страниц (см.
@@ -126,6 +144,7 @@ const isNoindexFlatDetail = (page) => /\/(instituty|programmy|seminary|specialis
 export default defineConfig({
   site: demoProfile === 'demo193' || demoOutput ? demoSite : 'https://ikpk.su',
   integrations: [
+    seminarBuildClock(),
     preparePdfReleaseIntegration(),
     sitemap({
       // Вне карты сайта:
