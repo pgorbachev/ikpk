@@ -1,3 +1,4 @@
+import { seedLegacyContentAdmin } from '../legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -31,6 +32,7 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
     mkdirSync(join(root, 'public/uploads'), { recursive: true });
     app = require('@strapi/strapi').createStrapi({ appDir: root, distDir: join(root, 'dist') });
     await app.load();
+    await seedLegacyContentAdmin(app);
     app.config.set('admin.autoOpen', false);
     await app.listen();
     base = 'http://127.0.0.1:' + app.server.httpServer.address().port;

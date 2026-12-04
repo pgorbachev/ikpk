@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Пробная машина: «Обновить сайт» БЕЗ браузера — тот же маршрут POST /admin/site-refresh под
-# учётной записью администратора контента, что и кнопка. Запуск НА СЕРВЕРЕ от root.
+# учётной записью Editor, что и для кнопки обновления. Запуск НА СЕРВЕРЕ от root.
 #
 #   bash refresh-site.sh            # собрать сайт из опубликованного снимка и переключить
 #   bash refresh-site.sh restore    # кнопка «Вернуть предыдущий релиз»
@@ -61,7 +61,7 @@ low = avail()
 try:
     token = login()
 except Exception:
-    sys.stderr.write("вход администратора контента не удался\n")
+    sys.stderr.write("вход не удался: проверьте учётную запись с адресом CONTENT_ADMIN_EMAIL и пароль\n")
     sys.exit(4)
 try:
     first = call("/admin/site-refresh", body.encode(), token, "POST")

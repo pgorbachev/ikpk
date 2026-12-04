@@ -1,3 +1,4 @@
+import { seedLegacyContentAdmin } from './legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -47,11 +48,13 @@ before(async () => {
     TRANSFER_TOKEN_SALT: 'book-editor-transfer-token', ENCRYPTION_KEY: 'book-editor-encryption',
     DATABASE_CLIENT: 'sqlite', DATABASE_FILENAME: path.join(work, 'data.db'),
     IKPK_PRIVATE_DOCUMENTS_ROOT: path.resolve(path.join(work, 'private-documents')),
+    CONTENT_ADMIN_EMAIL: 'retired-content-admin@example.invalid',
+    CONTENT_ADMIN_PASSWORD: 'Legacy-role-test-password-2026',
   });
   fs.mkdirSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, { mode: 0o700 });
   process.env.IKPK_PRIVATE_DOCUMENTS_ROOT = fs.realpathSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT);
   fs.chmodSync(process.env.IKPK_PRIVATE_DOCUMENTS_ROOT, 0o700);
-  for (const key of ['CMS_TOKEN', 'CONTENT_ADMIN_EMAIL', 'CONTENT_ADMIN_PASSWORD', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
+  for (const key of ['CMS_TOKEN', 'IKPK_ENABLE_CAPTURE_TOKEN_BOOTSTRAP']) delete process.env[key];
   const { createStrapi } = require('@strapi/strapi');
   app = createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
   app.dirs.static.public = path.join(work, 'public');
@@ -75,7 +78,11 @@ before(async () => {
   otherDocumentId = other.documentId;
 
   const editorRole = await app.service('admin::role').findOne({ code: 'strapi-editor' });
-  const adminRole = await app.service('admin::role').findOne({ code: 'content-admin' });
+  assert.equal(await app.service('admin::role').findOne({ code: 'content-admin' }), null,
+    'CMS startup must not recreate the retired content-admin role');
+  assert.equal(await app.service('admin::user').findOneByEmail(process.env.CONTENT_ADMIN_EMAIL), null,
+    'legacy credentials must not create an account');
+  const adminRole = await seedLegacyContentAdmin(app);
   const superAdminRole = await app.service('admin::role').findOne({ code: 'strapi-super-admin' })
     ?? await app.service('admin::role').create({ name: 'Super admin test', code: 'strapi-super-admin' });
   const outsideRole = await app.service('admin::role').create({ name: 'Other content role', code: 'other-content-role' });

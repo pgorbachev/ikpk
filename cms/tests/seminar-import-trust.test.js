@@ -11,6 +11,7 @@
 // ставит только cms/), каталог материала переноса подменяется через
 // `migration/legacy-transfer-dir.json` рядом с собранным файлом — так же, как скрипт ищет его в
 // репозитории. Производственный код не меняется.
+import { seedLegacyContentAdmin } from './legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -151,6 +152,7 @@ describe('доверенный перенос в собранном Strapi', { t
     app.dirs.static.public = path.join(work, 'public');
     fs.mkdirSync(path.join(app.dirs.static.public, 'uploads'), { recursive: true });
     await app.load();
+    await seedLegacyContentAdmin(app);
     // В development Strapi сам открывает админку в браузере разработчика при каждом запуске.
     app.config.set('admin.autoOpen', false);
     await app.listen();

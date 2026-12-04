@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { seedLegacyContentAdmin } from '../../tests/legacy-content-admin.test.fixture.ts';
 import * as roleModule from './content-admin-role.ts';
 
 const seminar = 'api::seminar.seminar';
@@ -54,15 +55,7 @@ async function fixture() {
     contentType: (uid) => ({ uid, attributes: Object.fromEntries([...models[uid], ...(upgraded && uid === seminar ? ['duration'] : []), ...(upgraded && uid === schedule ? ['isOnline'] : [])].map((field) => [field, { type: 'string' }])) }),
     components: {},
   };
-  const email = process.env.CONTENT_ADMIN_EMAIL;
-  const password = process.env.CONTENT_ADMIN_PASSWORD;
-  delete process.env.CONTENT_ADMIN_EMAIL;
-  delete process.env.CONTENT_ADMIN_PASSWORD;
-  try { await roleModule.ensureContentAdminRole(strapi); }
-  finally {
-    if (email === undefined) delete process.env.CONTENT_ADMIN_EMAIL; else process.env.CONTENT_ADMIN_EMAIL = email;
-    if (password === undefined) delete process.env.CONTENT_ADMIN_PASSWORD; else process.env.CONTENT_ADMIN_PASSWORD = password;
-  }
+  await seedLegacyContentAdmin(strapi);
   upgraded = true;
   return { strapi, rows, trx, ledger, get assignments() { return assignments; }, get writes() { return writes; } };
 }

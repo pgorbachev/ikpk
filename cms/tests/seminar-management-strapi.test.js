@@ -1,3 +1,4 @@
+import { seedLegacyContentAdmin } from './legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -84,6 +85,7 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     const { createStrapi } = loadCommonjs('@strapi/strapi');
     app = createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
     await app.load();
+    await seedLegacyContentAdmin(app);
     assert.ok(!process.env.CMS_TOKEN, 'обычный запуск не должен выдавать токен съёма');
     assert.equal(Boolean(await app.service('admin::api-token').getByName('site-refresh-capture')), false,
       'обычный запуск не должен сохранять токен съёма');

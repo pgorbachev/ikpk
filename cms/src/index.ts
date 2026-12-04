@@ -6,7 +6,7 @@ import { registerContentAddressLifecycle } from './lifecycles/content-address';
 import { registerPublicationLifecycle } from './lifecycles/publication';
 import { registerUnlinkedEntryList } from './seminar-management/available-entries';
 import { bootstrapCaptureTokenForRehearsal } from './seminar-management/capture-token';
-import { ensureContentAdminRole, migrateContentAdminSchemaPermissions } from './seminar-management/content-admin-role';
+import { migrateContentAdminSchemaPermissions } from './seminar-management/content-admin-role';
 import { backfillAdminLabels, registerSeminarDocuments, registerSeminarUid } from './seminar-management/documents';
 import { backfillProgramEditorLabels, registerProgramEditor } from './lib/program-editor';
 import { applyEditorForms } from './seminar-management/forms';
@@ -83,7 +83,6 @@ export default {
     await applyEditorForms(strapi);
     await backfillAdminLabels(strapi);
     await backfillProgramEditorLabels(strapi);
-    await ensureContentAdminRole(strapi);
     await migrateContentAdminSchemaPermissions(strapi, {
       additions: {
         'api::course-group.course-group': ['editor_label'],
