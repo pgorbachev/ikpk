@@ -1,7 +1,7 @@
 import { candidateRoute, candidateSearchSubject } from './helpers/publication-candidate-data';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, actualTemplates, candidate, candidateBuildClock, candidateSiteOrigin } from './helpers/publication-candidate';
-import { isBeforeStart, type ScheduleWindowEntry } from '../src/lib/schedule-window';
+import { isBeforeStart, isCurrentOrFuture, type ScheduleWindowEntry } from '../src/lib/schedule-window';
 
 test('candidate templates have content, SEO, navigable internal links and centered section titles', async ({ page }) => {
   test.setTimeout(180_000);
@@ -89,9 +89,11 @@ test('candidate seminar uses actual dates, responsive panel and safe registratio
   const { snapshot, pages, treeDir } = candidate();
   const stagingRegistrationLinks = process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS === '1';
   const buildNow = candidateBuildClock(treeDir);
-  await page.clock.setFixedTime(buildNow);
+  if (buildNow) await page.clock.setFixedTime(buildNow);
   const entries = (snapshot.content.types.schedule_entries as unknown as (ScheduleWindowEntry & { status: string; seminar: { slug: string } })[])
-    .filter((row) => row.status === 'active' && isBeforeStart(row, buildNow));
+    .filter((row) => row.status === 'active' && (buildNow
+      ? isBeforeStart(row, buildNow)
+      : isCurrentOrFuture(row, snapshot.referenceDate)));
   const slug = entries[0]?.seminar.slug ?? snapshot.content.types.seminars[0]?.slug;
   const seminar = snapshot.content.types.seminars.find((entity) => entity.slug === slug);
   expect(seminar, 'missing captured seminar').toBeDefined();

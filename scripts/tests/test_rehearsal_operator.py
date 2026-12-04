@@ -80,7 +80,8 @@ class OperatorAdmissionTests(unittest.TestCase):
         self.jobs = [{"name": name, "status": "completed", "conclusion": "success"} for name in JOBS]
 
     def _browser_candidate(self, root, manifest_source_sha=SHA, capture_operation_id="capture-op",
-                           build_operation_id=None, reused_capture_reference=None, profile="staging194"):
+                           build_operation_id=None, reused_capture_reference=None, profile="staging194",
+                           include_build_clock=True):
         operation_id = capture_operation_id
         build_operation_id = build_operation_id or operation_id
         snapshot_id = "snapshot-demo"
@@ -114,6 +115,8 @@ class OperatorAdmissionTests(unittest.TestCase):
         static_root.mkdir()
         snapshot_root.mkdir()
         (static_root / "index.html").write_text("candidate", encoding="utf-8")
+        if include_build_clock:
+            (static_root / ".ikpk-seminar-build-clock").write_text("2026-10-22T10:01:00Z\n", encoding="utf-8")
         static_digest = staging193._static_tree_sha256(static_root)
         release = {"commit": SHA, "operationId": build_operation_id,
                    "staticTreeSha256": static_digest, "snapshotId": snapshot_id}
@@ -158,6 +161,40 @@ class OperatorAdmissionTests(unittest.TestCase):
                 "https://cdn-ru.bitrix24.ru/b35315886/crm/site_button/loader_2_siutnh.js")
             self.assertEqual(environment["DEMO_FORMS"], "stub")
             self.assertEqual(environment["PAYMENT_ROLE"], "ci")
+
+    def test_browser_check_requires_the_build_clock_when_the_admitted_source_has_the_producer(self):
+        module = "web/scripts/lib/seminar-build-clock.mjs"
+        with tempfile.TemporaryDirectory(prefix="ikpk-browser-clock-") as temporary:
+            root = Path(temporary)
+            (root / "web/node_modules/.bin").mkdir(parents=True)
+            (root / "web/node_modules/.bin/playwright").touch()
+            operation_id, digest, archive = self._browser_candidate(root, include_build_clock=False)
+            with patch.object(staging193, "ROOT", root), \
+                 patch.object(staging193, "capture", return_value=module) as git, \
+                 patch.object(staging193.subprocess, "run") as run:
+                with self.assertRaisesRegex(staging193.Refusal, "omitted the sealed seminar build clock"):
+                    staging193.browser_check(SHA, operation_id, digest, archive)
+            git.assert_called_once_with(["git", "ls-tree", "--name-only", SHA, "--", module])
+            run.assert_not_called()
+
+    def test_historical_static_browser_check_keeps_legacy_rules_for_sources_without_the_producer(self):
+        with tempfile.TemporaryDirectory(prefix="ikpk-browser-legacy-clock-") as temporary:
+            root = Path(temporary)
+            (root / "web/node_modules/.bin").mkdir(parents=True)
+            (root / "web/node_modules/.bin/playwright").touch()
+            operation_id, digest, archive = self._browser_candidate(root, profile="production-static",
+                include_build_clock=False)
+            server = MagicMock()
+            server.server_address = ("127.0.0.1", 12345)
+            with patch.object(staging193, "ROOT", root), \
+                 patch.object(staging193, "capture", return_value=""), \
+                 patch.object(staging193.socketserver, "ThreadingTCPServer", return_value=server), \
+                 patch.object(staging193.threading, "Thread"), \
+                 patch.object(staging193.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                staging193.browser_check(SHA, operation_id, digest, archive, profile="production-static",
+                    admitted_run={"runId": 123, "attempt": 1})
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["env"]["PUBLICATION_LEGACY_SOURCE_CLOCK"], "1")
 
     def test_browser_check_rejects_demo_capture_manifest_for_another_source_sha(self):
         with tempfile.TemporaryDirectory(prefix="ikpk-browser-proof-") as temporary:

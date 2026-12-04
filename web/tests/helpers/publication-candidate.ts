@@ -54,8 +54,16 @@ export function candidateSiteOrigin(): string {
   return capture.siteUrl;
 }
 
-export function candidateBuildClock(treeDir: string): Date {
-  const buildNow = new Date(readFileSync(join(treeDir, '.ikpk-seminar-build-clock'), 'utf8').trim());
+export function candidateBuildClock(treeDir: string): Date | undefined {
+  let clock: string;
+  if (process.env.PUBLICATION_LEGACY_SOURCE_CLOCK === '1') {
+    if (process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS !== '1') return undefined;
+    // The operator verifies the historical paired 194 registration proof.
+    clock = JSON.parse(readFileSync(join(treeDir, '.ikpk-registration-proof.json'), 'utf8')).buildNow;
+  } else {
+    clock = readFileSync(join(treeDir, '.ikpk-seminar-build-clock'), 'utf8').trim();
+  }
+  const buildNow = new Date(clock);
   expect(Number.isFinite(buildNow.getTime()), 'candidate build clock is invalid').toBe(true);
   return buildNow;
 }

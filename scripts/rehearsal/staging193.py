@@ -2749,7 +2749,7 @@ def browser_check(source_sha: str, operation_id: str, static_digest: str, archiv
             release = json.loads((static_root / "release.json").read_text(encoding="utf-8"))
             snapshot = json.loads((snapshot_root / "snapshot.json").read_text(encoding="utf-8"))
             capture_bytes = (snapshot_root / "capture-manifest.json").read_bytes()
-            capture = json.loads(capture_bytes)
+            capture_manifest = json.loads(capture_bytes)
         except (OSError, ValueError) as error:
             raise Refusal("off-host candidate release or snapshot declaration is unreadable") from error
         if (release.get("commit") != source_sha or release.get("operationId") != operation_id or
@@ -2762,8 +2762,8 @@ def browser_check(source_sha: str, operation_id: str, static_digest: str, archiv
             raise Refusal("off-host candidate snapshot fingerprint is malformed")
         bundle_digest = hashlib.sha256(capture_bytes).hexdigest()
         reused_capture = release.get("reusedCapture")
-        same_capture_operation = (capture.get("operationId") == operation_id
-                                  and capture.get("sourceSha") == source_sha)
+        same_capture_operation = (capture_manifest.get("operationId") == operation_id
+                                  and capture_manifest.get("sourceSha") == source_sha)
         if profile in ("initial-prod", "production-static", "production-paired"):
             capture_reference_matches = same_capture_operation and "reusedCapture" not in release
         elif same_capture_operation:
@@ -2771,8 +2771,8 @@ def browser_check(source_sha: str, operation_id: str, static_digest: str, archiv
         else:
             capture_reference_matches = (isinstance(reused_capture, dict)
                 and set(reused_capture) == {"operationId", "sourceSha", "bundleDigest"}
-                and reused_capture.get("operationId") == capture.get("operationId")
-                and reused_capture.get("sourceSha") == capture.get("sourceSha")
+                and reused_capture.get("operationId") == capture_manifest.get("operationId")
+                and reused_capture.get("sourceSha") == capture_manifest.get("sourceSha")
                 and reused_capture.get("bundleDigest") == bundle_digest)
         if profile in ("initial-prod", "production-static", "production-paired"):
             proof_matches = (isinstance(proof, dict)
@@ -2783,25 +2783,33 @@ def browser_check(source_sha: str, operation_id: str, static_digest: str, archiv
                 and proof.get("sourceSha") == source_sha and isinstance(proof.get("runId"), int)
                 and isinstance(proof.get("attempt"), int)
                 and proof.get("captureId") == (INITIAL_PROD_OPERATION_ID if profile == "initial-prod" else operation_id)
-                and capture.get("profile") == ("production-static" if profile == "production-paired" else profile)
-                and capture.get("host") == INITIAL_PROD_HOST
-                and capture.get("siteUrl") == "https://ikpk.su" and capture.get("sourceSha") == source_sha
-                and capture.get("runId") == proof.get("runId") and capture.get("attempt") == proof.get("attempt"))
+                and capture_manifest.get("profile") == ("production-static" if profile == "production-paired" else profile)
+                and capture_manifest.get("host") == INITIAL_PROD_HOST
+                and capture_manifest.get("siteUrl") == "https://ikpk.su" and capture_manifest.get("sourceSha") == source_sha
+                and capture_manifest.get("runId") == proof.get("runId") and capture_manifest.get("attempt") == proof.get("attempt"))
             if admitted_run is not None:
                 proof_matches = proof_matches and proof.get("runId") == admitted_run.get("runId") and proof.get("attempt") == admitted_run.get("attempt")
         else:
             proof_matches = (isinstance(proof, dict) and snapshot.get("sourcePolicy") == "demo-publication-only"
                 and snapshot.get("sourceAge") == "untracked"
                 and snapshot.get("origin", {}).get("sourceId") == "demo193-cms"
-                and proof.get("captureId") == capture.get("operationId") and capture.get("sourceId") == "demo193-cms")
+                and proof.get("captureId") == capture_manifest.get("operationId") and capture_manifest.get("sourceId") == "demo193-cms")
         if (not proof_matches or not capture_reference_matches or snapshot.get("snapshotId") != release.get("snapshotId")
                 or snapshot.get("origin", {}).get("kind") != "server-db"
-                or proof.get("captureId") != capture.get("operationId")
-                or proof.get("schemaDigest") != capture.get("schemaDigest")
-                or proof.get("databaseDigest") != capture.get("databaseSha256")
-                or proof.get("mediaManifestDigest") != capture.get("mediaManifestSha256")
+                or proof.get("captureId") != capture_manifest.get("operationId")
+                or proof.get("schemaDigest") != capture_manifest.get("schemaDigest")
+                or proof.get("databaseDigest") != capture_manifest.get("databaseSha256")
+                or proof.get("mediaManifestDigest") != capture_manifest.get("mediaManifestSha256")
                 or proof.get("bundleDigest") != bundle_digest):
             raise Refusal("off-host candidate snapshot is not the sealed CMS capture for this release")
+
+        legacy_build_clock = False
+        if not (static_root / ".ikpk-seminar-build-clock").is_file():
+            # The selected source, rather than a missing file alone, establishes legacy support.
+            clock_module = "web/scripts/lib/seminar-build-clock.mjs"
+            if profile == "production-paired" or capture(["git", "ls-tree", "--name-only", source_sha, "--", clock_module]).strip():
+                raise Refusal("off-host candidate omitted the sealed seminar build clock")
+            legacy_build_clock = True
 
         if registration_links:
             try:
@@ -2866,6 +2874,9 @@ def browser_check(source_sha: str, operation_id: str, static_digest: str, archiv
                 environment.update({"PUBLICATION_RUN_ID": str(admitted_run["runId"]),
                                     "PUBLICATION_ATTEMPT": str(admitted_run["attempt"])})
             environment.pop("PUBLICATION_STAGING194_REGISTRATION_LINKS", None)
+            environment.pop("PUBLICATION_LEGACY_SOURCE_CLOCK", None)
+            if legacy_build_clock:
+                environment["PUBLICATION_LEGACY_SOURCE_CLOCK"] = "1"
             if registration_links:
                 environment["PUBLICATION_STAGING194_REGISTRATION_LINKS"] = "1"
             for key in ("SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "IKPK_DEPLOY_KEY"):

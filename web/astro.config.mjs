@@ -1,5 +1,5 @@
 // @ts-check
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
@@ -8,6 +8,7 @@ import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
 import { teacherPageHref } from './src/lib/teacher-page-href.ts';
 import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
+import { seminarBuildClock } from './scripts/lib/seminar-build-clock.mjs';
 
 const demoOutput = process.env.DEMO_OUTPUT === '1';
 const demoProfile = String(process.env.DEMO_PROFILE ?? '').trim();
@@ -110,24 +111,6 @@ function preparePdfReleaseIntegration() {
   };
 }
 
-/** @returns {import('astro').AstroIntegration} */
-function seminarBuildClock() {
-  let buildNow = '';
-  return {
-    name: 'seminar-build-clock',
-    hooks: {
-      'astro:build:start': () => {
-        const clock = new Date(process.env.SEMINAR_BUILD_NOW || Date.now());
-        if (!Number.isFinite(clock.getTime())) throw new Error('Invalid SEMINAR_BUILD_NOW');
-        buildNow = clock.toISOString();
-        process.env.SEMINAR_BUILD_NOW = buildNow;
-      },
-      'astro:build:done': ({ dir }) => {
-        writeFileSync(new URL('.ikpk-seminar-build-clock', dir), `${buildNow}\n`);
-      },
-    },
-  };
-}
 /**
  * Детальные плоские страницы каталогов (`/instituty/<slug>` и парные под
  * programmy/seminary/specialisty) — noindex-дубли иерархических страниц (см.
