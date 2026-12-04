@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { candidateRoute, candidateSearchSubject } from './helpers/publication-candidate-data';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, actualTemplates, candidate, candidateSiteOrigin } from './helpers/publication-candidate';
-import { isCurrentOrFuture, type ScheduleWindowEntry } from '../src/lib/schedule-window';
+import { isBeforeStart, isCurrentOrFuture, type ScheduleWindowEntry } from '../src/lib/schedule-window';
 
 test('candidate templates have content, SEO, navigable internal links and centered section titles', async ({ page }) => {
   test.setTimeout(180_000);
@@ -86,9 +88,21 @@ test('candidate global search opens, returns captured content, navigates and clo
 });
 
 test('candidate seminar uses actual dates, responsive panel and safe registration navigation', async ({ page, context }) => {
-  const { snapshot, pages } = candidate();
+  const { snapshot, pages, treeDir } = candidate();
+  const stagingRegistrationLinks = process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS === '1';
+  let buildNow: Date | undefined;
+  if (stagingRegistrationLinks) {
+    // The operator verifies this proof against both the candidate and the snapshot before Playwright starts.
+    const proof = JSON.parse(readFileSync(join(treeDir, '.ikpk-registration-proof.json'), 'utf8'));
+    expect(typeof proof.buildNow, 'candidate build clock is missing').toBe('string');
+    buildNow = new Date(proof.buildNow);
+    expect(Number.isFinite(buildNow.getTime()), 'candidate build clock is invalid').toBe(true);
+    await page.clock.setFixedTime(buildNow);
+  }
   const entries = (snapshot.content.types.schedule_entries as unknown as (ScheduleWindowEntry & { status: string; seminar: { slug: string } })[])
-    .filter((row) => row.status === 'active' && isCurrentOrFuture(row, snapshot.referenceDate));
+    .filter((row) => row.status === 'active' && (buildNow
+      ? isBeforeStart(row, buildNow)
+      : isCurrentOrFuture(row, snapshot.referenceDate)));
   const slug = entries[0]?.seminar.slug ?? snapshot.content.types.seminars[0]?.slug;
   const seminar = snapshot.content.types.seminars.find((entity) => entity.slug === slug);
   expect(seminar, 'missing captured seminar').toBeDefined();
@@ -110,7 +124,7 @@ test('candidate seminar uses actual dates, responsive panel and safe registratio
   const register = page.locator('.seminar-register-link');
   for (const link of await register.all()) {
     const href = await link.getAttribute('href');
-    if (process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS === '1') {
+    if (stagingRegistrationLinks) {
       await expect(link).toBeVisible();
       continue;
     }
