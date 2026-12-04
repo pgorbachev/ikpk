@@ -1,4 +1,4 @@
-import { test, expect, candidate } from './helpers/publication-candidate';
+import { test, expect, candidate, candidateBuildClock } from './helpers/publication-candidate';
 import { firstSelectableCandidateCity } from './helpers/publication-schedule-city';
 import { calendarDay, isBeforeStart, type ScheduleWindowEntry } from '../src/lib/schedule-window';
 import { monthKeys, monthOptions } from '../src/lib/schedule-months';
@@ -6,26 +6,19 @@ import { monthKeys, monthOptions } from '../src/lib/schedule-months';
 type Entry = ScheduleWindowEntry & { status: string; seminar: { slug: string }; city?: { name: string }; name?: string };
 const cityName = (entry: Entry) => typeof entry.city === 'string' ? entry.city : entry.city?.name ?? '';
 function entries() {
-  const { snapshot } = candidate();
-  const capturedAt = new Date(snapshot.origin?.capturedAt ?? '');
-  expect(Number.isFinite(capturedAt.getTime()), 'candidate capture clock is missing').toBe(true);
+  const { snapshot, treeDir } = candidate();
+  const buildNow = candidateBuildClock(treeDir);
   const now = new Date();
-  const capturedRows = (snapshot.content.types.schedule_entries as unknown as Record<string, unknown>[])
-    .map((entry) => entry as unknown as Entry)
-    .filter((entry) => entry.status === 'active' && isBeforeStart(entry, capturedAt))
+  const builtRows = (snapshot.content.types.schedule_entries as unknown as Entry[])
+    .filter((entry) => entry.status === 'active' && isBeforeStart(entry, buildNow))
     .sort((a, b) => calendarDay(a.startAt).localeCompare(calendarDay(b.startAt)));
-  return { now, today: calendarDay(now.toISOString()), capturedRows,
-    rows: capturedRows.filter((entry) => isBeforeStart(entry, now)) };
+  return { now, today: calendarDay(now.toISOString()), builtRows,
+    rows: builtRows.filter((entry) => isBeforeStart(entry, now)) };
 }
 const item = '[data-schedule-item]';
 
 test('@month-search-order candidate schedule agrees with current Moscow date, card order and month choices', async ({ page }) => {
-  const { now, rows, capturedRows, today } = entries(); await page.clock.setFixedTime(now); await page.goto('/raspisanie-i-tseny');
-  const staticCount = await page.locator(item).count();
-  const cutoff = capturedRows.length - staticCount;
-  expect(cutoff, 'candidate contains more cards than the captured active schedule').toBeGreaterThanOrEqual(0);
-  expect(capturedRows.slice(0, cutoff).every((row) => !isBeforeStart(row, now)), 'candidate omitted a future offer').toBe(true);
-  const builtRows = capturedRows.slice(cutoff);
+  const { now, rows, builtRows, today } = entries(); await page.clock.setFixedTime(now); await page.goto('/raspisanie-i-tseny');
   await expect(page.locator(item)).toHaveCount(builtRows.length);
   expect(await page.locator(item).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-start-at')))).toEqual(builtRows.map((row) => row.startAt));
   expect(await page.locator(`${item} [data-testid="schedule-card-title"] a`).evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')?.split('/').at(-1)))).toEqual(builtRows.map((row) => row.seminar.slug));

@@ -1,7 +1,7 @@
 import { test as base, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { readPublicationSnapshot } from '../../scripts/lib/publication-snapshot';
 import { contentFingerprint, snapshotId, type DemoPublicationSnapshot, type InitialProductionSnapshot, type ProductionStaticSnapshot } from '../../scripts/lib/content-snapshot';
 import { assertCaptureSnapshotContract } from '../../scripts/lib/capture-snapshot-contract';
@@ -52,6 +52,12 @@ export function candidateSiteOrigin(): string {
   const capture = JSON.parse(readFileSync(`${snapshotDir}/capture-manifest.json`, 'utf8')) as Record<string, unknown>;
   if (capture.siteUrl !== 'https://194.226.99.10') throw new Error('staging capture names an unexpected serving origin');
   return capture.siteUrl;
+}
+
+export function candidateBuildClock(treeDir: string): Date {
+  const buildNow = new Date(readFileSync(join(treeDir, '.ikpk-seminar-build-clock'), 'utf8').trim());
+  expect(Number.isFinite(buildNow.getTime()), 'candidate build clock is invalid').toBe(true);
+  return buildNow;
 }
 
 /** Reusable static production captures have their own proof path, separate from the one-off initial-prod admission. */

@@ -119,7 +119,8 @@ function seminarBuildClock() {
       'astro:build:start': () => {
         const clock = new Date(process.env.SEMINAR_BUILD_NOW || Date.now());
         if (!Number.isFinite(clock.getTime())) throw new Error('Invalid SEMINAR_BUILD_NOW');
-        buildNow = process.env.SEMINAR_BUILD_NOW = clock.toISOString();
+        buildNow = clock.toISOString();
+        process.env.SEMINAR_BUILD_NOW = buildNow;
       },
       'astro:build:done': ({ dir }) => {
         writeFileSync(new URL('.ikpk-seminar-build-clock', dir), `${buildNow}\n`);

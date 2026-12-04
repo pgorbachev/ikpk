@@ -1,8 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { candidateRoute, candidateSearchSubject } from './helpers/publication-candidate-data';
 import AxeBuilder from '@axe-core/playwright';
-import { test, expect, actualTemplates, candidate, candidateSiteOrigin } from './helpers/publication-candidate';
+import { test, expect, actualTemplates, candidate, candidateBuildClock, candidateSiteOrigin } from './helpers/publication-candidate';
 import { isBeforeStart, type ScheduleWindowEntry } from '../src/lib/schedule-window';
 
 test('candidate templates have content, SEO, navigable internal links and centered section titles', async ({ page }) => {
@@ -90,8 +88,7 @@ test('candidate global search opens, returns captured content, navigates and clo
 test('candidate seminar uses actual dates, responsive panel and safe registration navigation', async ({ page, context }) => {
   const { snapshot, pages, treeDir } = candidate();
   const stagingRegistrationLinks = process.env.PUBLICATION_STAGING194_REGISTRATION_LINKS === '1';
-  const buildNow = new Date(readFileSync(join(treeDir, '.ikpk-seminar-build-clock'), 'utf8').trim());
-  expect(Number.isFinite(buildNow.getTime()), 'candidate build clock is invalid').toBe(true);
+  const buildNow = candidateBuildClock(treeDir);
   await page.clock.setFixedTime(buildNow);
   const entries = (snapshot.content.types.schedule_entries as unknown as (ScheduleWindowEntry & { status: string; seminar: { slug: string } })[])
     .filter((row) => row.status === 'active' && isBeforeStart(row, buildNow));
