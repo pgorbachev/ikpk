@@ -42,6 +42,11 @@ function writeRecord(state, record) {
   writeJsonAtomic(state, stored);
 }
 
+function startedByMetadata(record) {
+  return Number.isSafeInteger(record?.startedByAdminId) && record.startedByAdminId > 0
+    ? { startedByAdminId: record.startedByAdminId } : {};
+}
+
 function safeControlErrorCode(error) {
   const code = error?.code;
   return ['EACCES', 'EEXIST', 'EINVAL', 'EIO', 'ENOENT', 'ENOSPC', 'EPERM', 'ETIMEDOUT'].includes(code)
@@ -442,7 +447,7 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
                 || latestCurrent !== previousTarget) {
               return { status: 'failed', message: MESSAGES.corrupt, switched: false };
             }
-            const failed = { status: 'failed', phase: 'switching', message: MESSAGES.failed,
+            const failed = { status: 'failed', phase: 'switching', ...startedByMetadata(loaded.record), message: MESSAGES.failed,
               releaseId: loaded.record.releaseId, previousReleaseId: previousTarget,
               startedAt: loaded.record.startedAt, finishedAt: new Date().toISOString(), switched: false };
             writeRecord(state, failed);
@@ -498,7 +503,7 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
           if (!latest.readable || JSON.stringify(latest.record) !== JSON.stringify(loaded.record)
               || latestCurrent !== expectedCurrent) return publicView(current);
           const completed = {
-            status: 'succeeded', phase: 'done', message: MESSAGES.succeeded,
+            status: 'succeeded', phase: 'done', ...startedByMetadata(loaded.record), message: MESSAGES.succeeded,
             releaseId: current.releaseId, commit: identity.commit, snapshotId: identity.snapshotId,
             switched: true, startedAt: loaded.record.startedAt || current.startedAt || null,
             finishedAt: new Date().toISOString(), siteUrl: process.env.IKPK_VERIFY_URL || null,

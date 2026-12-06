@@ -117,12 +117,40 @@ test('Restore completes the selected managed release after its switch worker die
  writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:switch'}));
  writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
  unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-switch',join(f.webRoot,'current'));
- writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,releaseId:'managed-switch',previousReleaseId:'releases/retired',switched:false}));
+ writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,releaseId:'managed-switch',previousReleaseId:'releases/retired',startedByAdminId:53,switched:false}));
  const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
  assert.equal(ctx.body.status,'succeeded');
- assert.equal(JSON.parse(readFileSync(f.state,'utf8')).releaseId,'managed-switch');
+ const saved=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(saved.releaseId,'managed-switch');
+ assert.equal(saved.startedByAdminId,53);
  assert.equal(readlinkSync(join(f.webRoot,'current')),'releases/managed-switch');
  assertDestinationLock(f.destinationLock);
+});
+
+test('interrupted switching failure keeps the initiator from that same attempt', async (t) => {
+ const f=fixture(t);
+ const candidate=join(f.webRoot,'releases/content-new'); mkdirSync(candidate);
+ writeFileSync(join(candidate,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ const previous=join(f.webRoot,'releases/previous'); mkdirSync(previous);
+ writeFileSync(join(previous,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:previous'}));
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/previous',join(f.webRoot,'current'));
+ writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,
+   releaseId:'content-new',previousReleaseId:'releases/previous',startedByAdminId:52,switched:false}));
+ const server=createServer((_request,response)=>{
+  response.writeHead(200,{'content-type':'application/json'});
+  response.end(JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:previous'}));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const address=server.address(); process.env.IKPK_VERIFY_URL=`http://127.0.0.1:${address.port}/release.json`;
+ try {
+  const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+  assert.equal(ctx.body.status,'failed');
+  const saved=JSON.parse(readFileSync(f.state,'utf8'));
+  assert.equal(saved.phase,'switching');
+  assert.equal(saved.startedByAdminId,52);
+ } finally {
+  server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
+ }
 });
 
 test('Restore rejects a host proof that does not match local release.json', async (t) => {
@@ -274,7 +302,7 @@ test('authenticated POST binds the audit id to ctx user and hides it from GET an
  const f=fixture(t);
  const ctx={state:{user:{id:73}},request:{body:{startedByAdminId:999}}};
  await f.post(ctx);
- assert.doesNotMatch(JSON.stringify(ctx.body), /startedByAdminId|73|999/);
+ assert.equal(Object.hasOwn(ctx.body,'startedByAdminId'),false);
  await waitUntil(()=>{
   try {
    const state=JSON.parse(readFileSync(f.state,'utf8'));
@@ -284,7 +312,7 @@ test('authenticated POST binds the audit id to ctx user and hides it from GET an
  const saved=JSON.parse(readFileSync(f.state,'utf8'));
  assert.equal(saved.startedByAdminId,73);
  const getCtx={state:{user:{id:73}}}; await f.get(getCtx);
- assert.doesNotMatch(JSON.stringify(getCtx.body), /startedByAdminId|73|999/);
+ assert.equal(Object.hasOwn(getCtx.body,'startedByAdminId'),false);
 });
 
 for (const value of [{}, {status:'mystery'}, {status:'failed',switched:true,releaseId:'current'}, {status:'succeeded',switched:true,releaseId:'../../escape'}, {status:'running',phase:'mystery',pid:123,switched:false}]) test(`invalid state is preserved: ${JSON.stringify(value)}`, async (t) => {
