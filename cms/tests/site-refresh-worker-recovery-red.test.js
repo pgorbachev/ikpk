@@ -63,7 +63,7 @@ function fixture(t) {
 
 function starting(token, pid = 2147483647) {
   return { status: 'running', phase: 'starting', pid, refreshOperationToken: token,
-    startedAt: new Date().toISOString(), switched: false };
+    startedByAdminId: 91, startedAt: new Date().toISOString(), switched: false };
 }
 
 async function post(f, body = {}) {
@@ -109,6 +109,7 @@ test('dead starting worker can be cancelled and the next POST can start a fresh 
   assert.equal(saved.status, 'failed');
   assert.equal(saved.switched, false);
   assert.equal(saved.refreshOperationToken, undefined);
+  assert.equal(saved.startedByAdminId, 91);
 
   // Keep the next POST from creating a worker: reaching readiness proves the
   // cancelled record no longer blocks a new attempt as stale `interrupted`.
@@ -232,6 +233,7 @@ for (const scenario of ['trusted', 'stderr-only', 'no-temp-dir']) test(`worker d
   assert.equal(record.status, 'failed');
   assert.equal(record.phase, 'capture');
   assert.equal(record.switched, false);
+  assert.equal(record.startedByAdminId, 91);
   const ctx = { state: { user: { id: 1 } } };
   await f.get(ctx);
   const diagnostic = readFileSync(f.capture, 'utf8');

@@ -29,10 +29,23 @@ function statePath() {
   return refreshStatePath(process.env);
 }
 
+let journalSinkUnavailable = false;
+process.stderr.on('error', () => { journalSinkUnavailable = true; });
+
 function writeState(record) {
+  const previous = readStateFile(statePath(), process.env.IKPK_WEB_ROOT);
+  const startedByAdminId = record.startedByAdminId ?? previous.record?.startedByAdminId;
+  const stored = { ...record, workerPid: process.pid,
+    ...(Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0 ? { startedByAdminId } : {}) };
   // Keep the detached worker identity in terminal records too: an operator may
   // observe the terminal write just before this process exits and releases its lock.
-  writeJsonAtomic(statePath(), { ...record, workerPid: process.pid });
+  writeJsonAtomic(statePath(), stored);
+  try {
+    const phase = typeof stored.phase === 'string' && /^[a-z-]{1,32}$/.test(stored.phase) ? stored.phase : null;
+    const status = ['running', 'succeeded', 'failed', 'verification-failed', 'interrupted'].includes(stored.status)
+      ? stored.status : 'unknown';
+    if (!journalSinkUnavailable) process.stderr.write(`${JSON.stringify({ event: 'site-refresh.worker-state', phase, status, pid: process.pid })}\n`);
+  } catch { journalSinkUnavailable = true; /* Logging must never affect refresh. */ }
 }
 
 function writeCleanupState(releaseId, patch) {

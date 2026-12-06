@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as refresh from '../src/seminar-management/site-refresh.ts';
-import { hostPublicationStatus, readStateFile, runRestoreTransaction, writeJsonAtomic } from '../src/seminar-management/site-refresh-operation.js';
+import { hostPublicationStatus, publicView, readStateFile, runRestoreTransaction, writeJsonAtomic } from '../src/seminar-management/site-refresh-operation.js';
 const { registerSiteRefresh } = refresh;
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -245,6 +245,20 @@ test('controller retains the destination flock until delayed spawn error is hand
  assert.equal(result.status,'failed');
  assert.equal(JSON.parse(readFileSync(f.state,'utf8')).status,'failed');
  assertDestinationLock(f.destinationLock);
+});
+
+test('refresh stores the authenticated initiator privately and inherits only worker output sinks', async (t) => {
+ const f=fixture(t); writeFileSync(f.state,JSON.stringify({status:'succeeded',releaseId:'current',switched:true}));
+ let child; let spawnOptions;
+ const launched=refresh.launchRefresh({hostPublicationStatus:()=>null,workerPath:'/unused/worker.js',startedByAdminId:73,
+  spawnWorker:(_command,_args,options)=>{spawnOptions=options;child=new EventEmitter();child.pid=9876;child.unref=()=>{};return child;}});
+ await waitUntil(()=>child!==undefined,'refresh worker was not spawned');
+ child.emit('spawn');
+ assert.equal((await launched).status,'running');
+ assert.deepEqual(spawnOptions.stdio,['ignore','inherit','inherit']);
+ const stored=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(stored.startedByAdminId,73);
+ assert.equal(JSON.stringify(publicView(stored)).includes('startedByAdminId'),false);
 });
 
 for (const value of [{}, {status:'mystery'}, {status:'failed',switched:true,releaseId:'current'}, {status:'succeeded',switched:true,releaseId:'../../escape'}, {status:'running',phase:'mystery',pid:123,switched:false}]) test(`invalid state is preserved: ${JSON.stringify(value)}`, async (t) => {
