@@ -387,6 +387,72 @@ class ReleaseCleanupTests(unittest.TestCase):
         self.assertFalse(host._verified_cleanup_backup(backup, 'valid-op', str(database.resolve())))
         self.assertFalse(host._verified_cleanup_backup(backup, 'valid-op', '/different/database.sqlite'))
 
+    def test_backup_rotation_accepts_verified_private_pdf_and_managed_state_archives(self):
+        backup_root = self.state_dir.resolve() / 'pdf-backups'
+        backup_root.mkdir()
+        database = self.state_dir.resolve() / 'cms-with-private-pdf.sqlite'
+        vault = self.state_dir.resolve() / host.LIVE_DIRECTORY
+        vault.mkdir(mode=0o700)
+        pdf_key = '00000000-0000-4000-8000-000000000001'
+        pdf = b'%PDF-1.7\nrotation fixture\n%%EOF'
+        (vault / pdf_key).write_bytes(pdf)
+        (vault / pdf_key).chmod(0o600)
+        with sqlite3.connect(database) as connection:
+            connection.execute('CREATE TABLE site_document_versions (storage_key TEXT, sha_256 TEXT, file_size INTEGER)')
+            connection.execute('INSERT INTO site_document_versions VALUES (?, ?, ?)',
+                               (pdf_key, hashlib.sha256(pdf).hexdigest(), len(pdf)))
+
+        web = self.state_dir.resolve() / 'static-site'
+        release_root = web / 'releases'
+        release = release_root / 'managed'
+        release.mkdir(parents=True)
+        current = web / 'current'
+        current.symlink_to('releases/managed')
+        pdf_url = '/documents/site/' + hashlib.sha256(pdf_key.encode()).hexdigest() + '.pdf'
+        pdf_path = release / pdf_url.lstrip('/')
+        pdf_path.parent.mkdir(parents=True)
+        pdf_path.write_bytes(pdf)
+        (release / '.ikpk-managed-pdfs.json').write_text(json.dumps({
+            'version': 1, 'active': [{'url': pdf_url, 'sha256': hashlib.sha256(pdf).hexdigest(), 'aliases': []}],
+            'offerUrl': pdf_url,
+        }))
+        session_config = {'staticReleaseRoot': str(release_root), 'currentStatic': str(current)}
+        session = host._static_main_managed_pdf_session(session_config)
+        active = [{'url': pdf_url, 'sha256': hashlib.sha256(pdf).hexdigest(), 'aliases': []}]
+        session.write_managed_pdf_state({'version': 1, 'intent': None, 'committed': {
+            'generation': 1, 'digest': host._PUBLICATION_REMOTE_MODULE.tree_digest(str(release)),
+            'active': active, 'retired': [],
+        }})
+        config = {
+            'profile': 'staging194', 'cmsDatabase': str(database), 'backupRoot': str(backup_root),
+            'mediaRoots': [], 'cmsUser': pwd.getpwuid(os.geteuid()).pw_name,
+            'staticReleaseRoot': str(release_root), 'currentStatic': str(current),
+        }
+        database_path = str(database.resolve())
+        history = []
+        operation_ids = ('tampered-pdf-op', 'oldest-pdf-op', 'middle-pdf-op', 'latest-pdf-op')
+        with patch.object(host, '_assert_no_database_handles'):
+            for index, operation_id in enumerate(operation_ids):
+                host._backup(config, operation_id)
+                source_sha = f'{index + 1:x}' * 40
+                history.extend((
+                    {'operationId': operation_id, 'record': 'start', 'sourceSha': source_sha,
+                     'oldPair': {'cmsDatabaseProof': {'database': database_path}}},
+                    {'operationId': operation_id, 'record': 'committed', 'sourceSha': source_sha},
+                ))
+        unexpected_pdf = backup_root / 'tampered-pdf-op' / 'private-pdfs' / 'unlisted.pdf'
+        unexpected_pdf.write_bytes(b'%PDF-1.7\nunlisted local file\n%%EOF')
+        unexpected_pdf.chmod(0o600)
+
+        candidates, reason = host._operation_backup_cleanup_candidates(
+            backup_root, history, database_path, keep=2)
+
+        self.assertEqual(candidates, [backup_root / 'oldest-pdf-op'])
+        self.assertIsNone(reason)
+        self.assertTrue((backup_root / 'tampered-pdf-op').exists())
+        self.assertTrue((backup_root / 'middle-pdf-op').exists())
+        self.assertTrue((backup_root / 'latest-pdf-op').exists())
+
     def test_production_backup_cleanup_checks_the_bound_registry(self):
         directory = self.state_dir.resolve() / 'registry'
         directory.mkdir()

@@ -969,7 +969,14 @@ def _verified_cleanup_backup(directory: Path, operation_id: str, expected_databa
                 return False
         finally:
             checked.close()
+        _verify_private_pdf_backup(directory, manifest)
+        _verify_backup_managed_pdf_state(directory, manifest)
         expected = {"manifest.json", "database.sqlite", "media-manifest.json"}
+        for item in manifest.get("privateDocuments", []):
+            expected.add(f"private-pdfs/{item['storageKey']}")
+        managed_pdf_state = directory / MANAGED_PDF_BACKUP_STATE
+        if os.path.lexists(managed_pdf_state):
+            expected.add(managed_pdf_state.name)
         registry_path = directory / "historical-registry.json"
         registry_digest = manifest.get("historicalRegistrySha256")
         if registry_digest is not None:
@@ -1032,7 +1039,8 @@ def _verified_cleanup_backup(directory: Path, operation_id: str, expected_databa
             if expected != files:
                 return False
         return True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, sqlite3.Error):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, HostFailure,
+            tarfile.TarError, sqlite3.Error):
         return False
 
 
