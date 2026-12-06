@@ -27,6 +27,7 @@ import {
   withPublicationLock,
   verifyRelease,
   writeJsonAtomic,
+  writeRefreshJournal,
 } from './site-refresh-operation.js';
 
 function locations() {
@@ -34,25 +35,13 @@ function locations() {
   return { state };
 }
 
+const moduleDir = typeof __dirname === 'string' ? __dirname : join(process.cwd(), 'src', 'seminar-management');
+
 function writeRecord(state, record) {
   const stored = { ...record };
-  const previous = readStateFile(state);
-  if (stored.startedByAdminId == null && previous.readable
-      && previous.record?.status === 'running' && previous.record.startedAt === stored.startedAt
-      && Number.isSafeInteger(previous.record.startedByAdminId) && previous.record.startedByAdminId > 0) {
-    stored.startedByAdminId = previous.record.startedByAdminId;
-  }
   if (stored.detail) stored.detail = redact(stored.detail);
   delete stored.env;
   writeJsonAtomic(state, stored);
-}
-
-let journalSinkUnavailable = false;
-process.stderr.on('error', () => { journalSinkUnavailable = true; });
-
-function journal(event, fields = {}) {
-  if (journalSinkUnavailable) return;
-  try { process.stderr.write(`${JSON.stringify({ event, ...fields })}\n`); } catch { journalSinkUnavailable = true; }
 }
 
 function safeControlErrorCode(error) {
@@ -152,6 +141,8 @@ async function cancelStarting({ token, ownerPid }: { token?: string, ownerPid?: 
         return { status: 'failed', message: MESSAGES.corrupt };
       }
       const cancelled = { status: 'failed', message: 'Запуск обновления отменён. Действующий сайт не менялся.',
+        ...(Number.isSafeInteger(record.startedByAdminId) && record.startedByAdminId > 0
+          ? { startedByAdminId: record.startedByAdminId } : {}),
         startedAt: record.startedAt, finishedAt: new Date().toISOString(), switched: false };
       writeRecord(state, cancelled);
       return publicView(cancelled);
@@ -217,7 +208,7 @@ function publicationTransportUnresolved(webRoot) {
   return false;
 }
 
-export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, workerPath = null, startedByAdminId,
+export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, workerPath = null, startedByAdminId = 0,
   report = console.error, hostPublicationStatus: readHostPublication = hostPublicationStatus } = {}) {
   const { state } = locations();
   let publicationFd;
@@ -237,14 +228,17 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
     if (!refreshReady(process.env)) return { status: 'failed', message: MESSAGES.notPrepared };
 
     const token = randomBytes(16).toString('hex');
+    const acceptedAdminMetadata = Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0
+      ? { startedByAdminId } : {};
     write(state, { status: 'running', phase: 'starting', pid: process.pid,
-      ...(Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0 ? { startedByAdminId } : {}),
+      ...acceptedAdminMetadata,
       refreshOperationToken: token,
       message: 'Обновление запущено. Закрытие вкладки его не отменяет.',
       startedAt: new Date().toISOString(), switched: false });
-    const worker = workerPath || join(__dirname, 'site-refresh-worker.js');
+    const worker = workerPath || join(moduleDir, 'site-refresh-worker.js');
     const systemdRun = existsSync('/bin/systemd-run') || existsSync('/usr/bin/systemd-run');
-    const entry = `process.stderr.on('error',()=>{});require(${JSON.stringify(worker)}).executeRefresh().then(() => process.exit(0), () => { try { process.stderr.write('{"event":"site-refresh.worker-error","code":"WORKER_CONTROL_ERROR"}\\n') } catch {} process.exit(1) })`;
+    const operationModule = join(moduleDir, 'site-refresh-operation.js');
+    const entry = `Promise.resolve().then(() => require(${JSON.stringify(worker)}).executeRefresh()).then(() => process.exit(0), () => { require(${JSON.stringify(operationModule)}).writeRefreshJournal('site-refresh.worker-error',{pid:process.pid,errorCode:'WORKER_CONTROL_ERROR'}); process.exit(1) })`;
     const plan = launchPlan({ env: process.env, systemdRun, nodePath: process.execPath, script: entry });
     const env = childEnvironment(process.env);
     env.IKPK_REFRESH_OWNER_PID = String(process.pid);
@@ -256,20 +250,20 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
     let child;
     try { child = spawnWorker(plan.command, plan.args, { detached: true, stdio: ['ignore', 'inherit', 'inherit'], env }); }
     catch (error) {
-      journal('site-refresh.worker-spawn-error', { code: safeControlErrorCode(error) });
+      writeRefreshJournal('site-refresh.worker-spawn-error', { errorCode: safeControlErrorCode(error) });
       const latest = readStateFile(state);
       try {
         if (latest.readable && latest.record?.status === 'running'
             && latest.record?.phase === 'starting' && latest.record?.pid === process.pid
             && latest.record?.refreshOperationToken === token) {
-          write(state, { status: 'failed', ...(Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0 ? { startedByAdminId } : {}), message: MESSAGES.failed,
+          write(state, { status: 'failed', ...acceptedAdminMetadata, message: MESSAGES.failed,
             detail: error?.message, switched: false, finishedAt: new Date().toISOString() });
         }
       }
       catch { /* Durable starting evidence is retained when terminal state cannot be written. */ }
       return { status: 'failed', message: MESSAGES.failed, switched: false };
     }
-    journal('site-refresh.worker-spawn-requested', { phase: 'starting' });
+    writeRefreshJournal('site-refresh.worker-spawn-requested', { phase: 'starting' });
     let confirmedNoChild = false;
     child.unref();
     return await new Promise((resolve) => {
@@ -279,9 +273,12 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
         settled = true;
         resolve(result);
       };
-      child.once('spawn', () => finishLaunch({ status: 'running', message: MESSAGES.busy }));
+      child.once('spawn', () => {
+        writeRefreshJournal('site-refresh.worker-spawned', { pid: child.pid, phase: 'starting' });
+        finishLaunch({ status: 'running', message: MESSAGES.busy });
+      });
       child.on('error', (error) => {
-        journal('site-refresh.worker-control-error', { code: safeControlErrorCode(error) });
+        writeRefreshJournal('site-refresh.worker-control-error', { pid: child.pid, errorCode: safeControlErrorCode(error) });
         if (settled) return;
         // A pre-spawn error with no assigned pid proves no child exists. The
         // controller still owns publicationFd, so terminalize only our intent.
@@ -292,7 +289,7 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
             if (latest.readable && latest.record?.status === 'running'
                 && latest.record?.phase === 'starting' && latest.record?.pid === process.pid
                 && latest.record?.refreshOperationToken === token) {
-              write(state, { status: 'failed', ...(Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0 ? { startedByAdminId } : {}), message: MESSAGES.failed,
+              write(state, { status: 'failed', ...acceptedAdminMetadata, message: MESSAGES.failed,
                 detail: error.message, switched: false, finishedAt: new Date().toISOString() });
               finishLaunch({ status: 'failed', message: MESSAGES.failed, switched: false });
               return;
@@ -306,7 +303,7 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
         finishLaunch({ status: 'running', message: MESSAGES.busy });
       });
       child.once('exit', (code, signal) => {
-        journal('site-refresh.worker-wrapper-exit', { code: Number.isInteger(code) ? code : null,
+        writeRefreshJournal('site-refresh.worker-wrapper-exit', { pid: child.pid, code: Number.isInteger(code) ? code : null,
           signal: typeof signal === 'string' && /^SIG[A-Z0-9]+$/.test(signal) ? signal : null });
         if (!settled) {
           if (!confirmedNoChild) report('Запуск worker не подтверждён; состояние неизвестно, запись сохранена.');

@@ -3,6 +3,28 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 
+let refreshJournalUnavailable = false;
+const REFRESH_JOURNAL_EVENTS = new Set([
+  'site-refresh.worker-spawn-error', 'site-refresh.worker-spawn-requested', 'site-refresh.worker-spawned',
+  'site-refresh.worker-control-error', 'site-refresh.worker-wrapper-exit',
+  'site-refresh.worker-error', 'site-refresh.worker-state',
+]);
+process.stderr.on('error', () => { refreshJournalUnavailable = true; });
+
+export function writeRefreshJournal(event, fields = {}) {
+  if (refreshJournalUnavailable) return;
+  if (!REFRESH_JOURNAL_EVENTS.has(event)) return;
+  const safe = { event };
+  if (typeof fields.phase === 'string' && /^[a-z-]{1,32}$/.test(fields.phase)) safe.phase = fields.phase;
+  if (['running', 'succeeded', 'failed', 'verification-failed', 'interrupted', 'unknown'].includes(fields.status)) safe.status = fields.status;
+  if (Number.isSafeInteger(fields.pid) && fields.pid > 0) safe.pid = fields.pid;
+  if (Number.isInteger(fields.code) && fields.code >= 0 && fields.code <= 255) safe.code = fields.code;
+  if (['EACCES', 'EEXIST', 'EINVAL', 'EIO', 'ENOENT', 'ENOSPC', 'EPERM', 'ETIMEDOUT', 'WORKER_CONTROL_ERROR']
+    .includes(fields.errorCode)) safe.errorCode = fields.errorCode;
+  if (typeof fields.signal === 'string' && /^SIG[A-Z0-9]{1,12}$/.test(fields.signal)) safe.signal = fields.signal;
+  try { process.stderr.write(`${JSON.stringify(safe)}\n`); } catch { refreshJournalUnavailable = true; }
+}
+
 export const MESSAGES = {
   failed: 'Сборка не удалась. Действующий сайт не менялся.',
   interrupted: 'Сборка прервана. Действующий сайт не менялся.',

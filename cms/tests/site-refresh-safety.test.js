@@ -225,10 +225,12 @@ for(const kind of ['missing','other-commit']) test(`failed Restore (${kind}) kee
 
 test('real spawn failure reports failed and releases only its own lock', async (t) => {
  const f=fixture(t); writeFileSync(f.state,JSON.stringify({status:'succeeded',releaseId:'current',switched:true}));
- const result=await refresh.launchRefresh({hostPublicationStatus:()=>null,workerPath:'/nonexistent/worker.js',spawnWorker:(_command,_args,options)=>spawn('/nonexistent/ikpk-worker',[],options)});
+ const result=await refresh.launchRefresh({hostPublicationStatus:()=>null,startedByAdminId:81,workerPath:'/nonexistent/worker.js',spawnWorker:(_command,_args,options)=>spawn('/nonexistent/ikpk-worker',[],options)});
  assert.equal(result.status,'failed');
  for(let i=0;i<100 && JSON.parse(readFileSync(f.state,'utf8')).status!=='failed';i++) await delay(10);
- assert.equal(JSON.parse(readFileSync(f.state,'utf8')).status,'failed');
+ const failed=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(failed.status,'failed');
+ assert.equal(failed.startedByAdminId,81);
  assertDestinationLock(f.destinationLock);
 });
 
@@ -247,7 +249,7 @@ test('controller retains the destination flock until delayed spawn error is hand
  assertDestinationLock(f.destinationLock);
 });
 
-test('refresh stores the authenticated initiator privately and inherits only worker output sinks', async (t) => {
+test('refresh intent stores its accepted initiator privately and inherits only worker output sinks', async (t) => {
  const f=fixture(t); writeFileSync(f.state,JSON.stringify({status:'succeeded',releaseId:'current',switched:true}));
  let child; let spawnOptions;
  const launched=refresh.launchRefresh({hostPublicationStatus:()=>null,workerPath:'/unused/worker.js',startedByAdminId:73,
@@ -259,6 +261,23 @@ test('refresh stores the authenticated initiator privately and inherits only wor
  const stored=JSON.parse(readFileSync(f.state,'utf8'));
  assert.equal(stored.startedByAdminId,73);
  assert.equal(JSON.stringify(publicView(stored)).includes('startedByAdminId'),false);
+});
+
+test('authenticated POST binds the audit id to ctx user and hides it from GET and POST', async (t) => {
+ const f=fixture(t);
+ const ctx={state:{user:{id:73}},request:{body:{startedByAdminId:999}}};
+ await f.post(ctx);
+ assert.doesNotMatch(JSON.stringify(ctx.body), /startedByAdminId|73|999/);
+ await waitUntil(()=>{
+  try {
+   const state=JSON.parse(readFileSync(f.state,'utf8'));
+   return state.startedByAdminId===73 && state.status!=='running';
+  } catch { return false; }
+ },'worker did not write a terminal state with the authenticated initiator');
+ const saved=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(saved.startedByAdminId,73);
+ const getCtx={state:{user:{id:73}}}; await f.get(getCtx);
+ assert.doesNotMatch(JSON.stringify(getCtx.body), /startedByAdminId|73|999/);
 });
 
 for (const value of [{}, {status:'mystery'}, {status:'failed',switched:true,releaseId:'current'}, {status:'succeeded',switched:true,releaseId:'../../escape'}, {status:'running',phase:'mystery',pid:123,switched:false}]) test(`invalid state is preserved: ${JSON.stringify(value)}`, async (t) => {

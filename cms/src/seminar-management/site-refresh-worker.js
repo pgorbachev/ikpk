@@ -23,20 +23,15 @@ import {
   verifyRelease,
   workspaceReady,
   writeJsonAtomic,
+  writeRefreshJournal,
 } from './site-refresh-operation.js';
 
 function statePath() {
   return refreshStatePath(process.env);
 }
 
-let journalSinkUnavailable = false;
-process.stderr.on('error', () => { journalSinkUnavailable = true; });
-
 function writeState(record) {
-  const previous = readStateFile(statePath(), process.env.IKPK_WEB_ROOT);
-  const startedByAdminId = record.startedByAdminId ?? previous.record?.startedByAdminId;
-  const stored = { ...record, workerPid: process.pid,
-    ...(Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0 ? { startedByAdminId } : {}) };
+  const stored = { ...record, workerPid: process.pid };
   // Keep the detached worker identity in terminal records too: an operator may
   // observe the terminal write just before this process exits and releases its lock.
   writeJsonAtomic(statePath(), stored);
@@ -44,8 +39,8 @@ function writeState(record) {
     const phase = typeof stored.phase === 'string' && /^[a-z-]{1,32}$/.test(stored.phase) ? stored.phase : null;
     const status = ['running', 'succeeded', 'failed', 'verification-failed', 'interrupted'].includes(stored.status)
       ? stored.status : 'unknown';
-    if (!journalSinkUnavailable) process.stderr.write(`${JSON.stringify({ event: 'site-refresh.worker-state', phase, status, pid: process.pid })}\n`);
-  } catch { journalSinkUnavailable = true; /* Logging must never affect refresh. */ }
+    writeRefreshJournal('site-refresh.worker-state', { phase, status, pid: process.pid });
+  } catch { /* Logging must never affect refresh. */ }
 }
 
 function writeCleanupState(releaseId, patch) {
@@ -170,11 +165,13 @@ export async function executeRefresh({ registryReader = historicalRegistryEnviro
     const intent = { ...loaded.record };
     delete intent.refreshOperationToken;
     writeState({ ...intent, pid: process.pid, workerPid: process.pid });
-    return executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd);
+    const refreshMetadata = Number.isSafeInteger(intent.startedByAdminId) && intent.startedByAdminId > 0
+      ? { startedByAdminId: intent.startedByAdminId } : {};
+    return executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd, refreshMetadata);
   }, { wait: true });
 }
 
-async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd) {
+async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd, refreshMetadata) {
   let result;
   let buildOutputName = null;
   let historicalRegistry;
@@ -192,8 +189,8 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
       webRoot,
       pid: process.pid,
       now: () => new Date().toISOString(),
-      write: (record) => writeState(record.status === 'succeeded'
-        ? { ...record, cleanupPending: true, buildArtifactsCleanupPending: true } : record),
+      write: (record) => writeState({ ...record, ...refreshMetadata, ...(record.status === 'succeeded'
+        ? { cleanupPending: true, buildArtifactsCleanupPending: true } : {}) }),
       workspaceReady: () => workspaceReady(workspace),
       capture: () => {
         historicalRegistry = registryReader({ required: historyRequired, requireCohort: historyRequired });
