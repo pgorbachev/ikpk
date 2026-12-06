@@ -2178,6 +2178,21 @@ class OrdinaryProjectorEquivalenceTests(unittest.TestCase):
                     operator.production_paired_schema_from_commit(new, root / "new"))
         self.assertIn(pair, operator.REVIEWED_ADDITIVE_SCHEMA_PAIRS)
 
+    def test_astro_714_pair_matches_the_exact_git_trees_and_same_cms_schema(self):
+        old = "d67ee357e03e275397d7f791f92f27d3e636ed01"
+        new = "871387c3dca07188e575b46cdaac7acab9e035fb"
+        old_contract = operator.production_projector_contract(old, old)
+        new_contract = operator.production_projector_contract(new, new)
+        self.assertEqual(old_contract, "f42940e926b43232debb3a5256a1c5813d34eabc33bc1b5315492ffa7430ffed")
+        self.assertEqual(new_contract, "0a04ad641c6b93bd32fd07ebbf634380df7d76aff11911056eba1db19700918e")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            schemas = (operator.production_paired_schema_from_commit(old, root / "old"),
+                       operator.production_paired_schema_from_commit(new, root / "new"))
+        self.assertEqual(schemas[0], schemas[1])
+        self.assertEqual(schemas[0], "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6")
+        self.assertIn((old, old_contract, new_contract), operator.REVIEWED_ORDINARY_PROJECTOR_PAIRS)
+
     def test_historical_projector_offline_install_timeout_is_a_clear_refusal(self):
         original_run = subprocess.run
 
