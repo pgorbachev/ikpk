@@ -34,12 +34,14 @@ import { join } from 'path';
 const ROOT = join(import.meta.dirname, '..', '..');
 const BOOTSTRAP_REL = 'scripts/bootstrap-vps.sh';
 const REDIRECTS_REL = 'deploy/nginx-redirects.conf';
+const TRIAL_TLS_REL = 'deploy/trial/setup-https-ip.sh';
 
 /** Разделитель heredoc'а, порождающего vhost. Переименование = предмет исчез. */
 const HEREDOC = 'NGINX';
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const PAGES = 'public, max-age=0, must-revalidate';
+const CSP_REPORT_ONLY = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
 
 // ---------------------------------------------------------------------------
 // Разбор
@@ -371,6 +373,27 @@ function extractVhostText(): string {
     .join('\n')
     .replace(/\\\$/g, '$')
     .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '$$$1');
+}
+
+function extractTrialTlsVhost(): Block {
+  // Это только TLS renderer пробного контура. Production и staging TLS vhosts живут
+  // отдельно на хостах и здесь не генерируются.
+  const script = readFileSync(join(ROOT, TRIAL_TLS_REL), 'utf-8');
+  const match = script.match(/desired="\$\(cat <<NGINX\n([\s\S]*?)\nNGINX\n\)"/);
+  if (!match?.[1]) {
+    throw new Error(`ПРОВЕРИТЬ НЕ УДАЛОСЬ: TLS vhost в ${TRIAL_TLS_REL} не найден.`);
+  }
+  const text = match[1]
+    .replace(/\\\$/g, '$')
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '$$$1');
+  const servers = parseConfig(stripComments(text)).children.filter((block) => block.name === 'server');
+  const tlsServers = servers.filter((server) =>
+    server.directives.some((directive) => directive.name === 'listen' && directive.args.includes('443')),
+  );
+  if (tlsServers.length !== 1) {
+    throw new Error(`ПРОВЕРИТЬ НЕ УДАЛОСЬ: ожидался один TLS vhost в ${TRIAL_TLS_REL}, найдено ${tlsServers.length}.`);
+  }
+  return tlsServers[0];
 }
 
 let memo: Parsed | undefined;
@@ -744,14 +767,9 @@ describe('раздача: кеш-политика и сжатие в текст�
     expect(decls[0].value, 'серверное умолчание отдаёт не политику страниц').toBe(PAGES);
   });
 
-  // Характеризационная: `location /` не объявляет заголовков и сейчас, требование лишь
-  // запрещает это изменить. Закрывается мутацией 4.16 (добавить в `location /` свой
-  // `add_header Cache-Control`). Правила перенаправления от этой мутации не страдают —
-  // они отдельные блоки `location = <адрес>` и наследуют прямо от `server`, а не через
-  // `location /`, который им не родитель. Ломается другое: страницы отвечают политикой
-  // этого блока вместо серверного умолчания, а сам блок теряет весь серверный набор
-  // заголовков целиком (design.md, Решение 3).
-  it('2.4 [GREEN-BY-DESIGN] блок location / своего Cache-Control не объявляет — он наследует серверный', () => {
+  // `location /` теперь сам несёт весь набор заголовков HTML: nginx 1.28 не складывает
+  // `add_header` уровней. Срок и модификатор при этом остаются равны прежнему умолчанию.
+  it('2.4 location / сохраняет прежний Cache-Control, объявляя локальные заголовки', () => {
     const parsed = cfg();
     const root = parsed.locs.find((l) => l.kind === 'prefix' && l.pattern === '/');
     expect(
@@ -759,11 +777,10 @@ describe('раздача: кеш-политика и сжатие в текст�
       'в конфигурации нет блока location / — предмет проверки изменился, а вместе с ним ' +
         'и обработчик, который держит try_files',
     ).toBeDefined();
-    expect(
-      cacheControls(root!.block).length,
-      'location / объявил свой Cache-Control. Он обязан наследовать серверный: тем же ' +
-        'наследованием живут правила перенаправления, подключаемые include',
-    ).toBe(0);
+    const decls = cacheControls(root!.block).map((d) => readCacheDecl(d, 'location /'));
+    expect(decls.length, 'location / теряет прежнюю политику страниц').toBe(1);
+    expect(decls[0].value).toBe(PAGES);
+    expect(decls[0].always).toBe(true);
   });
 
   // 2.5 — always. Мутация 4.11 (снять always с политики страниц).
@@ -1195,6 +1212,61 @@ describe('раздача: кеш-политика и сжатие в текст�
     expect(kind('/inoe/nekiy.pf_fragment')).toBe('regex');
     // Иначе — самый длинный обычный префикс.
     expect(kind('/kontakty')).toBe('/');
+  });
+});
+
+describe('публичный vhost: минимальное укрепление ответов', () => {
+  it('отключает раскрытие версии nginx в managed HTTP vhost', () => {
+    const declarations = cfg().server.directives.filter((directive) => directive.name === 'server_tokens');
+    expect(declarations.map((directive) => directive.args)).toEqual([['off']]);
+  });
+
+  it('отключает раскрытие версии nginx в проверяемом TLS renderer trial', () => {
+    const tlsDeclarations = extractTrialTlsVhost().directives.filter((directive) => directive.name === 'server_tokens');
+    expect(tlsDeclarations.map((directive) => directive.args)).toEqual([['off']]);
+  });
+
+  it('ограничивает nosniff и CSP Report-Only статическими location, повторяя их при своих заголовках', () => {
+    const parsed = cfg();
+    const header = (block: Block, name: string): Directive[] =>
+      addHeaders(block).filter((directive) => directive.args[0] === name);
+
+    expect(header(parsed.server, 'X-Content-Type-Options')).toEqual([]);
+    expect(header(parsed.server, 'Content-Security-Policy-Report-Only')).toEqual([]);
+
+    const locationsWithOwnHeaders = parsed.locs.filter((loc) => cacheControls(loc.block).length > 0);
+    expect(locationsWithOwnHeaders.length, 'в основном vhost нет location со своими заголовками').toBeGreaterThan(0);
+    const missing = locationsWithOwnHeaders
+      .filter((loc) =>
+        header(loc.block, 'X-Content-Type-Options').length !== 1 ||
+        JSON.stringify(header(loc.block, 'X-Content-Type-Options')[0]?.args) !==
+          JSON.stringify(['X-Content-Type-Options', 'nosniff', 'always']) ||
+        header(loc.block, 'Content-Security-Policy-Report-Only').length !== 1 ||
+        JSON.stringify(header(loc.block, 'Content-Security-Policy-Report-Only')[0]?.args) !==
+          JSON.stringify(['Content-Security-Policy-Report-Only', CSP_REPORT_ONLY, 'always']),
+      )
+      .map((loc) => loc.block.header);
+    expect(missing, `статические location потеряют security headers: ${missing.join(', ')}`).toEqual([]);
+  });
+
+  it('возвращает 404 для canary URL, каталога и прямого HTML файла', () => {
+    const parsed = cfg();
+    for (const uri of [
+      '/rich-content-canary',
+      '/rich-content-canary/',
+      '/rich-content-canary/index.html',
+    ]) {
+      const location = matchLocation(parsed.locs, uri);
+      expect(location, `нет location для ${uri}`).toBeTruthy();
+      expect(
+        location!.block.directives.filter((directive) => directive.name === 'return').map((directive) => directive.args),
+        `${uri} обслуживается содержимым canary вместо 404`,
+      ).toContainEqual(['404']);
+    }
+
+    const sibling = matchLocation(parsed.locs, '/rich-content-canaryx');
+    expect(sibling?.block.directives.some((directive) => directive.name === 'return' && directive.args[0] === '404'))
+      .toBe(false);
   });
 });
 

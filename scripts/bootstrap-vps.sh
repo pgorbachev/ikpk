@@ -833,6 +833,7 @@ server {
   root ${WEB_ROOT}/current;
   index index.html;
 
+  server_tokens off;
   add_header Cache-Control "public, max-age=0, must-revalidate" always;
 
   gzip on;
@@ -851,27 +852,47 @@ server {
   include ${WEB_ROOT}/shared/nginx-redirects.conf;
 
   location ^~ /_astro/ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=31536000, immutable";
   }
 
   location ~ \.(pf_fragment|pf_index|pf_meta)\$ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=31536000, immutable";
   }
 
   location ^~ /fonts/ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=2592000";
   }
 
   location ~ ^/favicon\. {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=86400";
   }
 
   location ~ ^/[^/]+\.svg\$ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=86400";
   }
 
   location ~ ^/sitemap.*\.xml\$ {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
     add_header Cache-Control "public, max-age=3600";
+  }
+
+  location = /rich-content-canary {
+    return 404;
+  }
+
+  location ^~ /rich-content-canary/ {
+    return 404;
   }
 
   # Проксирование - снипетом (payments/deploy, живой стенд: ikpk.conf подключает
@@ -886,6 +907,9 @@ server {
   }
 
   location / {
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
+    add_header Cache-Control "public, max-age=0, must-revalidate" always;
     try_files \$uri \$uri/index.html \$uri/ =404;
   }
 
