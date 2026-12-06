@@ -207,6 +207,19 @@ test('неудачная сборка не переключает релиз', a
   assert.equal(result.detail, 'Bearer [скрыто]');
 });
 
+test('исключение сборки сохраняет конечный статус и оставляет прежний релиз', async () => {
+  const { deps, calls } = harness({
+    build: async () => { throw new Error('Bearer secret-token'); },
+  });
+  const result = await runRefresh(deps);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.phase, 'build');
+  assert.equal(result.switched, false);
+  assert.equal(result.detail, 'Bearer [скрыто]');
+  assert.equal(calls.some((call) => call.switchedTo), false);
+  assert.equal(calls.at(-1), result);
+});
+
 test('без настроенной проверки релиз не переключается', async () => {
   let switched = false;
   const { deps } = harness({

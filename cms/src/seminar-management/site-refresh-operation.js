@@ -824,7 +824,12 @@ export async function runRefresh(deps) {
     derivatives,
     switched: false,
   });
-  const built = await deps.build();
+  let built;
+  try {
+    built = await deps.build();
+  } catch (error) {
+    built = { ok: false, detail: redact(error?.message || 'ошибка сборки') };
+  }
   if (!built.ok) {
     return finish(deps, {
       status: 'failed',
