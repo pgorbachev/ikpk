@@ -49,6 +49,7 @@ server {
   listen [::]:443 ssl;
   http2 on;
   server_name ${IP};
+  server_tokens off;
 
   ssl_certificate /etc/letsencrypt/live/${CERT_NAME}/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/${CERT_NAME}/privkey.pem;
