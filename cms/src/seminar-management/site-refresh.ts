@@ -35,8 +35,6 @@ function locations() {
   return { state };
 }
 
-const moduleDir = typeof __dirname === 'string' ? __dirname : join(process.cwd(), 'src', 'seminar-management');
-
 function writeRecord(state, record) {
   const stored = { ...record };
   if (stored.detail) stored.detail = redact(stored.detail);
@@ -235,9 +233,9 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
       refreshOperationToken: token,
       message: 'Обновление запущено. Закрытие вкладки его не отменяет.',
       startedAt: new Date().toISOString(), switched: false });
-    const worker = workerPath || join(moduleDir, 'site-refresh-worker.js');
+    const worker = workerPath || join(__dirname, 'site-refresh-worker.js');
     const systemdRun = existsSync('/bin/systemd-run') || existsSync('/usr/bin/systemd-run');
-    const operationModule = join(moduleDir, 'site-refresh-operation.js');
+    const operationModule = join(__dirname, 'site-refresh-operation.js');
     const entry = `Promise.resolve().then(() => require(${JSON.stringify(worker)}).executeRefresh()).then(() => process.exit(0), () => { require(${JSON.stringify(operationModule)}).writeRefreshJournal('site-refresh.worker-error',{pid:process.pid,errorCode:'WORKER_CONTROL_ERROR'}); process.exit(1) })`;
     const plan = launchPlan({ env: process.env, systemdRun, nodePath: process.execPath, script: entry });
     const env = childEnvironment(process.env);
@@ -263,7 +261,6 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
       catch { /* Durable starting evidence is retained when terminal state cannot be written. */ }
       return { status: 'failed', message: MESSAGES.failed, switched: false };
     }
-    writeRefreshJournal('site-refresh.worker-spawn-requested', { phase: 'starting' });
     let confirmedNoChild = false;
     child.unref();
     return await new Promise((resolve) => {

@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 
 let refreshJournalUnavailable = false;
 const REFRESH_JOURNAL_EVENTS = new Set([
-  'site-refresh.worker-spawn-error', 'site-refresh.worker-spawn-requested', 'site-refresh.worker-spawned',
+  'site-refresh.worker-spawn-error', 'site-refresh.worker-spawned',
   'site-refresh.worker-control-error', 'site-refresh.worker-wrapper-exit',
   'site-refresh.worker-error', 'site-refresh.worker-state',
 ]);

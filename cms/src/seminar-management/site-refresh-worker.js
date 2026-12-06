@@ -35,12 +35,7 @@ function writeState(record) {
   // Keep the detached worker identity in terminal records too: an operator may
   // observe the terminal write just before this process exits and releases its lock.
   writeJsonAtomic(statePath(), stored);
-  try {
-    const phase = typeof stored.phase === 'string' && /^[a-z-]{1,32}$/.test(stored.phase) ? stored.phase : null;
-    const status = ['running', 'succeeded', 'failed', 'verification-failed', 'interrupted'].includes(stored.status)
-      ? stored.status : 'unknown';
-    writeRefreshJournal('site-refresh.worker-state', { phase, status, pid: process.pid });
-  } catch { /* Logging must never affect refresh. */ }
+  writeRefreshJournal('site-refresh.worker-state', { phase: stored.phase, status: stored.status, pid: process.pid });
 }
 
 function writeCleanupState(releaseId, patch) {

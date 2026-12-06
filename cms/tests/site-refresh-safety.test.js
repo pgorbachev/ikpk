@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, writeFileSync, symlinkSync, unlinkSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,8 +9,15 @@ import { EventEmitter } from 'node:events';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import * as refresh from '../src/seminar-management/site-refresh.ts';
 import { hostPublicationStatus, publicView, readStateFile, runRestoreTransaction, writeJsonAtomic } from '../src/seminar-management/site-refresh-operation.js';
+const testModuleDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src/seminar-management');
+const previousDirname = Object.getOwnPropertyDescriptor(globalThis, '__dirname');
+Object.defineProperty(globalThis, '__dirname', { configurable: true, value: testModuleDir });
+const refresh = await import('../src/seminar-management/site-refresh.ts');
+after(() => {
+  if (previousDirname) Object.defineProperty(globalThis, '__dirname', previousDirname);
+  else delete globalThis.__dirname;
+});
 const { registerSiteRefresh } = refresh;
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
