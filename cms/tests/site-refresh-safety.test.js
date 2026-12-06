@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, writeFileSync, symlinkSync, unlinkSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,8 +9,15 @@ import { EventEmitter } from 'node:events';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import * as refresh from '../src/seminar-management/site-refresh.ts';
-import { hostPublicationStatus, readStateFile, runRestoreTransaction, writeJsonAtomic } from '../src/seminar-management/site-refresh-operation.js';
+import { hostPublicationStatus, publicView, readStateFile, runRestoreTransaction, writeJsonAtomic } from '../src/seminar-management/site-refresh-operation.js';
+const testModuleDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src/seminar-management');
+const previousDirname = Object.getOwnPropertyDescriptor(globalThis, '__dirname');
+Object.defineProperty(globalThis, '__dirname', { configurable: true, value: testModuleDir });
+const refresh = await import('../src/seminar-management/site-refresh.ts');
+after(() => {
+  if (previousDirname) Object.defineProperty(globalThis, '__dirname', previousDirname);
+  else delete globalThis.__dirname;
+});
 const { registerSiteRefresh } = refresh;
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -110,12 +117,40 @@ test('Restore completes the selected managed release after its switch worker die
  writeFileSync(join(release,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:switch'}));
  writeFileSync(join(release,'.ikpk-managed-pdfs.json'),'{}');
  unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/managed-switch',join(f.webRoot,'current'));
- writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,releaseId:'managed-switch',previousReleaseId:'releases/retired',switched:false}));
+ writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,releaseId:'managed-switch',previousReleaseId:'releases/retired',startedByAdminId:53,switched:false}));
  const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
  assert.equal(ctx.body.status,'succeeded');
- assert.equal(JSON.parse(readFileSync(f.state,'utf8')).releaseId,'managed-switch');
+ const saved=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(saved.releaseId,'managed-switch');
+ assert.equal(saved.startedByAdminId,53);
  assert.equal(readlinkSync(join(f.webRoot,'current')),'releases/managed-switch');
  assertDestinationLock(f.destinationLock);
+});
+
+test('interrupted switching failure keeps the initiator from that same attempt', async (t) => {
+ const f=fixture(t);
+ const candidate=join(f.webRoot,'releases/content-new'); mkdirSync(candidate);
+ writeFileSync(join(candidate,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:new'}));
+ const previous=join(f.webRoot,'releases/previous'); mkdirSync(previous);
+ writeFileSync(join(previous,'release.json'),JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:previous'}));
+ unlinkSync(join(f.webRoot,'current')); symlinkSync('releases/previous',join(f.webRoot,'current'));
+ writeFileSync(f.state,JSON.stringify({status:'running',phase:'switching',pid:2147483000,workerPid:2147483000,
+   releaseId:'content-new',previousReleaseId:'releases/previous',startedByAdminId:52,switched:false}));
+ const server=createServer((_request,response)=>{
+  response.writeHead(200,{'content-type':'application/json'});
+  response.end(JSON.stringify({commit:'a'.repeat(40),snapshotId:'snap:previous'}));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const address=server.address(); process.env.IKPK_VERIFY_URL=`http://127.0.0.1:${address.port}/release.json`;
+ try {
+  const ctx={state:{user:{id:1}},request:{body:{action:'restore'}}}; await f.post(ctx);
+  assert.equal(ctx.body.status,'failed');
+  const saved=JSON.parse(readFileSync(f.state,'utf8'));
+  assert.equal(saved.phase,'switching');
+  assert.equal(saved.startedByAdminId,52);
+ } finally {
+  server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
+ }
 });
 
 test('Restore rejects a host proof that does not match local release.json', async (t) => {
@@ -225,10 +260,12 @@ for(const kind of ['missing','other-commit']) test(`failed Restore (${kind}) kee
 
 test('real spawn failure reports failed and releases only its own lock', async (t) => {
  const f=fixture(t); writeFileSync(f.state,JSON.stringify({status:'succeeded',releaseId:'current',switched:true}));
- const result=await refresh.launchRefresh({hostPublicationStatus:()=>null,workerPath:'/nonexistent/worker.js',spawnWorker:(_command,_args,options)=>spawn('/nonexistent/ikpk-worker',[],options)});
+ const result=await refresh.launchRefresh({hostPublicationStatus:()=>null,startedByAdminId:81,workerPath:'/nonexistent/worker.js',spawnWorker:(_command,_args,options)=>spawn('/nonexistent/ikpk-worker',[],options)});
  assert.equal(result.status,'failed');
  for(let i=0;i<100 && JSON.parse(readFileSync(f.state,'utf8')).status!=='failed';i++) await delay(10);
- assert.equal(JSON.parse(readFileSync(f.state,'utf8')).status,'failed');
+ const failed=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(failed.status,'failed');
+ assert.equal(failed.startedByAdminId,81);
  assertDestinationLock(f.destinationLock);
 });
 
@@ -245,6 +282,37 @@ test('controller retains the destination flock until delayed spawn error is hand
  assert.equal(result.status,'failed');
  assert.equal(JSON.parse(readFileSync(f.state,'utf8')).status,'failed');
  assertDestinationLock(f.destinationLock);
+});
+
+test('refresh intent stores its accepted initiator privately and inherits only worker output sinks', async (t) => {
+ const f=fixture(t); writeFileSync(f.state,JSON.stringify({status:'succeeded',releaseId:'current',switched:true}));
+ let child; let spawnOptions;
+ const launched=refresh.launchRefresh({hostPublicationStatus:()=>null,workerPath:'/unused/worker.js',startedByAdminId:73,
+  spawnWorker:(_command,_args,options)=>{spawnOptions=options;child=new EventEmitter();child.pid=9876;child.unref=()=>{};return child;}});
+ await waitUntil(()=>child!==undefined,'refresh worker was not spawned');
+ child.emit('spawn');
+ assert.equal((await launched).status,'running');
+ assert.deepEqual(spawnOptions.stdio,['ignore','inherit','inherit']);
+ const stored=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(stored.startedByAdminId,73);
+ assert.equal(JSON.stringify(publicView(stored)).includes('startedByAdminId'),false);
+});
+
+test('authenticated POST binds the audit id to ctx user and hides it from GET and POST', async (t) => {
+ const f=fixture(t);
+ const ctx={state:{user:{id:73}},request:{body:{startedByAdminId:999}}};
+ await f.post(ctx);
+ assert.equal(Object.hasOwn(ctx.body,'startedByAdminId'),false);
+ await waitUntil(()=>{
+  try {
+   const state=JSON.parse(readFileSync(f.state,'utf8'));
+   return state.startedByAdminId===73 && state.status!=='running';
+  } catch { return false; }
+ },'worker did not write a terminal state with the authenticated initiator');
+ const saved=JSON.parse(readFileSync(f.state,'utf8'));
+ assert.equal(saved.startedByAdminId,73);
+ const getCtx={state:{user:{id:73}}}; await f.get(getCtx);
+ assert.equal(Object.hasOwn(getCtx.body,'startedByAdminId'),false);
 });
 
 for (const value of [{}, {status:'mystery'}, {status:'failed',switched:true,releaseId:'current'}, {status:'succeeded',switched:true,releaseId:'../../escape'}, {status:'running',phase:'mystery',pid:123,switched:false}]) test(`invalid state is preserved: ${JSON.stringify(value)}`, async (t) => {

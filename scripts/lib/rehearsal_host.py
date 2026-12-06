@@ -1117,6 +1117,12 @@ def _expire_site_restore(config: dict[str, Any], current_name: str, *, cleanup_p
               "siteUrl": config.get("siteBaseUrl"),
               "startedAt": previous.get("startedAt") or now,
               "finishedAt": now, "switched": True}
+    started_by_admin_id = previous.get("startedByAdminId")
+    if (previous.get("status") == "succeeded" and previous.get("phase") == "done"
+            and previous.get("releaseId") == current_name
+            and isinstance(started_by_admin_id, int) and not isinstance(started_by_admin_id, bool)
+            and 0 < started_by_admin_id <= 9007199254740991):
+        record["startedByAdminId"] = started_by_admin_id
     directory = state_path.parent
     if directory.is_symlink() or not directory.is_dir():
         raise HostFailure("site-refresh state directory is unsafe; release cleanup refused")

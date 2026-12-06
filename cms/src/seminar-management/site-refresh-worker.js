@@ -23,6 +23,7 @@ import {
   verifyRelease,
   workspaceReady,
   writeJsonAtomic,
+  writeRefreshJournal,
 } from './site-refresh-operation.js';
 
 function statePath() {
@@ -30,9 +31,11 @@ function statePath() {
 }
 
 function writeState(record) {
+  const stored = { ...record, workerPid: process.pid };
   // Keep the detached worker identity in terminal records too: an operator may
   // observe the terminal write just before this process exits and releases its lock.
-  writeJsonAtomic(statePath(), { ...record, workerPid: process.pid });
+  writeJsonAtomic(statePath(), stored);
+  writeRefreshJournal('site-refresh.worker-state', { phase: stored.phase, status: stored.status, pid: process.pid });
 }
 
 function writeCleanupState(releaseId, patch) {
@@ -157,11 +160,13 @@ export async function executeRefresh({ registryReader = historicalRegistryEnviro
     const intent = { ...loaded.record };
     delete intent.refreshOperationToken;
     writeState({ ...intent, pid: process.pid, workerPid: process.pid });
-    return executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd);
+    const refreshMetadata = Number.isSafeInteger(intent.startedByAdminId) && intent.startedByAdminId > 0
+      ? { startedByAdminId: intent.startedByAdminId } : {};
+    return executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd, refreshMetadata);
   }, { wait: true });
 }
 
-async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd) {
+async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockFd, refreshMetadata) {
   let result;
   let buildOutputName = null;
   let historicalRegistry;
@@ -179,8 +184,8 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
       webRoot,
       pid: process.pid,
       now: () => new Date().toISOString(),
-      write: (record) => writeState(record.status === 'succeeded'
-        ? { ...record, cleanupPending: true, buildArtifactsCleanupPending: true } : record),
+      write: (record) => writeState({ ...record, ...refreshMetadata, ...(record.status === 'succeeded'
+        ? { cleanupPending: true, buildArtifactsCleanupPending: true } : {}) }),
       workspaceReady: () => workspaceReady(workspace),
       capture: () => {
         historicalRegistry = registryReader({ required: historyRequired, requireCohort: historyRequired });

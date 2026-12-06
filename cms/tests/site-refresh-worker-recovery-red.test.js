@@ -63,7 +63,7 @@ function fixture(t) {
 
 function starting(token, pid = 2147483647) {
   return { status: 'running', phase: 'starting', pid, refreshOperationToken: token,
-    startedAt: new Date().toISOString(), switched: false };
+    startedByAdminId: 91, startedAt: new Date().toISOString(), switched: false };
 }
 
 async function post(f, body = {}) {
@@ -87,11 +87,14 @@ async function startBarrierWorker(f, token, ownerPid = 2147483647) {
     });
   `;
   const worker = spawn(process.execPath, ['--input-type=module', '-e', code], {
-    stdio: 'ignore', env: { ...process.env, IKPK_REFRESH_OWNER_PID: String(ownerPid),
+    stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, IKPK_REFRESH_OWNER_PID: String(ownerPid),
       IKPK_REFRESH_OPERATION_TOKEN: token },
   });
+  let stderr = '';
+  worker.stderr.setEncoding('utf8');
+  worker.stderr.on('data', (chunk) => { stderr += chunk; });
   await waitUntil(() => existsSync(ready), 'real CMS worker did not reach the pre-lock barrier');
-  return { worker, release };
+  return { worker, release, stderrText: () => stderr };
 }
 
 test('dead starting worker can be cancelled and the next POST can start a fresh attempt', async (t) => {
@@ -109,6 +112,7 @@ test('dead starting worker can be cancelled and the next POST can start a fresh 
   assert.equal(saved.status, 'failed');
   assert.equal(saved.switched, false);
   assert.equal(saved.refreshOperationToken, undefined);
+  assert.equal(saved.startedByAdminId, 91);
 
   // Keep the next POST from creating a worker: reaching readiness proves the
   // cancelled record no longer blocks a new attempt as stale `interrupted`.
@@ -223,15 +227,22 @@ for (const scenario of ['trusted', 'stderr-only', 'no-temp-dir']) test(`worker d
     throw new Error('/private/file.js secret-token');
   `);
   writeJsonAtomic(f.state, starting(token));
-  const { worker, release } = await startBarrierWorker(f, token);
+  const { worker, release, stderrText } = await startBarrierWorker(f, token);
   const exited = once(worker, 'exit');
+  const closed = once(worker, 'close');
   writeFileSync(release, 'continue');
   const [code] = await exited;
+  await closed;
   assert.equal(code, 0);
   const record = JSON.parse(readFileSync(f.state, 'utf8'));
   assert.equal(record.status, 'failed');
   assert.equal(record.phase, 'capture');
   assert.equal(record.switched, false);
+  assert.equal(record.startedByAdminId, 91);
+  const journal = stderrText().split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  assert.ok(journal.some((entry) => entry.event === 'site-refresh.worker-state'
+    && entry.phase === 'capture' && entry.status === 'failed' && entry.pid === worker.pid));
+  assert.doesNotMatch(stderrText(), /private\/file\.js|secret-token/);
   const ctx = { state: { user: { id: 1 } } };
   await f.get(ctx);
   const diagnostic = readFileSync(f.capture, 'utf8');

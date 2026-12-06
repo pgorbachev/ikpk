@@ -127,6 +127,22 @@ class ReleaseCleanupTests(unittest.TestCase):
         self.assertIsNone(finished['previousReleaseId'])
         self.assertFalse(self.marker.exists())
 
+    def test_housekeeping_preserves_only_the_current_success_initiator(self):
+        state = json.loads(self.cms_state.read_text())
+        state['startedByAdminId'] = 73
+        self.cms_state.write_text(json.dumps(state))
+
+        host._cleanup_site_releases(self.config, self.state, 'flow-one')
+
+        cleaned = json.loads(self.cms_state.read_text())
+        self.assertEqual(cleaned.get('startedByAdminId'), 73)
+
+        state = {**cleaned, 'startedByAdminId': 74}
+        self.cms_state.write_text(json.dumps(state))
+        host._expire_site_restore(self.config, self.old.name, cleanup_pending=False)
+        mismatched = json.loads(self.cms_state.read_text())
+        self.assertNotIn('startedByAdminId', mismatched)
+
     def test_static_main_cleanup_retains_exact_journal_rollback_target(self):
         stale = self.releases / ('c' * 40 + '-stale')
         stale.mkdir()

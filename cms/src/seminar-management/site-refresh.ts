@@ -27,6 +27,7 @@ import {
   withPublicationLock,
   verifyRelease,
   writeJsonAtomic,
+  writeRefreshJournal,
 } from './site-refresh-operation.js';
 
 function locations() {
@@ -39,6 +40,17 @@ function writeRecord(state, record) {
   if (stored.detail) stored.detail = redact(stored.detail);
   delete stored.env;
   writeJsonAtomic(state, stored);
+}
+
+function startedByMetadata(record) {
+  return Number.isSafeInteger(record?.startedByAdminId) && record.startedByAdminId > 0
+    ? { startedByAdminId: record.startedByAdminId } : {};
+}
+
+function safeControlErrorCode(error) {
+  const code = error?.code;
+  return ['EACCES', 'EEXIST', 'EINVAL', 'EIO', 'ENOENT', 'ENOSPC', 'EPERM', 'ETIMEDOUT'].includes(code)
+    ? code : 'WORKER_CONTROL_ERROR';
 }
 
 async function actorMayRefresh(strapi, user) {
@@ -106,7 +118,7 @@ export function registerSiteRefresh(strapi, deps: {
           ctx.body = { status: 'failed', message: MESSAGES.failed, canRestore: await actorMayRestore(strapi, ctx.state.user) };
           return;
         }
-        const result = await launchRefresh({ hostPublicationStatus: readHostPublication });
+        const result = await launchRefresh({ hostPublicationStatus: readHostPublication, startedByAdminId: ctx.state.user.id });
         ctx.body = result && typeof result === 'object'
           ? { ...result, canRestore: await actorMayRestore(strapi, ctx.state.user) }
           : { status: 'failed', message: MESSAGES.failed, canRestore: await actorMayRestore(strapi, ctx.state.user) };
@@ -132,6 +144,8 @@ async function cancelStarting({ token, ownerPid }: { token?: string, ownerPid?: 
         return { status: 'failed', message: MESSAGES.corrupt };
       }
       const cancelled = { status: 'failed', message: 'Запуск обновления отменён. Действующий сайт не менялся.',
+        ...(Number.isSafeInteger(record.startedByAdminId) && record.startedByAdminId > 0
+          ? { startedByAdminId: record.startedByAdminId } : {}),
         startedAt: record.startedAt, finishedAt: new Date().toISOString(), switched: false };
       writeRecord(state, cancelled);
       return publicView(cancelled);
@@ -197,7 +211,7 @@ function publicationTransportUnresolved(webRoot) {
   return false;
 }
 
-export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, workerPath = null,
+export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, workerPath = null, startedByAdminId = 0,
   report = console.error, hostPublicationStatus: readHostPublication = hostPublicationStatus } = {}) {
   const { state } = locations();
   let publicationFd;
@@ -217,13 +231,17 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
     if (!refreshReady(process.env)) return { status: 'failed', message: MESSAGES.notPrepared };
 
     const token = randomBytes(16).toString('hex');
+    const acceptedAdminMetadata = Number.isSafeInteger(startedByAdminId) && startedByAdminId > 0
+      ? { startedByAdminId } : {};
     write(state, { status: 'running', phase: 'starting', pid: process.pid,
+      ...acceptedAdminMetadata,
       refreshOperationToken: token,
       message: 'Обновление запущено. Закрытие вкладки его не отменяет.',
       startedAt: new Date().toISOString(), switched: false });
     const worker = workerPath || join(__dirname, 'site-refresh-worker.js');
     const systemdRun = existsSync('/bin/systemd-run') || existsSync('/usr/bin/systemd-run');
-    const entry = `require(${JSON.stringify(worker)}).executeRefresh().then(() => process.exit(0), () => process.exit(1))`;
+    const operationModule = join(__dirname, 'site-refresh-operation.js');
+    const entry = `Promise.resolve().then(() => require(${JSON.stringify(worker)}).executeRefresh()).then(() => process.exit(0), () => { require(${JSON.stringify(operationModule)}).writeRefreshJournal('site-refresh.worker-error',{pid:process.pid,errorCode:'WORKER_CONTROL_ERROR'}); process.exit(1) })`;
     const plan = launchPlan({ env: process.env, systemdRun, nodePath: process.execPath, script: entry });
     const env = childEnvironment(process.env);
     env.IKPK_REFRESH_OWNER_PID = String(process.pid);
@@ -233,14 +251,15 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
       env.DBUS_SESSION_BUS_ADDRESS = process.env.DBUS_SESSION_BUS_ADDRESS;
     }
     let child;
-    try { child = spawnWorker(plan.command, plan.args, { detached: true, stdio: 'ignore', env }); }
+    try { child = spawnWorker(plan.command, plan.args, { detached: true, stdio: ['ignore', 'inherit', 'inherit'], env }); }
     catch (error) {
+      writeRefreshJournal('site-refresh.worker-spawn-error', { errorCode: safeControlErrorCode(error) });
       const latest = readStateFile(state);
       try {
         if (latest.readable && latest.record?.status === 'running'
             && latest.record?.phase === 'starting' && latest.record?.pid === process.pid
             && latest.record?.refreshOperationToken === token) {
-          write(state, { status: 'failed', message: MESSAGES.failed,
+          write(state, { status: 'failed', ...acceptedAdminMetadata, message: MESSAGES.failed,
             detail: error?.message, switched: false, finishedAt: new Date().toISOString() });
         }
       }
@@ -256,8 +275,12 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
         settled = true;
         resolve(result);
       };
-      child.once('spawn', () => finishLaunch({ status: 'running', message: MESSAGES.busy }));
+      child.once('spawn', () => {
+        writeRefreshJournal('site-refresh.worker-spawned', { pid: child.pid, phase: 'starting' });
+        finishLaunch({ status: 'running', message: MESSAGES.busy });
+      });
       child.on('error', (error) => {
+        writeRefreshJournal('site-refresh.worker-control-error', { pid: child.pid, errorCode: safeControlErrorCode(error) });
         if (settled) return;
         // A pre-spawn error with no assigned pid proves no child exists. The
         // controller still owns publicationFd, so terminalize only our intent.
@@ -268,7 +291,7 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
             if (latest.readable && latest.record?.status === 'running'
                 && latest.record?.phase === 'starting' && latest.record?.pid === process.pid
                 && latest.record?.refreshOperationToken === token) {
-              write(state, { status: 'failed', message: MESSAGES.failed,
+              write(state, { status: 'failed', ...acceptedAdminMetadata, message: MESSAGES.failed,
                 detail: error.message, switched: false, finishedAt: new Date().toISOString() });
               finishLaunch({ status: 'failed', message: MESSAGES.failed, switched: false });
               return;
@@ -281,7 +304,9 @@ export async function launchRefresh({ write = writeRecord, spawnWorker = spawn, 
         if (child.pid === undefined) report('Запуск worker не подтверждён; состояние неизвестно, запись сохранена.');
         finishLaunch({ status: 'running', message: MESSAGES.busy });
       });
-      child.once('exit', () => {
+      child.once('exit', (code, signal) => {
+        writeRefreshJournal('site-refresh.worker-wrapper-exit', { pid: child.pid, code: Number.isInteger(code) ? code : null,
+          signal: typeof signal === 'string' && /^SIG[A-Z0-9]+$/.test(signal) ? signal : null });
         if (!settled) {
           if (!confirmedNoChild) report('Запуск worker не подтверждён; состояние неизвестно, запись сохранена.');
           finishLaunch({ status: 'running', message: MESSAGES.busy });
@@ -422,7 +447,7 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
                 || latestCurrent !== previousTarget) {
               return { status: 'failed', message: MESSAGES.corrupt, switched: false };
             }
-            const failed = { status: 'failed', phase: 'switching', message: MESSAGES.failed,
+            const failed = { status: 'failed', phase: 'switching', ...startedByMetadata(loaded.record), message: MESSAGES.failed,
               releaseId: loaded.record.releaseId, previousReleaseId: previousTarget,
               startedAt: loaded.record.startedAt, finishedAt: new Date().toISOString(), switched: false };
             writeRecord(state, failed);
@@ -478,7 +503,7 @@ async function restorePrevious({ hostPublicationStatus: readHostPublication = ho
           if (!latest.readable || JSON.stringify(latest.record) !== JSON.stringify(loaded.record)
               || latestCurrent !== expectedCurrent) return publicView(current);
           const completed = {
-            status: 'succeeded', phase: 'done', message: MESSAGES.succeeded,
+            status: 'succeeded', phase: 'done', ...startedByMetadata(loaded.record), message: MESSAGES.succeeded,
             releaseId: current.releaseId, commit: identity.commit, snapshotId: identity.snapshotId,
             switched: true, startedAt: loaded.record.startedAt || current.startedAt || null,
             finishedAt: new Date().toISOString(), siteUrl: process.env.IKPK_VERIFY_URL || null,
