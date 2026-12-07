@@ -35,6 +35,9 @@ WorkingDirectory=/opt/ikpk-payments
 # «unit failed» от systemd, которое видно немедленно.
 EnvironmentFile=/etc/ikpk-payments/%i.env
 Environment=PAYMENT_DATA_DIR=/var/lib/ikpk-payments/%i
+StateDirectory=ikpk-payments/%i
+StateDirectoryMode=0700
+UMask=0077
 # Bind — явно конфигурацией инстанции, а не умолчанием кода (design.md, Решение 13).
 Environment=PAYMENT_LISTEN_HOST=127.0.0.1
 Environment=PAYMENT_LISTEN_PORT=8787

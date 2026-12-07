@@ -159,6 +159,7 @@ type AppModule = {
     env: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
     now?: () => Date;
+    syncDirectory?: (fd: number) => void;
   }) => {
     start: () => Promise<{ port: number; url: string }>;
     stop: () => Promise<void>;
@@ -188,7 +189,9 @@ export async function startPaymentService(opts: {
   seedRecords?: PaymentRecord[];
   seedJournal?: VerificationJournalEntry[];
   seedCanary?: unknown;
+  skipCanarySeed?: boolean;
   emptyFingerprints?: boolean;
+  syncDirectory?: (fd: number) => void;
 }): Promise<StartedService> {
   assertPaymentServiceExists();
   const yookassa = await startYooKassaMock();
@@ -210,7 +213,7 @@ export async function startPaymentService(opts: {
   if (opts.now) env.PAYMENT_NOW = opts.now().toISOString();
 
   if (opts.seedCanary !== undefined) writeFileSync(paths.canaryPath, JSON.stringify(opts.seedCanary));
-  else if (env.HMAC_KEY_CURRENT && env.HMAC_KEY_CURRENT_VERSION) {
+  else if (!opts.skipCanarySeed && env.HMAC_KEY_CURRENT && env.HMAC_KEY_CURRENT_VERSION) {
     // In-process тесты передают fetch для мока ЮKassa; охрана canary от этого не
     // зависит. Журнал сажается отдельно, а не через отключение fail-closed.
     const digest = createHmac('sha256', env.HMAC_KEY_CURRENT)
@@ -236,6 +239,7 @@ export async function startPaymentService(opts: {
     env,
     fetch: wrappedFetch,
     now: clock,
+    syncDirectory: opts.syncDirectory,
   });
   const started = await app.start();
   return {
