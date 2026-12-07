@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Box, Button, Typography } from '@strapi/design-system';
 import { useFetchClient } from '@strapi/strapi/admin';
+import { Link } from 'react-router-dom';
 import { refreshStatusLines, type RefreshStatusView } from '../../seminar-management/refresh-status-copy';
 
 type Status = RefreshStatusView & {
   siteUrl?: string | null;
   previousReleaseId?: string | null;
   canRestore?: boolean;
+  diagnostics?: { total: number; truncated: boolean; entries: { label: string; reason: string; action: string; href: string | null }[] } | null;
 };
 
 export function SiteRefreshPage() {
@@ -60,6 +62,18 @@ export function SiteRefreshPage() {
         <Typography>{lines.message}</Typography>
         {lines.phase ? <Typography tag="p">{lines.phase}</Typography> : null}
         {lines.attempt ? <Typography tag="p">{lines.attempt}</Typography> : null}
+        {status?.diagnostics ? (
+          <Box paddingTop={3}>
+            <Typography tag="h2">Проблемные записи: {status.diagnostics.total}</Typography>
+            {status.diagnostics.entries.map((entry, index) => (
+              <Box key={`${entry.label}-${index}`} paddingTop={2}>
+                <Typography tag="h3">{entry.href ? <Link to={entry.href}>{entry.label}</Link> : entry.label}: {entry.reason}</Typography>
+                <Typography tag="p">Что сделать: {entry.action}</Typography>
+              </Box>
+            ))}
+            {status.diagnostics.truncated ? <Typography tag="p">Показана часть списка; всего записей с проблемами: {status.diagnostics.total}.</Typography> : null}
+          </Box>
+        ) : null}
         {status?.siteUrl ? (
           <Typography tag="p">
             <a href="/">Открыть сайт</a>

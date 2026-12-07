@@ -281,6 +281,28 @@ describe('контракт данных проверяется до генера
     );
   });
 
+  it('сопоставляет диагностику programs с documentId исходной course_groups записи', () => {
+    const snapshot = snapshotWith({
+      institutes: [{ slug: 'inst-1' }],
+      course_groups: [{ id: 22, documentId: 'group-doc-22', slug: 'group-1', name: 'Group', institute: 'inst-missing' }],
+    });
+    const directory = mkdtempSync(join(tmpdir(), 'ikpk-refresh-diagnostic-test-'));
+    const path = join(directory, 'diagnostic');
+    vi.stubEnv('IKPK_REFRESH_DIAGNOSTIC_FILE', path);
+    try {
+      expect(() => {
+        try { assertCaptureSnapshotContract(snapshot); } catch (error) { reportSnapshotContractError(error); }
+      }).toThrow(/контракт снимка нарушен/);
+      const diagnostic = JSON.parse(readFileSync(path, 'utf8'));
+      expect(diagnostic).toMatchObject({ total: 1, entries: [
+        expect.objectContaining({ type: 'programs', documentId: 'group-doc-22', rule: 'broken-relation' }),
+      ] });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('передаёт CMS номер проведения из нарушения контракта и сохраняет отказ', () => {
     const snapshot = wholeSnapshot();
     Object.assign(snapshot.content.types.schedule[0]!, { id: 72, slug: '73', seminar: 'sem-missing' });
@@ -295,8 +317,65 @@ describe('контракт данных проверяется до генера
           reportSnapshotContractError(error);
         }
       }).toThrow(/контракт снимка нарушен/);
-      expect(readFileSync(path, 'utf8')).toBe('72');
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+        version: 1, total: 1, truncated: false,
+        entries: [expect.objectContaining({ type: 'schedule', recordId: '72', rule: 'broken-relation' })],
+      });
     } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('передаёт ограниченную структурированную диагностику известных нарушений без содержимого записей', () => {
+    const snapshot = wholeSnapshot();
+    delete snapshot.content.types.schedule;
+    snapshot.content.types.schedule_entries = [
+      { id: 72, documentId: 'schedule-doc-72', slug: 'spring-72', seminar: 'sem-missing', price: -1 },
+      { id: 73, documentId: 'schedule-doc-73', slug: 'spring-73', seminar: 'sem-missing', price: -2 },
+    ];
+    const directory = mkdtempSync(join(tmpdir(), 'ikpk-refresh-diagnostic-test-'));
+    const path = join(directory, 'diagnostic');
+    vi.stubEnv('IKPK_REFRESH_DIAGNOSTIC_FILE', path);
+    try {
+      expect(() => {
+        try { assertCaptureSnapshotContract(snapshot); } catch (error) { reportSnapshotContractError(error); }
+      }).toThrow(/контракт снимка нарушен/);
+      const diagnostic = JSON.parse(readFileSync(path, 'utf8'));
+      expect(diagnostic).toMatchObject({ version: 1, total: 2, truncated: false });
+      expect(diagnostic.entries).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'schedule', recordId: '72', documentId: 'schedule-doc-72', rule: 'broken-relation' }),
+        expect.objectContaining({ type: 'schedule', recordId: '72', documentId: 'schedule-doc-72', rule: 'invalid-value', field: 'price' }),
+        expect.objectContaining({ type: 'schedule', recordId: '73', documentId: 'schedule-doc-73', rule: 'broken-relation' }),
+      ]));
+      expect(JSON.stringify(diagnostic)).not.toMatch(/sem-missing|price.*-1/);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('показывает ограничение длинного списка, а CMS transport failure получает безопасный тип', () => {
+    const snapshot = wholeSnapshot();
+    snapshot.content.types.schedule = Array.from({ length: 24 }, (_, i) => ({
+      id: 100 + i, documentId: `event-doc-${i}`, slug: `event-${i}`, seminar: 'sem-1', price: -1,
+    }));
+    const directory = mkdtempSync(join(tmpdir(), 'ikpk-refresh-diagnostic-test-'));
+    const path = join(directory, 'diagnostic');
+    vi.stubEnv('IKPK_REFRESH_DIAGNOSTIC_FILE', path);
+    try {
+      expect(() => {
+        try { assertCaptureSnapshotContract(snapshot); } catch (error) { reportSnapshotContractError(error); }
+      }).toThrow();
+      const diagnostic = JSON.parse(readFileSync(path, 'utf8'));
+      expect(diagnostic).toMatchObject({ total: 24, truncated: true });
+      expect(diagnostic.entries).toHaveLength(20);
+    } finally {
+      const transportPath = join(directory, 'transport');
+      vi.stubEnv('IKPK_REFRESH_DIAGNOSTIC_FILE', transportPath);
+      const cause = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+      try { reportSnapshotContractError(new Error('fetch failed', { cause })); } catch { /* expected */ }
+      expect(JSON.parse(readFileSync(transportPath, 'utf8'))).toEqual({ version: 1, failureKind: 'cms-unavailable' });
       vi.unstubAllEnvs();
       rmSync(directory, { recursive: true, force: true });
     }
@@ -307,8 +386,8 @@ describe('контракт данных проверяется до генера
     const mod = await contractModule();
     const snapshot = wholeSnapshot();
     snapshot.content.types.seminars = [
-      { slug: 'sem-1', title: 'Первый', program: 'prog-1' },
-      { slug: 'sem-1', title: 'Второй', program: 'prog-1' },
+      { slug: 'sem-1', documentId: 'seminar-1', title: 'Первый', program: 'prog-1' },
+      { slug: 'sem-1', documentId: 'seminar-2', title: 'Второй', program: 'prog-1' },
     ];
 
     const result = mod.validateSnapshotContract(snapshot);
@@ -316,6 +395,36 @@ describe('контракт данных проверяется до генера
     const duplicate = result.violations.find((v) => v.rule === 'duplicate-identifier');
     expect(duplicate, 'нарушение duplicate-identifier не найдено').toBeDefined();
     expect(duplicate?.relatedRecordIds?.length, 'названы обе записи, а не одна').toBe(2);
+    expect(duplicate?.relatedRecords?.map((row) => row.documentId)).toEqual(['seminar-1', 'seminar-2']);
+  });
+
+  it('считает физические строки с одним documentId и не теряет prevalidation записи за лимитом списка', () => {
+    const snapshot = wholeSnapshot();
+    delete snapshot.content.types.schedule;
+    snapshot.content.types.schedule_entries = [
+      { id: 501, documentId: 'same-occurrence-document', slug: 'occ-1', seminar: 'sem-1', price: 100, isFree: false, duration: '8 часов' },
+      { id: 502, documentId: 'same-occurrence-document', slug: 'occ-2', seminar: 'sem-1', price: 100, isFree: false, duration: '8 часов' },
+    ];
+    const directory = mkdtempSync(join(tmpdir(), 'ikpk-refresh-diagnostic-test-'));
+    const path = join(directory, 'diagnostic');
+    vi.stubEnv('IKPK_REFRESH_DIAGNOSTIC_FILE', path);
+    const extra = Array.from({ length: 60 }, (_, index) => ({
+      type: 'schedule', recordId: String(1000 + index), rowId: 1000 + index,
+      documentId: `orphan-${index}`, rule: 'broken-relation' as const,
+    }));
+    try {
+      expect(() => {
+        try { assertCaptureSnapshotContract(snapshot, undefined, undefined, extra); }
+        catch (error) { reportSnapshotContractError(error); }
+      }).toThrow(/контракт снимка нарушен/);
+      const diagnostic = JSON.parse(readFileSync(path, 'utf8'));
+      expect(diagnostic).toMatchObject({ version: 1, total: 62, truncated: true });
+      const duplicateRows = diagnostic.entries.filter((entry: { documentId?: string }) => entry.documentId === 'same-occurrence-document');
+      expect(duplicateRows.map((entry: { rowId: number }) => entry.rowId)).toEqual([501, 502]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

@@ -168,6 +168,7 @@ export interface ContractViolation {
     | 'slug-not-url-safe';
   /** Для повторяющегося идентификатора — обе записи. */
   relatedRecordIds?: string[];
+  relatedRecords?: { recordId: string; documentId?: string; rowId?: number }[];
 }
 
 export interface ContractModule {

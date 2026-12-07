@@ -45,6 +45,7 @@ function makeStrapi({ trustedImport = false, draft = {}, entries = [], published
       use: (value: Middleware) => { middleware = value; },
     },
     db: {
+      transaction: async (callback: () => Promise<unknown>) => callback(),
       query(uid: string) {
         return {
           async findOne({ where }: { where: Record<string, unknown> }) {
@@ -170,9 +171,9 @@ test('a pending unhide draft cannot be used for automatic teacher selection', as
   assert.equal(Object.hasOwn(context.params.data ?? {}, 'teachers'), false);
 });
 
-test('a legacy detached occurrence cannot acquire a hidden teacher through a draft edit', async () => {
+test('a legacy occurrence cannot acquire a hidden teacher through a draft edit', async () => {
   const { run } = makeStrapi({
-    entries: [{ documentId: 'detached-draft', seminar: null, teachers: [] }],
+    entries: [{ documentId: 'detached-draft', seminar: { documentId }, teachers: [] }],
     teacherRows: [{ documentId: 'hidden-teacher', hidden_from_listings: true }],
   });
   await assert.rejects(() => run({
@@ -232,7 +233,12 @@ test('publishing a draft cannot introduce hidden teachers through an existing re
     isFree: false,
   };
   const published = { ...entry, id: 3, teachers: [] };
-  const { run } = makeStrapi({ entries: [entry], publishedEntries: [published], teacherRows: [hidden] });
+  const { run } = makeStrapi({
+    entries: [entry],
+    publishedEntries: [published],
+    publishedSeminar: { documentId, publishedAt: '2026-01-01', teachers: [] },
+    teacherRows: [hidden],
+  });
   await assert.rejects(() => run({
     uid: SCHEDULE_ENTRY_UID,
     action: 'update',

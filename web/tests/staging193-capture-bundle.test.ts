@@ -135,11 +135,16 @@ function unsealedBundle(includeUnshownDocument: boolean): string {
   return root;
 }
 
-function sealedBundle(includeUnshownDocument = true): string {
+function sealedBundle(includeUnshownDocument = true, mutate?: (database: DatabaseSync) => void): string {
   const root = unsealedBundle(includeUnshownDocument);
   const database = join(root, 'database.sqlite');
   const mediaDir = join(root, 'media');
   const mediaPath = join(root, 'media-manifest.json');
+  if (mutate) {
+    const db = new DatabaseSync(database);
+    mutate(db);
+    db.close();
+  }
   const dbBytes = readFileSync(database);
   const mediaBytes = readFileSync(mediaPath);
   const manifest = {
@@ -381,6 +386,37 @@ describe('staging193 sealed SQLite capture', () => {
     const audited = JSON.parse(readFileSync(report, 'utf8'));
     expect(audited).toMatchObject({ version: 1, candidates: [] });
     expect(audited.databaseDigest).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('passes sealed staging capture orphan and duplicate records to bounded editor diagnostics', () => {
+    const bundle = sealedBundle(false, (db) => {
+      db.exec(`INSERT INTO schedule_entries (id, document_id, name, start_at, start_time, time_zone, city,
+          is_online, price, is_free, entry_status, duration, published_at)
+        VALUES (30, 'occ-orphan', 'Orphan occurrence', '2026-10-25T10:00:00.000Z', '13:00', 'Europe/Moscow',
+          'Москва', 0, 100, 0, 'active', '2 часа', '2026-10-01');
+        INSERT INTO schedule_entries_seminar_lnk (id, schedule_entry_id, seminar_id, schedule_entry_ord)
+          VALUES (1, 30, 6, 1);
+        INSERT INTO seminars (id, document_id, name, slug, description, published_at)
+          VALUES (8, 'seminar-duplicate', 'Duplicate', 'seminar', '<p>text</p>', '2026-10-01');
+        INSERT INTO seminars_course_group_lnk VALUES (2, 8, 2, 1);`);
+    });
+    const output = mkdtempSync(join(tmpdir(), 'staging193-diagnostics-'));
+    temporaryRoots.push(output);
+    const sidecar = join(output, 'diagnostics.json');
+    const capture = spawnSync(process.execPath, [
+      '--experimental-strip-types', join(repoRoot, 'web/scripts/capture-content-snapshot.ts'), '--server-capture', bundle,
+    ], { encoding: 'utf8', cwd: repoRoot, env: { ...process.env, CONTENT_SNAPSHOT_DIR: output,
+      IKPK_REFRESH_DIAGNOSTIC_FILE: sidecar } });
+    expect(capture.status).not.toBe(0);
+    expect(existsSync(sidecar), capture.stderr).toBe(true);
+    const diagnostic = JSON.parse(readFileSync(sidecar, 'utf8'));
+    expect(diagnostic, JSON.stringify(diagnostic)).toMatchObject({ version: 1, total: 3, truncated: false });
+    expect(diagnostic.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'schedule', recordId: '30', documentId: 'occ-orphan', rule: 'broken-relation' }),
+      expect.objectContaining({ type: 'seminars', recordId: 'seminar', documentId: 'seminar', rule: 'duplicate-identifier' }),
+      expect.objectContaining({ type: 'seminars', recordId: 'seminar', documentId: 'seminar-duplicate', rule: 'duplicate-identifier' }),
+    ]));
+    expect(JSON.stringify(diagnostic)).not.toMatch(/<p>text|Orphan occurrence|999/);
   });
 
   it('preserves non-empty published relations, components, media, and excludes drafts', () => {

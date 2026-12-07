@@ -498,6 +498,54 @@ ${run.output}`).not.toBe(0);
     expect(run.output, 'нарушение не названо записью').toContain('art-001');
   });
 
+  it('collects published page contract failures with other snapshot violations', async () => {
+    const records = dataset();
+    records.articles.records = records.articles.records.map((record, index) => index === 1
+      ? { ...record, slug: 'art-001', title: '' } : record);
+    records.pages.records = records.pages.records.map((record) => record.slug === 'oplata'
+      ? { ...record, student_document_form_url: 'http://invalid.example/form' } : record);
+    const cms = await stub(records);
+    const dir = outDir();
+    const diagnosticFile = join(dir, 'capture-diagnostic.json');
+
+    const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir,
+      IKPK_REFRESH_DIAGNOSTIC_FILE: diagnosticFile });
+
+    expect(run.status, run.output).not.toBe(0);
+    expect(existsSync(join(dir, 'snapshot.json'))).toBe(false);
+    const diagnostic = JSON.parse(readFileSync(diagnosticFile, 'utf8')) as {
+      entries: { type: string; recordId: string; documentId?: string; field?: string }[];
+    };
+    expect(diagnostic.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'articles', recordId: 'art-001', field: 'title' }),
+      expect.objectContaining({ type: 'articles', documentId: 'art-doc-1', rule: 'duplicate-identifier', field: 'slug' }),
+      expect.objectContaining({ type: 'articles', documentId: 'art-doc-2', rule: 'duplicate-identifier', field: 'slug' }),
+      expect.objectContaining({ type: 'static_pages', recordId: 'oplata', field: 'student_document_form_url' }),
+    ]));
+    const titleIssue = diagnostic.entries.find((entry) => entry.field === 'title');
+    expect(titleIssue?.documentId).toBe('art-doc-2');
+  });
+
+  it('still rejects absent published contact and payment pages', async () => {
+    const records = dataset();
+    records.pages.records = records.pages.records.filter((record) => !['kontakty', 'oplata'].includes(String(record.slug)));
+    const cms = await stub(records);
+    const dir = outDir();
+    const diagnosticFile = join(dir, 'capture-diagnostic.json');
+
+    const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir,
+      IKPK_REFRESH_DIAGNOSTIC_FILE: diagnosticFile });
+
+    expect(run.status, run.output).not.toBe(0);
+    const diagnostic = JSON.parse(readFileSync(diagnosticFile, 'utf8')) as {
+      entries: { type: string; recordId: string; field?: string }[];
+    };
+    expect(diagnostic.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'static_pages', recordId: 'kontakty', field: 'slug' }),
+      expect.objectContaining({ type: 'static_pages', recordId: 'oplata', field: 'student_document_form_url' }),
+    ]));
+  });
+
   // Сценарий: адрес не задан
   it('без адреса берётся закреплённая фикстура и это названо в выводе', async () => {
     const dir = outDir();
@@ -1445,10 +1493,17 @@ describe('семинар проведения: идентичность сним
     const events = d['schedule-entries']!.records.map((r) => ({ ...r, seminar: { ...ref('sem', 1, 'Семинар 1'), documentId: 'unknown' } }));
     const cms = await stub({ 'schedule-entries': { records: events } });
     const dir = outDir();
-    const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir });
+    const diagnosticFile = join(dir, 'capture-diagnostic.json');
+    const run = await runCapture({ CMS_URL: cms.url, CONTENT_SNAPSHOT_DIR: dir,
+      IKPK_REFRESH_DIAGNOSTIC_FILE: diagnosticFile });
     expect(run.status).not.toBe(0);
-    expect(run.output).toMatch(/не разрешает связь семинара по documentId/);
     expect(existsSync(join(dir, 'snapshot.json'))).toBe(false);
+    const diagnostic = JSON.parse(readFileSync(diagnosticFile, 'utf8')) as {
+      entries: { type: string; recordId: string; documentId?: string; rule: string }[];
+    };
+    expect(diagnostic.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'schedule', recordId: '1', documentId: 'ev-doc-1', rule: 'broken-relation' }),
+    ]));
   });
 
   it('контракт старого снимка допускает только однозначную связь по slug и защищает плоский маршрут', async () => {
