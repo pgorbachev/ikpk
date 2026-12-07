@@ -2193,6 +2193,40 @@ class OrdinaryProjectorEquivalenceTests(unittest.TestCase):
         self.assertEqual(schemas[0], "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6")
         self.assertIn((old, old_contract, new_contract), operator.REVIEWED_ORDINARY_PROJECTOR_PAIRS)
 
+    def test_production_754_to_62ff_pair_is_bound_to_identical_public_snapshots(self):
+        old = "754c5384a2ccc19e2f3d28713d4b5e3053d8ba4d"
+        candidate = "62ff0b9843a92093318023a5c55931e27e9c5ae0"
+        old_contract = operator.production_projector_contract(old, old)
+        candidate_contract = operator.production_projector_contract(candidate, candidate)
+        self.assertEqual(old_contract, "0a04ad641c6b93bd32fd07ebbf634380df7d76aff11911056eba1db19700918e")
+        self.assertEqual(candidate_contract, "98d798dadb230888e47eb7b38c62cc3dfc710e4a5ccaa400d8eaac2afdf47561")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_schema = operator.production_paired_schema_from_commit(old, root / "old")
+            candidate_schema = operator.production_paired_schema_from_commit(candidate, root / "candidate")
+        self.assertEqual(old_schema, candidate_schema)
+
+        original, candidate_snapshot = self.snapshots()
+        original["captureProof"]["sourceSha"] = candidate
+        candidate_snapshot["captureProof"]["sourceSha"] = candidate
+        binding = {
+            "old_projector_sha": old,
+            "candidate_projector_sha": candidate,
+            "old_projector_contract_sha256": old_contract,
+            "candidate_projector_contract_sha256": candidate_contract,
+            "old_schema_sha256": old_schema,
+            "candidate_schema_sha256": candidate_schema,
+        }
+        operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **binding)
+
+        changed = copy.deepcopy(candidate_snapshot)
+        changed["content"]["types"]["schedule_entries"][0]["newPublicField"] = "changed"
+        with self.assertRaisesRegex(operator.Refusal, "public projection differs"):
+            operator.validate_ordinary_projector_equivalence(original, changed, **binding)
+        unreviewed = {**binding, "candidate_projector_contract_sha256": "f" * 64}
+        with self.assertRaisesRegex(operator.Refusal, "no reviewed equivalence binding"):
+            operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **unreviewed)
+
     def test_historical_projector_offline_install_timeout_is_a_clear_refusal(self):
         original_run = subprocess.run
 
