@@ -81,7 +81,9 @@ function requireGroup(
 ): void {
   const { field, value } = firstPresent(record, names);
   if (isEmpty(value)) {
-    violations.push({ type, recordId: recordId(record), field, rule: 'required-field-empty' });
+    violations.push({ type, recordId: recordId(record), field, rule: 'required-field-empty',
+      ...(typeof record.documentId === 'string' ? { documentId: record.documentId } : {}),
+      ...(Number.isSafeInteger(record.id) && Number(record.id) > 0 ? { rowId: Number(record.id) } : {}) });
   }
 }
 
@@ -154,7 +156,9 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
           && /^\/crm_form_[a-z0-9]+\/$/.test(url.pathname);
       } catch { /* invalid URL fails closed below */ }
     }
-    if (!valid) violations.push({ type: 'static_pages', recordId: 'oplata', field: 'student_document_form_url', rule: 'invalid-value' });
+    if (!valid) violations.push({ type: 'static_pages', recordId: 'oplata', field: 'student_document_form_url', rule: 'invalid-value',
+      ...(typeof paymentPages[0]?.documentId === 'string' ? { documentId: paymentPages[0].documentId } : {}),
+      ...(Number.isSafeInteger(paymentPages[0]?.id) && Number(paymentPages[0]?.id) > 0 ? { rowId: Number(paymentPages[0].id) } : {}) });
   }
 
   const rawRegistry = snapshot.content.historicalExceptions;
@@ -367,8 +371,9 @@ function assertSnapshotContractCore(
     for (const item of related) {
       const id = item.recordId;
       const record = item.documentId ? undefined
-        : (records.get(violation.type) ?? []).find((row) => recordId(row) === id || String(row.id ?? '') === id
-          || (violation.documentId && row.documentId === violation.documentId));
+        : (records.get(violation.type) ?? []).find((row) => violation.documentId
+          ? row.documentId === violation.documentId
+          : recordId(row) === id || String(row.id ?? '') === id);
       const documentId = item.documentId ?? (typeof record?.documentId === 'string' ? record.documentId : undefined);
       const rowId = item.rowId ?? violation.rowId ?? (validOccurrenceId(record?.id) ? record.id : undefined);
       const identity = `${violation.type}:${rowId ?? documentId ?? violation.occurrenceId ?? id}`;

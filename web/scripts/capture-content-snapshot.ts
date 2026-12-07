@@ -920,8 +920,27 @@ async function liveCapture(): Promise<void> {
         'предупреждение; снимок не записан',
     );
   }
-  siteContactPhones(types.static_pages);
-  assertStudentDocumentFormSnapshot(types.static_pages);
+  const contactPages = types.static_pages.filter((page) => page.slug === 'kontakty' || page.legacy_id === 'kontakty');
+  if (contactPages.length !== 1 || contactPages[0]?.slug !== 'kontakty' || contactPages[0]?.legacy_id !== 'kontakty') {
+    captureViolations.push({ type: 'static_pages', recordId: 'kontakty', field: 'slug', rule: 'invalid-value' });
+  } else {
+    for (const field of ['center_phone', 'manager_phone'] as const) {
+      const value = contactPages[0][field];
+      const digits = typeof value === 'string' ? value.replace(/[ ()-]/g, '') : '';
+      if (!/^\+7[0-9]{10}$/.test(digits)) {
+        captureViolations.push({ type: 'static_pages', recordId: 'kontakty', field, rule: 'invalid-value',
+          ...(typeof contactPages[0].documentId === 'string' ? { documentId: contactPages[0].documentId } : {}),
+          ...(Number.isSafeInteger(contactPages[0].id) && Number(contactPages[0].id) > 0 ? { rowId: Number(contactPages[0].id) } : {}) });
+      }
+    }
+  }
+  try { assertStudentDocumentFormSnapshot(types.static_pages); }
+  catch {
+    const paymentPage = types.static_pages.find((page) => page.slug === 'oplata');
+    captureViolations.push({ type: 'static_pages', recordId: 'oplata', field: 'student_document_form_url', rule: 'invalid-value',
+      ...(typeof paymentPage?.documentId === 'string' ? { documentId: paymentPage.documentId } : {}),
+      ...(Number.isSafeInteger(paymentPage?.id) && Number(paymentPage?.id) > 0 ? { rowId: Number(paymentPage?.id) } : {}) });
+  }
 
   if (emptyTypes.length > 0) {
     console.warn(`snapshot:capture: пустые типы (${emptyTypes.length}): ${emptyTypes.join(', ')}`);
@@ -932,6 +951,8 @@ async function liveCapture(): Promise<void> {
   const captureProfile = serverCapture?.profile === 'initial-prod' || serverCapture?.profile === 'production-static'
     ? serverCapture.profile : undefined;
   assertCaptureSnapshotContract(snap, undefined, captureProfile, captureViolations);
+  siteContactPhones(types.static_pages);
+  assertStudentDocumentFormSnapshot(types.static_pages);
 
   mkdirSync(outDir, { recursive: true });
   const managedDir = join(outDir, 'managed-pdfs');

@@ -59,6 +59,18 @@ test('prototype-like type, field, and rule keys do not select inherited lookup v
   });
 });
 
+test('payment form validation names the page field and gives a form-specific action', () => {
+  const view = publicView({ status: 'failed', phase: 'capture', message: 'failed', diagnostics: {
+    version: 1, total: 1, truncated: false, entries: [
+      { type: 'static_pages', recordId: 'oplata', documentId: 'payment-page', rule: 'invalid-value', field: 'student_document_form_url' },
+    ],
+  } });
+  assert.equal(view.diagnostics.entries[0].reason, 'Недопустимое значение поля «ссылка на форму документов»');
+  assert.equal(view.diagnostics.entries[0].action, 'Укажите действительную ссылку на форму документов и повторите обновление.');
+  assert.equal(view.diagnostics.entries[0].href,
+    '/content-manager/collection-types/api::page.page/payment-page');
+});
+
 test('diagnostic card links use the router so the CMS admin basename is retained', async () => {
   const source = readFileSync(new URL('../src/admin/pages/SiteRefresh.tsx', import.meta.url), 'utf8');
   assert.match(source, /import\s+\{[^}]*\bLink\b[^}]*\}\s+from\s+'react-router-dom'/);

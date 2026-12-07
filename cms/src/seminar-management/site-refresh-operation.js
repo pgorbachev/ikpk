@@ -100,6 +100,7 @@ const DIAGNOSTIC_FIELDS = {
   programs: { slug: 'адрес (slug)', name: 'название', institute: 'институт' },
   teachers: { slug: 'адрес (slug)', name: 'имя преподавателя', institute: 'институт' },
   institutes: { slug: 'адрес (slug)', name: 'название' },
+  static_pages: { slug: 'адрес страницы', center_phone: 'телефон организации', manager_phone: 'телефон менеджера', student_document_form_url: 'ссылка на форму документов' },
 };
 
 function editorDiagnostics(record) {
@@ -127,6 +128,9 @@ function editorDiagnostics(record) {
       reason = 'Нет связи с опубликованным семинаром';
     } else if (entry.rule === 'invalid-value' && entry.type === 'schedule' && entry.field === 'price') {
       reason = 'Цена проведения указана неверно';
+    } else if (entry.rule === 'invalid-value' && entry.type === 'static_pages' && entry.field === 'student_document_form_url') {
+      reason = 'Недопустимое значение поля «ссылка на форму документов»';
+      genericAction = 'Укажите действительную ссылку на форму документов и повторите обновление.';
     } else if (entry.rule === 'duplicate-identifier' && entry.field === 'slug') {
       reason = 'Адрес (slug) совпадает с другой записью';
       genericAction = 'Измените адрес (slug), чтобы он был уникальным, и повторите обновление.';
