@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
+import { writePrivateAtomic } from './atomic-file.js';
 
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -456,7 +457,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveRecords(records: PaymentRecord[]): void {
     mkdirSync(dirname(storagePath), { recursive: true });
-    writeFileSync(storagePath, JSON.stringify({ records }));
+    writePrivateAtomic(storagePath, JSON.stringify({ records }));
   }
 
   function loadJournal(): JournalEntry[] {
@@ -465,7 +466,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveJournal(entries: JournalEntry[]): void {
     mkdirSync(dirname(journalPath), { recursive: true });
-    writeFileSync(journalPath, JSON.stringify({ entries }));
+    writePrivateAtomic(journalPath, JSON.stringify({ entries }));
   }
 
   function loadTokens(): DuplicateToken[] {
@@ -474,7 +475,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveTokens(tokens: DuplicateToken[]): void {
     mkdirSync(dirname(tokensPath), { recursive: true });
-    writeFileSync(tokensPath, JSON.stringify({ tokens }));
+    writePrivateAtomic(tokensPath, JSON.stringify({ tokens }));
   }
 
   function appendJournal(requestId: string, reason: string): void {
@@ -1036,7 +1037,7 @@ export function createPaymentService(opts: ServiceOpts) {
       }
     } else {
       canary[version] = computed;
-      writeFileSync(canaryPath, JSON.stringify(canary));
+      writePrivateAtomic(canaryPath, JSON.stringify(canary));
     }
   }
 
@@ -1053,7 +1054,12 @@ export function createPaymentService(opts: ServiceOpts) {
 
   async function start(): Promise<{ port: number; url: string }> {
     validateProdEnv(env);
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true, mode: env.PAYMENT_DATA_DIR === undefined ? 0o700 : 0o777 });
+    if (env.PAYMENT_DATA_DIR === undefined) {
+      // Pin the default managed directory without following a symlink to a shared path.
+      const stateDirFd = openSync(dataDir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      try { fchmodSync(stateDirFd, 0o700); } finally { closeSync(stateDirFd); }
+    }
     checkStorage();
     checkCanary();
     const host = env.PAYMENT_LISTEN_HOST ?? '127.0.0.1';

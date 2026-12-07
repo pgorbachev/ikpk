@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prodEnv, TEST_HMAC_CURRENT, TEST_HMAC_CURRENT_VERSION, validPayload } from './helpers/payment-contract';
@@ -30,6 +30,31 @@ describe('3.10c состояние переживает перезапуск', (
     const again = await jsonOf(await postPayments(svc.url, body));
     expect(again.status).toBe(200);
     expect((again.body as { status: string }).status).toBe('created');
+  });
+});
+
+describe('права файлов состояния платежей', () => {
+  it('создаёт все записываемые JSON-файлы с правами 0600', async () => {
+    svc = await startPaymentService({ env: prodEnv(), skipCanarySeed: true });
+    const body = validPayload();
+    expect((await jsonOf(await postPayments(svc.url, body))).status).toBe(201);
+
+    const records = svc.readRecords();
+    svc.writeRecords([{ ...records[0]!, requestId: '00000000-0000-4000-8000-000000000008', yookassaPaymentId: null }]);
+    const duplicate = validPayload();
+    expect((await jsonOf(await postPayments(svc.url, duplicate))).status).toBe(503);
+    svc.writeRecords([{ ...records[0]!, requestId: '00000000-0000-4000-8000-000000000008', status: 'succeeded', confirmedAt: new Date().toISOString() }]);
+    expect((await jsonOf(await postPayments(svc.url, duplicate))).status).toBe(409);
+
+    const paths = [
+      svc.storagePath,
+      svc.canaryPath,
+      svc.journalPath,
+      join(svc.dataDir, 'duplicate-tokens.json'),
+    ];
+    for (const path of paths) {
+      expect(statSync(path).mode & 0o777, path).toBe(0o600);
+    }
   });
 });
 

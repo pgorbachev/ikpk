@@ -188,6 +188,7 @@ export async function startPaymentService(opts: {
   seedRecords?: PaymentRecord[];
   seedJournal?: VerificationJournalEntry[];
   seedCanary?: unknown;
+  skipCanarySeed?: boolean;
   emptyFingerprints?: boolean;
 }): Promise<StartedService> {
   assertPaymentServiceExists();
@@ -210,7 +211,7 @@ export async function startPaymentService(opts: {
   if (opts.now) env.PAYMENT_NOW = opts.now().toISOString();
 
   if (opts.seedCanary !== undefined) writeFileSync(paths.canaryPath, JSON.stringify(opts.seedCanary));
-  else if (env.HMAC_KEY_CURRENT && env.HMAC_KEY_CURRENT_VERSION) {
+  else if (!opts.skipCanarySeed && env.HMAC_KEY_CURRENT && env.HMAC_KEY_CURRENT_VERSION) {
     // In-process тесты передают fetch для мока ЮKassa; охрана canary от этого не
     // зависит. Журнал сажается отдельно, а не через отключение fail-closed.
     const digest = createHmac('sha256', env.HMAC_KEY_CURRENT)
