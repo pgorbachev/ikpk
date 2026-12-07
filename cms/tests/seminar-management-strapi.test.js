@@ -536,6 +536,62 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     assert.equal(kept.seminar.documentId, seminarA.documentId);
   });
 
+  test('обратное изменение связей сообщает конкретные проведения и считает документы один раз', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель обратных блокеров', slug: 'teacher-reverse-guard-labels', legacy_id: 'teacher-reverse-guard-labels', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар с обратными блокерами', slug: 'seminar-reverse-guard-labels',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const publishedEntry = await entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-07-20T00:00:00.000Z', endAt: '2026-07-20T17:00:00.000Z',
+        city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+        registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] },
+    });
+    const draftEntry = await entries.create({
+      data: { seminar: seminar.documentId, startAt: '2026-07-21T00:00:00.000Z', endAt: '2026-07-21T17:00:00.000Z',
+        city: 'Казань' },
+    });
+    const expectRefusal = (error, expectedCount, records) => {
+      assert.match(error.message, /Нельзя .*изменить список|Нельзя отсоединить/i);
+      assert.match(error.message, new RegExp(`затронутых документов ${expectedCount}`));
+      for (const record of records) {
+        assert.ok(error.message.includes(record.admin_label), `refusal identifies ${record.admin_label}`);
+        assert.ok(error.message.includes(record.documentId), `refusal includes stable ID ${record.documentId}`);
+      }
+      assert.match(error.message, /откройте|удалите|проведени/i);
+    };
+    const captureRefusal = async (operation) => {
+      let refusal;
+      await assert.rejects(operation, (error) => { refusal = error; return true; });
+      return refusal;
+    };
+
+    const disconnectError = await captureRefusal(() => seminars.update({
+      documentId: seminar.documentId,
+      data: { schedule_entries: { disconnect: [draftEntry.documentId] } },
+    }));
+    expectRefusal(disconnectError, 1, [draftEntry]);
+
+    const setError = await captureRefusal(() => seminars.update({
+      documentId: seminar.documentId,
+      data: { schedule_entries: { set: [] } },
+    }));
+    expectRefusal(setError, 2, [publishedEntry, draftEntry]);
+    assert.match(setError.message, /есть опубликованная версия/);
+    assert.match(setError.message, /черновик/);
+    const savedPublished = await entries.findOne({ documentId: publishedEntry.documentId, status: 'published', populate: ['seminar'] });
+    const savedDraft = await entries.findOne({ documentId: draftEntry.documentId, status: 'draft', populate: ['seminar'] });
+    assert.equal(savedPublished.seminar?.documentId, seminar.documentId);
+    assert.equal(savedDraft.seminar?.documentId, seminar.documentId);
+  });
+
   test('черновое редактирование обратной связи не переносит опубликованное проведение на черновик семинара', async () => {
     const seminars = app.documents('api::seminar.seminar');
     const entries = app.documents('api::schedule-entry.schedule-entry');
@@ -706,7 +762,8 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     );
     await assert.rejects(
       () => seminars.update({ documentId: seminar.documentId, data: { schedule_entries: { set: [] } } }),
-      /отсоединить сохран[её]нное проведение/i,
+      (error) => /затронутых документов 1/i.test(error.message) &&
+        error.message.includes(entry.admin_label) && error.message.includes(entry.documentId),
     );
 
     assert.ok(await seminars.findOne({ documentId: seminar.documentId, status: 'published' }));
@@ -884,6 +941,71 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
       where: { id: before.id },
     });
     assert.ok(after, 'refused publish must preserve existing published occurrence row');
+  });
+
+  test('unpublish rejects published-only legacy seminar and occurrence rows without deleting them', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель legacy unpublish', slug: 'teacher-legacy-unpublish-only', legacy_id: 'teacher-legacy-unpublish-only', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар без черновика для unpublish', slug: 'seminar-unpublish-published-only',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const seminarDraft = await app.db.query('api::seminar.seminar').findOne({
+      where: { documentId: seminar.documentId, publishedAt: { $null: true } },
+    });
+    const publishedSeminarRow = await app.db.query('api::seminar.seminar').findOne({
+      where: { documentId: seminar.documentId, publishedAt: { $notNull: true } },
+    });
+    await app.db.query('api::seminar.seminar').delete({ where: { id: seminarDraft.id } });
+
+    await assert.rejects(
+      () => seminars.unpublish({ documentId: seminar.documentId }),
+      (error) => /черновик/i.test(error.message) && /Сбросить черновик/i.test(error.message),
+    );
+    assert.ok(await app.db.query('api::seminar.seminar').findOne({ where: { id: publishedSeminarRow.id } }));
+
+    await seminars.discardDraft({ documentId: seminar.documentId });
+    await seminars.unpublish({ documentId: seminar.documentId });
+    assert.equal(await seminars.findOne({ documentId: seminar.documentId, status: 'published' }), null,
+      'ordinary unpublish remains available after an editable draft exists');
+
+    const orphanSeminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для orphan unpublish', slug: 'seminar-for-orphan-unpublish',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const orphan = await entries.create({
+      status: 'published',
+      data: { seminar: orphanSeminar.documentId, startAt: '2026-07-22T00:00:00.000Z', endAt: '2026-07-22T17:00:00.000Z',
+        city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+        registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] },
+    });
+    const publishedOccurrenceRow = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: orphan.documentId, publishedAt: { $notNull: true } },
+    });
+    const occurrenceDraft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: orphan.documentId, publishedAt: { $null: true } },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').update({ where: { id: publishedOccurrenceRow.id }, data: { seminar: null } });
+    await app.db.query('api::schedule-entry.schedule-entry').delete({ where: { id: occurrenceDraft.id } });
+
+    await assert.rejects(
+      () => entries.unpublish({ documentId: orphan.documentId }),
+      (error) => /черновик/i.test(error.message) && /Сбросить черновик/i.test(error.message),
+    );
+    const stillPublished = await app.db.query('api::schedule-entry.schedule-entry').findOne({ where: { id: publishedOccurrenceRow.id } });
+    assert.ok(stillPublished, 'refused orphan unpublish preserves its only published row');
+    await entries.discardDraft({ documentId: orphan.documentId });
+    await entries.unpublish({ documentId: orphan.documentId });
+    assert.equal(await entries.findOne({ documentId: orphan.documentId, status: 'published' }), null,
+      'orphan can be safely unpublished once an editable draft copy exists');
+    const editableOrphan = await entries.findOne({ documentId: orphan.documentId, status: 'draft' });
+    assert.ok(editableOrphan, 'the draft copy remains available for repair after unpublishing');
   });
 
   test('сохранение существующего проведения не пропускает потерянную связь с семинаром', async () => {

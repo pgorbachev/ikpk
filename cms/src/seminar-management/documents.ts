@@ -115,12 +115,7 @@ async function assertSeminarExists(strapi, documentId, requirePublished = false)
   }
 }
 
-async function assertNoSeminarOccurrenceDependents(strapi, documentId, action) {
-  if (!documentId) throw new ValidationError('Укажите семинар для удаления или снятия с публикации.');
-  const rows = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
-    where: { seminar: { documentId } },
-    select: ['documentId', 'name', 'admin_label', 'publishedAt'],
-  });
+function summarizeOccurrenceRows(rows) {
   const byDocument = new Map();
   for (const row of rows) {
     if (!row.documentId) continue;
@@ -131,9 +126,29 @@ async function assertNoSeminarOccurrenceDependents(strapi, documentId, action) {
     current.published ||= row.publishedAt != null;
     byDocument.set(row.documentId, current);
   }
-  const blockers = [...byDocument.entries()]
-    .filter(([, occurrence]) => action === 'delete' || occurrence.published)
-    .map(([id, occurrence]) => `${occurrence.label} (ID ${id}; ${occurrence.published ? 'есть опубликованная версия' : 'черновик'})`);
+  return [...byDocument.entries()].map(([id, occurrence]) => ({
+    id,
+    ...occurrence,
+    description: `${occurrence.label} (ID ${id}; ${occurrence.published ? 'есть опубликованная версия' : 'черновик'})`,
+  }));
+}
+
+async function assertUnpublishHasDraft(strapi, uid, documentId, entityName) {
+  const row = await findDraft(strapi, uid, documentId);
+  if (row?.publishedAt != null) {
+    throw new ValidationError(`Нельзя снять ${entityName} с публикации без черновика. Сначала используйте действие «Сбросить черновик», затем повторите снятие. Если действие недоступно, обратитесь к администратору.`);
+  }
+}
+
+async function assertNoSeminarOccurrenceDependents(strapi, documentId, action) {
+  if (!documentId) throw new ValidationError('Укажите семинар для удаления или снятия с публикации.');
+  const rows = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+    where: { seminar: { documentId } },
+    select: ['documentId', 'name', 'admin_label', 'publishedAt'],
+  });
+  const blockers = summarizeOccurrenceRows(rows)
+    .filter((occurrence) => action === 'delete' || occurrence.published)
+    .map((occurrence) => occurrence.description);
   if (blockers.length === 0) return;
   const operation = action === 'delete' ? 'удалить семинар' : 'снять семинар с публикации';
   const seminarTitle = await seminarName(strapi, documentId);
@@ -476,9 +491,9 @@ async function guardSeminarLinks(strapi, hostDocumentId, data) {
   const disconnect = relation && !Array.isArray(relation) && typeof relation === 'object'
     ? await linkedRows(strapi, relation.disconnect)
     : [];
-  if (disconnect.some((row) => row.seminarId === hostDocumentId)) {
-    throw new ValidationError('Нельзя отсоединить сохранённое проведение от семинара.');
-  }
+  const disconnectIds = new Set(disconnect
+    .filter((row) => row.seminarId === hostDocumentId)
+    .map((row) => row.documentId));
   const shorthand = typeof relation === 'string' || typeof relation === 'number' ||
     (relation && !Array.isArray(relation) && typeof relation === 'object' &&
      ('documentId' in relation || 'id' in relation));
@@ -488,11 +503,25 @@ async function guardSeminarLinks(strapi, hostDocumentId, data) {
   if (hasSet) {
     const existingEntries = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
       where: { seminar: { documentId: hostDocumentId } },
-      select: ['documentId'],
+      select: ['documentId', 'name', 'admin_label', 'publishedAt'],
     });
     const included = new Set((await linkedRows(strapi, set)).map((row) => row.documentId));
-    if (existingEntries.some((row) => !included.has(row.documentId))) {
-      throw new ValidationError('Нельзя отсоединить сохранённое проведение от семинара.');
+    for (const row of existingEntries) {
+      if (!included.has(row.documentId)) disconnectIds.add(row.documentId);
+    }
+  }
+  if (disconnectIds.size > 0) {
+    const affectedRows = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+      where: {
+        seminar: { documentId: hostDocumentId },
+        documentId: { $in: [...disconnectIds] },
+      },
+      select: ['documentId', 'name', 'admin_label', 'publishedAt'],
+    });
+    const affected = summarizeOccurrenceRows(affectedRows);
+    if (affected.length > 0) {
+      const records = affected.map((occurrence) => occurrence.description).join('; ');
+      throw new ValidationError(`Нельзя изменить список проведений семинара: затронутых документов ${affected.length}. ${records}. Сначала откройте указанные проведения и проверьте их связь; для удаления записи используйте отдельное действие в её карточке, а опубликованную запись предварительно снимите с публикации.`);
     }
   }
 }
@@ -737,6 +766,7 @@ export function registerSeminarDocuments(strapi) {
     if (context.uid === SEMINAR_UID && ['delete', 'unpublish'].includes(context.action)) {
       await assertNoSeminarOccurrenceDependents(strapi, context.params.documentId, context.action);
       if (context.action === 'unpublish') {
+        await assertUnpublishHasDraft(strapi, SEMINAR_UID, context.params.documentId, 'семинар');
         await preserveDraftOccurrenceLinks(strapi, context.params.documentId);
       }
       return next();
@@ -853,6 +883,10 @@ export function registerSeminarDocuments(strapi) {
       await assertEntryPublishable(strapi, context);
       return next();
     }
+    if (context.uid === SCHEDULE_ENTRY_UID && context.action === 'unpublish') {
+      await assertUnpublishHasDraft(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, 'проведение');
+      return next();
+    }
     if (context.uid === TEACHER_UID && ['create', 'update', 'clone'].includes(context.action)) {
       await guardTeacherSeminarAssignments(strapi, context);
       return next();
@@ -867,7 +901,7 @@ export function registerSeminarDocuments(strapi) {
     const transactional = (context.uid === SEMINAR_UID &&
       ['create', 'update', 'clone', 'publish', 'delete', 'unpublish', 'discardDraft'].includes(context.action)) ||
       (context.uid === SCHEDULE_ENTRY_UID &&
-        ['create', 'update', 'clone', 'publish'].includes(context.action));
+        ['create', 'update', 'clone', 'publish', 'unpublish'].includes(context.action));
     if (transactional) return strapi.db.transaction(handle);
     return handle();
   });
