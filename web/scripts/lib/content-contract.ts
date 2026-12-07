@@ -29,7 +29,10 @@ export interface ContractViolation {
   field?: string;
   rule: 'required-field-empty' | 'duplicate-identifier' | 'broken-relation' | 'slug-not-url-safe' | 'invalid-value' | 'historical-exception-invalid';
   relatedRecordIds?: string[];
+  relatedRecords?: { recordId: string; documentId?: string; rowId?: number }[];
   occurrenceId?: number;
+  documentId?: string;
+  rowId?: number;
 }
 
 export function validOccurrenceId(value: unknown): value is number {
@@ -37,11 +40,13 @@ export function validOccurrenceId(value: unknown): value is number {
 }
 
 export class SnapshotContractError extends Error {
-  readonly unlinkedOccurrenceId?: number;
+  readonly violations: ContractViolation[];
+  readonly totalAffected: number;
 
-  constructor(message: string, unlinkedOccurrenceId?: number) {
+  constructor(message: string, violations: ContractViolation[] = [], totalAffected = violations.length) {
     super(message);
-    this.unlinkedOccurrenceId = unlinkedOccurrenceId;
+    this.violations = violations;
+    this.totalAffected = totalAffected;
   }
 }
 
@@ -51,6 +56,10 @@ function recordId(record: Record<string, unknown>): string {
   if (typeof record.slug === 'string' && record.slug !== '') return record.slug;
   if (record.id !== undefined && record.id !== null && record.id !== '') return String(record.id);
   return '';
+}
+
+function scheduleRecordId(record: Record<string, unknown>): string {
+  return validOccurrenceId(record.id) ? String(record.id) : recordId(record);
 }
 
 function isEmpty(value: unknown): boolean {
@@ -85,23 +94,30 @@ function checkDuplicates(
   records: Record<string, unknown>[],
   keyOf: (record: Record<string, unknown>) => string,
   violations: ContractViolation[],
+  field?: string,
 ): void {
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, Record<string, unknown>[]>();
   for (const record of records) {
     const key = keyOf(record);
     if (!key) continue;
-    const id = recordId(record);
     const group = groups.get(key) ?? [];
-    group.push(id);
+    group.push(record);
     groups.set(key, group);
   }
-  for (const ids of groups.values()) {
-    if (ids.length < 2) continue;
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    const ids = rows.map(recordId);
     violations.push({
       type,
       recordId: ids[0]!,
+      ...(field ? { field } : {}),
       rule: 'duplicate-identifier',
       relatedRecordIds: ids,
+      relatedRecords: rows.map((row) => ({
+        recordId: recordId(row),
+        ...(typeof row.documentId === 'string' ? { documentId: row.documentId } : {}),
+        ...(validOccurrenceId(row.id) ? { rowId: row.id } : {}),
+      })),
     });
   }
 }
@@ -121,7 +137,7 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
   for (const event of schedule) {
     if (event.status !== 'active' || occurrenceDay(event.startAt) < timeCutoff) continue;
     if (occurrenceTimeErrors(event).length) {
-      violations.push({ type: 'schedule', recordId: recordId(event), field: 'startTime', rule: 'invalid-value' });
+      violations.push({ type: 'schedule', recordId: scheduleRecordId(event), field: 'startTime', rule: 'invalid-value' });
     }
   }
 
@@ -202,7 +218,7 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
       violations.push({ type: 'articles', recordId: slug, rule: 'slug-not-url-safe' });
     }
   }
-  checkDuplicates('articles', articles, (r) => String(r.slug ?? ''), violations);
+  checkDuplicates('articles', articles, (r) => String(r.slug ?? ''), violations, 'slug');
 
   const programSlugs = slugsOf(programs);
   const instituteSlugs = slugsOf(institutes);
@@ -253,7 +269,7 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
       if (!seminar || (relation.slug != null && seminar.slug !== relation.slug)) {
         violations.push({
           type: 'schedule',
-          recordId: recordId(event),
+          recordId: scheduleRecordId(event),
           rule: 'broken-relation',
           ...(validOccurrenceId(event.id) ? { occurrenceId: event.id } : {}),
         });
@@ -263,10 +279,10 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
       const numericPrice = Number(price);
       if ((!priceMissing && (!Number.isFinite(numericPrice) || numericPrice < 0)) ||
           (event.isFree === true && (priceMissing || numericPrice !== 0))) {
-        violations.push({ type: 'schedule', recordId: recordId(event), field: 'price', rule: 'invalid-value' });
+        violations.push({ type: 'schedule', recordId: scheduleRecordId(event), field: 'price', rule: 'invalid-value' });
       }
       if (event.isFree === false && price != null && price !== '' && Number(price) === 0 && !approved(event, 'paid-zero-price')) {
-        violations.push({ type: 'schedule', recordId: recordId(event), field: 'price', rule: 'invalid-value' });
+        violations.push({ type: 'schedule', recordId: scheduleRecordId(event), field: 'price', rule: 'invalid-value' });
       }
       const publishedSeminar = seminar?.publishedAt !== null ? seminar : undefined;
       const eventFingerprint = contentFingerprint({ types: { schedule_entries: [event] }, media: [] });
@@ -275,7 +291,7 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
         entry.updatedAt === event.updatedAt && entry.recordFingerprint === eventFingerprint);
       const nonempty = (value: unknown) => typeof value === 'string' ? value.trim().length > 0 : value != null;
       if (contractVersion !== 2 && !hasLegacyTombstone && !nonempty(event.duration) && !nonempty(publishedSeminar?.duration) && !approved(event, 'missing-duration')) {
-        violations.push({ type: 'schedule', recordId: recordId(event), field: 'duration', rule: 'required-field-empty' });
+        violations.push({ type: 'schedule', recordId: scheduleRecordId(event), field: 'duration', rule: 'required-field-empty' });
       }
     }
   }
@@ -288,16 +304,22 @@ export function validateSnapshotContract(snapshot: Snapshot, trust: HistoricalTr
     seminars,
     (r) => `${String(r.program ?? r.course_group_legacy_id ?? '')}::${String(r.slug ?? '')}`,
     violations,
+    'slug',
   );
   // /seminary/[slug] is a flat route, so slugs must be globally unique.
-  checkDuplicates('seminars', seminars, (row) => String(row.slug ?? ''), violations);
-  checkDuplicates('seminars', seminars, (row) => typeof row.documentId === 'string' ? row.documentId : '', violations);
-  checkDuplicates('schedule', schedule, (row) => typeof row.documentId === 'string' ? row.documentId : '', violations);
+  checkDuplicates('seminars', seminars, (row) => String(row.slug ?? ''), violations, 'slug');
+  checkDuplicates('seminars', seminars, (row) => typeof row.documentId === 'string' ? row.documentId : '', violations, 'documentId');
+  checkDuplicates('schedule', schedule, (row) => typeof row.documentId === 'string' ? row.documentId : '', violations, 'documentId');
 
   return { ok: violations.length === 0, violations };
 }
 
-function assertSnapshotContractCore(snapshot: Snapshot, allowDemoProof: boolean, trust?: HistoricalTrust): void {
+function assertSnapshotContractCore(
+  snapshot: Snapshot,
+  allowDemoProof: boolean,
+  trust?: HistoricalTrust,
+  additionalViolations: ContractViolation[] = [],
+): void {
   const demo = snapshot as Snapshot & {
     sourcePolicy?: unknown; sourceAge?: unknown; captureProof?: Record<string, unknown>;
   };
@@ -314,7 +336,7 @@ function assertSnapshotContractCore(snapshot: Snapshot, allowDemoProof: boolean,
       throw new Error('staging193 publication snapshot has incomplete or invalid sealed capture proof');
     }
   }
-  const { violations } = validateSnapshotContract(snapshot, trust);
+  const violations = [...validateSnapshotContract(snapshot, trust).violations, ...additionalViolations];
   if (violations.length === 0) return;
   // Отказ обязан называть ПРЕДМЕТ, а не только первую запись: сообщение вида
   // «85 broken-relation» не говорит ни какая связь сломана, ни сколько их — по нему
@@ -329,20 +351,56 @@ function assertSnapshotContractCore(snapshot: Snapshot, allowDemoProof: boolean,
     .map(([key, count]) => `${key} ×${count}`)
     .join('; ');
   const examples = violations.slice(0, 3).map((v) => v.recordId).join(', ');
-  const unlinkedOccurrence = violations.find((v) => v.occurrenceId !== undefined);
+  const records = new Map<string, Record<string, unknown>[]>();
+  for (const [type, rows] of Object.entries(snapshot.content.types)) {
+    if (Array.isArray(rows)) {
+      records.set(type, rows as Record<string, unknown>[]);
+      if (type === 'schedule_entries') records.set('schedule', rows as Record<string, unknown>[]);
+      if (type === 'course_groups') records.set('programs', rows as Record<string, unknown>[]);
+    }
+  }
+  const affected = new Set<string>();
+  const byViolation = new Map<string, ContractViolation>();
+  for (const violation of violations) {
+    const related: { recordId: string; documentId?: string; rowId?: number }[] = violation.relatedRecords?.length ? violation.relatedRecords
+      : (violation.relatedRecordIds?.length ? violation.relatedRecordIds : [violation.recordId]).map((recordId) => ({ recordId }));
+    for (const item of related) {
+      const id = item.recordId;
+      const record = item.documentId ? undefined
+        : (records.get(violation.type) ?? []).find((row) => recordId(row) === id || String(row.id ?? '') === id
+          || (violation.documentId && row.documentId === violation.documentId));
+      const documentId = item.documentId ?? (typeof record?.documentId === 'string' ? record.documentId : undefined);
+      const rowId = item.rowId ?? violation.rowId ?? (validOccurrenceId(record?.id) ? record.id : undefined);
+      const identity = `${violation.type}:${rowId ?? documentId ?? violation.occurrenceId ?? id}`;
+      affected.add(identity);
+      const detail = {
+        ...violation,
+        recordId: id,
+        relatedRecordIds: undefined,
+        relatedRecords: undefined,
+        ...(documentId ? { documentId } : {}),
+        ...(rowId ? { rowId } : {}),
+      };
+      const key = `${identity}:${violation.rule}:${violation.field ?? ''}`;
+      const previous = byViolation.get(key);
+      if (!previous || (!previous.documentId && documentId)) byViolation.set(key, detail);
+    }
+  }
+  const detailed = [...byViolation.values()];
   throw new SnapshotContractError(
     `контракт снимка нарушен: ${violations.length} — ${summary}. Примеры: ${examples}`,
-    unlinkedOccurrence?.occurrenceId,
+    detailed.slice(0, 50),
+    affected.size,
   );
 }
 
 /** The ordinary reader deliberately rejects initial-production one-off proofs. */
-export function assertSnapshotContract(snapshot: Snapshot, trust?: HistoricalTrust): void {
-  assertSnapshotContractCore(snapshot, true, trust ?? trustForHistoricalSnapshot(snapshot.content));
+export function assertSnapshotContract(snapshot: Snapshot, trust?: HistoricalTrust, additionalViolations: ContractViolation[] = []): void {
+  assertSnapshotContractCore(snapshot, true, trust ?? trustForHistoricalSnapshot(snapshot.content), additionalViolations);
 }
 
 /** Capture/build-only validation for the single approved initial production operation. */
-export function assertInitialProductionCaptureContract(snapshot: Snapshot, trust?: HistoricalTrust): void {
+export function assertInitialProductionCaptureContract(snapshot: Snapshot, trust?: HistoricalTrust, additionalViolations: ContractViolation[] = []): void {
   const value = snapshot as Snapshot & {
     sourcePolicy?: unknown; sourceAge?: unknown; captureProof?: Record<string, unknown>;
   };
@@ -360,11 +418,11 @@ export function assertInitialProductionCaptureContract(snapshot: Snapshot, trust
       || !digest(proof.mediaManifestDigest) || !digest(proof.bundleDigest)) {
     throw new Error('initial production snapshot has incomplete or invalid source-bound server-DB proof');
   }
-  assertSnapshotContractCore(snapshot, false, trust ?? trustForHistoricalSnapshot(snapshot.content));
+  assertSnapshotContractCore(snapshot, false, trust ?? trustForHistoricalSnapshot(snapshot.content), additionalViolations);
 }
 
 /** Capture/build-only validation for reusable static-only production publishes. */
-export function assertProductionStaticCaptureContract(snapshot: Snapshot, trust?: HistoricalTrust): void {
+export function assertProductionStaticCaptureContract(snapshot: Snapshot, trust?: HistoricalTrust, additionalViolations: ContractViolation[] = []): void {
   const value = snapshot as Snapshot & {
     sourcePolicy?: unknown; sourceAge?: unknown; captureProof?: Record<string, unknown>;
   };
@@ -382,7 +440,7 @@ export function assertProductionStaticCaptureContract(snapshot: Snapshot, trust?
       || !digest(proof.mediaManifestDigest) || !digest(proof.bundleDigest)) {
     throw new Error('production-static snapshot has incomplete or invalid source-bound server-DB proof');
   }
-  assertSnapshotContractCore(snapshot, false, trust ?? trustForHistoricalSnapshot(snapshot.content));
+  assertSnapshotContractCore(snapshot, false, trust ?? trustForHistoricalSnapshot(snapshot.content), additionalViolations);
 }
 
 /**
@@ -396,6 +454,7 @@ export function assertPrototypeDemo193SnapshotContract(
   snapshot: Snapshot,
   sourceSqlSha256: string,
   descriptionFallback?: (body: string, id: string) => string,
+  additionalViolations: ContractViolation[] = [],
 ): void {
   const expectedSqlSha256 = 'b7b056d6a226b9caed224c737dad18dc366d47a0ec397e0ef0f1c66f61762be2';
   const expectedAllowlistSha256 = 'b6a46a6138157cb77be55ecfbe8b05e962e827be6fc807fc8a34ded92e3916f5';
@@ -469,7 +528,7 @@ export function assertPrototypeDemo193SnapshotContract(
   }
   if (expected.size !== 132) throw new Error('demo193 article SEO allowlist tuple count mismatch');
 
-  const violations = validateSnapshotContract(snapshot).violations;
+  const violations = [...validateSnapshotContract(snapshot).violations, ...additionalViolations];
   const observedAllowed = new Set<string>();
   const unexpected = violations.filter((violation) => {
     const key = `${violation.type}|${violation.recordId}|${violation.field ?? ''}|${violation.rule}`;
@@ -481,9 +540,18 @@ export function assertPrototypeDemo193SnapshotContract(
   });
   if (unexpected.length > 0 || observedAllowed.size !== expectedEmpty.size) {
     const missing = [...expectedEmpty].filter((key) => !observedAllowed.has(key));
-    throw new Error(
-      `demo193 snapshot contract mismatch: unexpected ${unexpected.length}, approved holes ${observedAllowed.size}/${expectedEmpty.size} (cohort ${expected.size})` +
-        (missing.length ? `; missing approved holes: ${missing.slice(0, 3).join(', ')}` : ''),
-    );
+    const message = `demo193 snapshot contract mismatch: unexpected ${unexpected.length}, approved holes ${observedAllowed.size}/${expectedEmpty.size} (cohort ${expected.size})` +
+      (missing.length ? `; missing approved holes: ${missing.slice(0, 3).join(', ')}` : '');
+    if (additionalViolations.length) {
+      const affected = new Set<string>();
+      for (const violation of unexpected) {
+        const related = violation.relatedRecords?.length ? violation.relatedRecords : [violation];
+        for (const record of related) {
+          affected.add(`${violation.type}:${record.rowId ?? record.documentId ?? violation.rowId ?? violation.documentId ?? violation.occurrenceId ?? record.recordId}`);
+        }
+      }
+      throw new SnapshotContractError(message, unexpected.slice(0, 50), affected.size);
+    }
+    throw new Error(message);
   }
 }

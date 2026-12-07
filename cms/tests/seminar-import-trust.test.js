@@ -802,7 +802,16 @@ describe('доверенный перенос в собранном Strapi', { t
       status: 'published',
       data: { seminar: hidden.documentId, city: 'Прежний город', entry_status: 'active', legacy_id: ids.entryOfUnpublished, ...dates },
     });
-    await seminars.unpublish({ documentId: hidden.documentId });
+    // Seed a legacy state that the new Document Service guard can no longer create:
+    // an already-published occurrence linked to a draft-only seminar. Preserve the same
+    // logical seminar relation while removing its published physical version.
+    const hiddenDraft = await seminars.findOne({ documentId: hidden.documentId, status: 'draft' });
+    const hiddenPublished = await seminars.findOne({ documentId: hidden.documentId, status: 'published' });
+    const occurrencePublished = await app.db.query(ENTRY).findOne({
+      where: { documentId: entryOfUnpublished.documentId, publishedAt: { $notNull: true } },
+    });
+    await app.db.query(ENTRY).update({ where: { id: occurrencePublished.id }, data: { seminar: hiddenDraft.id } });
+    await app.db.query(SEMINAR).delete({ where: { id: hiddenPublished.id } });
 
     // Семинар, остающийся опубликованным (основное правило 1.8, не исключение).
     const published = await createPublishedSeminar({

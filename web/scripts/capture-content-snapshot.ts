@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertCaptureSnapshotContract, reportSnapshotContractError } from './lib/capture-snapshot-contract.ts';
-import { SnapshotContractError, validOccurrenceId } from './lib/content-contract.ts';
+import { validOccurrenceId } from './lib/content-contract.ts';
 import {
   FIELD_MAP,
   SOURCE_TYPES,
@@ -786,6 +786,7 @@ async function liveCapture(): Promise<void> {
   //  * `institute` у записи расписания в CMS ОТСУТСТВУЕТ как поле. Сайт его читает
   //    (`raspisanie-i-tseny.astro:67`, `entry.institute.name`), поэтому его надо выводить по
   //    цепочке семинар → программа → институт, а не объявлять отсутствующим.
+  const captureViolations: import('./lib/content-contract.ts').ContractViolation[] = [];
   {
     const groupByLegacyId = new Map(
       (types.course_groups ?? []).map((r) => [String(r.legacy_id ?? ''), r] as const),
@@ -796,18 +797,28 @@ async function liveCapture(): Promise<void> {
 
     for (const entry of (types.seminars?.length ? types.schedule_entries ?? [] : [])) {
       const rawSeminar = entry.seminar as Record<string, unknown> | undefined;
-      if (!rawSeminar) continue;
+      if (!rawSeminar) {
+        captureViolations.push({ type: 'schedule', recordId: String(entry.id ?? entry.slug ?? 'запись'),
+          rule: 'broken-relation', ...(validOccurrenceId(entry.id) ? { occurrenceId: entry.id } : {}),
+          ...(validOccurrenceId(entry.id) ? { rowId: entry.id } : {}),
+          ...(typeof entry.documentId === 'string' ? { documentId: entry.documentId } : {}) });
+        continue;
+      }
       const slug = String(rawSeminar.slug ?? '');
       if (typeof rawSeminar.documentId !== 'string' || !rawSeminar.documentId.trim()) {
-        throw new SnapshotContractError(
-          `живой захват: проведение ${String(entry.id)} не содержит documentId семинара`, validOccurrenceId(entry.id) ? entry.id : undefined,
-        );
+        captureViolations.push({ type: 'schedule', recordId: String(entry.id ?? entry.slug ?? 'запись'),
+          rule: 'broken-relation', ...(validOccurrenceId(entry.id) ? { occurrenceId: entry.id } : {}),
+          ...(validOccurrenceId(entry.id) ? { rowId: entry.id } : {}),
+          ...(typeof entry.documentId === 'string' ? { documentId: entry.documentId } : {}) });
+        continue;
       }
       const seminar = resolveSeminar(types.seminars ?? [], rawSeminar);
       if (!seminar || seminar.slug !== slug) {
-        throw new SnapshotContractError(
-          `живой захват: проведение ${String(entry.id)} не разрешает связь семинара по documentId`, validOccurrenceId(entry.id) ? entry.id : undefined,
-        );
+        captureViolations.push({ type: 'schedule', recordId: String(entry.id ?? entry.slug ?? 'запись'),
+          rule: 'broken-relation', ...(validOccurrenceId(entry.id) ? { occurrenceId: entry.id } : {}),
+          ...(validOccurrenceId(entry.id) ? { rowId: entry.id } : {}),
+          ...(typeof entry.documentId === 'string' ? { documentId: entry.documentId } : {}) });
+        continue;
       }
       entry.seminar = { id: rawSeminar.id, documentId: rawSeminar.documentId, name: rawSeminar.name, slug };
       const group = seminar ? groupByLegacyId.get(String(seminar.course_group_legacy_id ?? '')) : undefined;
@@ -918,9 +929,9 @@ async function liveCapture(): Promise<void> {
 
   // Тот же контракт, что и у фикстуры (design.md, решение 2): второго, более слабого контракта
   // для живого пути нет. Снимок не должен появиться на диске, пока не прошёл эту проверку.
-  assertCaptureSnapshotContract(snap, undefined,
-    serverCapture?.profile === 'initial-prod' || serverCapture?.profile === 'production-static'
-      ? serverCapture.profile : undefined);
+  const captureProfile = serverCapture?.profile === 'initial-prod' || serverCapture?.profile === 'production-static'
+    ? serverCapture.profile : undefined;
+  assertCaptureSnapshotContract(snap, undefined, captureProfile, captureViolations);
 
   mkdirSync(outDir, { recursive: true });
   const managedDir = join(outDir, 'managed-pdfs');

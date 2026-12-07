@@ -63,6 +63,12 @@ export function mayRestoreRefresh(roleCodes) {
 }
 
 function editorDetail(record) {
+  if (record.failureKind === 'cms-unavailable') {
+    return `Не удалось получить данные CMS на этапе ${record.phase === 'build' ? 'сборки' : 'съёма опубликованных записей'}. Проверьте доступность CMS и повторите обновление.`;
+  }
+  if (record.failureKind === 'unknown' && ['capture', 'build'].includes(record.phase)) {
+    return `Не удалось выполнить этап ${record.phase === 'build' ? 'сборки сайта' : 'съёма опубликованных записей'}. Обратитесь к администратору сайта.`;
+  }
   if (record.status === 'failed' && ['capture', 'build'].includes(record.phase)
       && typeof record.unlinkedOccurrenceId === 'string' && /^[1-9][0-9]{0,15}$/.test(record.unlinkedOccurrenceId)
       && Number.isSafeInteger(Number(record.unlinkedOccurrenceId))) {
@@ -75,6 +81,82 @@ function editorDetail(record) {
     return 'Не удалось проверить опубликованные записи. Обратитесь к администратору сайта.';
   }
   return 'Обратитесь к администратору сайта.';
+}
+
+const DIAGNOSTIC_TYPES = {
+  articles: ['Статья', 'api::article.article'],
+  seminars: ['Семинар', 'api::seminar.seminar'],
+  schedule: ['Проведение', 'api::schedule-entry.schedule-entry'],
+  programs: ['Программа', 'api::course-group.course-group'],
+  teachers: ['Преподаватель', 'api::teacher.teacher'],
+  institutes: ['Институт', 'api::institute.institute'],
+  static_pages: ['Страница', 'api::page.page'],
+};
+
+const DIAGNOSTIC_FIELDS = {
+  articles: { slug: 'адрес (slug)', title: 'заголовок', body: 'текст статьи', page_title: 'SEO-заголовок', page_description: 'SEO-описание' },
+  seminars: { slug: 'адрес (slug)', name: 'название', program: 'программа' },
+  schedule: { price: 'цена', startTime: 'время начала', duration: 'продолжительность' },
+  programs: { slug: 'адрес (slug)', name: 'название', institute: 'институт' },
+  teachers: { slug: 'адрес (slug)', name: 'имя преподавателя', institute: 'институт' },
+  institutes: { slug: 'адрес (slug)', name: 'название' },
+};
+
+function editorDiagnostics(record) {
+  const source = record.diagnostics;
+  if (!source || source.version !== 1 || !Number.isSafeInteger(source.total) || source.total < 1
+      || !Array.isArray(source.entries) || source.entries.length > 20) return null;
+  const rules = {
+    'broken-relation': ['Не найдена связанная запись', 'Проверьте связь и выберите существующую запись; если запись должна оставаться скрытой, снимите её с публикации.'],
+    'duplicate-identifier': ['Повторяется идентификатор записи', 'Обратитесь к администратору сайта для устранения дублирования записи.'],
+    'slug-not-url-safe': ['Адрес записи содержит недопустимые символы', 'Исправьте адрес (slug), используя латинские буквы, цифры, точку, дефис или подчёркивание.'],
+    'invalid-value': ['Недопустимое значение', 'Обратитесь к администратору сайта для проверки записи.'],
+    'required-field-empty': ['Не заполнено обязательное поле', 'Обратитесь к администратору сайта для проверки записи.'],
+    'historical-exception-invalid': ['Некорректная запись реестра исключений', 'Обратитесь к администратору сайта.'],
+  };
+  const entries = source.entries.flatMap((entry) => {
+    if (!entry || typeof entry.rule !== 'string' || !Object.hasOwn(rules, entry.rule)) return [];
+    const type = typeof entry.type === 'string' && Object.hasOwn(DIAGNOSTIC_TYPES, entry.type)
+      ? DIAGNOSTIC_TYPES[entry.type] : undefined;
+    let [reason, genericAction] = rules[entry.rule];
+    const fields = typeof entry.type === 'string' && Object.hasOwn(DIAGNOSTIC_FIELDS, entry.type)
+      ? DIAGNOSTIC_FIELDS[entry.type] : undefined;
+    const fieldLabel = typeof entry.field === 'string' && fields && Object.hasOwn(fields, entry.field)
+      ? fields[entry.field] : undefined;
+    if (entry.rule === 'broken-relation' && entry.type === 'schedule') {
+      reason = 'Нет связи с опубликованным семинаром';
+    } else if (entry.rule === 'invalid-value' && entry.type === 'schedule' && entry.field === 'price') {
+      reason = 'Цена проведения указана неверно';
+    } else if (entry.rule === 'duplicate-identifier' && entry.field === 'slug') {
+      reason = 'Адрес (slug) совпадает с другой записью';
+      genericAction = 'Измените адрес (slug), чтобы он был уникальным, и повторите обновление.';
+    } else if (entry.rule === 'duplicate-identifier' && entry.field === 'documentId') {
+      reason = 'Идентификатор записи встречается более одного раза';
+      genericAction = 'Обратитесь к администратору сайта для устранения дублирования записи.';
+    } else if (entry.rule === 'invalid-value' && fieldLabel) {
+      reason = `Недопустимое значение поля «${fieldLabel}»`;
+      genericAction = `Исправьте поле «${fieldLabel}» и повторите обновление.`;
+    } else if (entry.rule === 'required-field-empty' && fieldLabel) {
+      reason = `Не заполнено обязательное поле «${fieldLabel}»`;
+      genericAction = `Заполните поле «${fieldLabel}» и повторите обновление.`;
+    } else if (entry.rule === 'required-field-empty' || entry.rule === 'invalid-value') {
+      genericAction = 'Обратитесь к администратору сайта для проверки записи.';
+    }
+    const labelId = typeof entry.recordId === 'string' && /^[A-Za-z0-9._~-]{1,80}$/.test(entry.recordId)
+      ? entry.recordId : 'без номера';
+    const label = `${type?.[0] ?? 'Запись'} ${labelId}`;
+    let action = genericAction;
+    if (entry.rule === 'broken-relation' && entry.type === 'schedule') {
+      action = 'Если связанный семинар есть, опубликуйте его. Если семинар удалён или связь потеряна, снимите проведение с публикации. При необходимости создайте новое проведение из карточки существующего семинара.';
+    } else if (entry.rule === 'invalid-value' && entry.type === 'schedule' && entry.field === 'price') {
+      action = 'Укажите допустимую цену и проверьте признак бесплатного участия.';
+    }
+    const validDocumentId = type && typeof entry.documentId === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(entry.documentId);
+    return [{ label, reason, action, href: validDocumentId
+      ? `/content-manager/collection-types/${type[1]}/${encodeURIComponent(entry.documentId)}` : null }];
+  });
+  return { total: source.total, truncated: source.truncated === true || source.total > entries.length, entries };
 }
 
 export function publicView(record) {
@@ -90,6 +172,7 @@ export function publicView(record) {
     previousReleaseId: record.previousReleaseId || null,
     siteUrl: record.siteUrl || null,
     detail: editorDetail(record),
+    diagnostics: editorDiagnostics(record),
     cleanupPending: record.cleanupPending === true ? true : null,
     buildArtifactsCleanupPending: record.buildArtifactsCleanupPending === true ? true : null,
   };
@@ -831,6 +914,8 @@ export async function runRefresh(deps) {
       message: MESSAGES.failed,
       detail: redact(captured.detail),
       unlinkedOccurrenceId: captured.unlinkedOccurrenceId,
+      diagnostics: captured.diagnostics,
+      failureKind: captured.failureKind,
       startedAt,
       finishedAt: deps.now(),
       switched: false,
@@ -859,6 +944,8 @@ export async function runRefresh(deps) {
       message: MESSAGES.failed,
       detail: redact(built.detail),
       unlinkedOccurrenceId: built.unlinkedOccurrenceId,
+      diagnostics: built.diagnostics,
+      failureKind: built.failureKind,
       startedAt,
       finishedAt: deps.now(),
       switched: false,

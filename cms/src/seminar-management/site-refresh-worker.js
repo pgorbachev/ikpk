@@ -91,14 +91,24 @@ function runSnapshotStep(command, args, cwd, env, restricted) {
   try { diagnosticDir = mkdtempSync(join(tmpdir(), 'ikpk-refresh-diagnostic-')); }
   catch { return runStep(command, args, cwd, { ...env, IKPK_REFRESH_DIAGNOSTIC_FILE: '' }, restricted); }
 
-  const diagnosticFile = join(diagnosticDir, 'unlinked-occurrence');
+  const diagnosticFile = join(diagnosticDir, 'snapshot-diagnostics');
   try {
     const result = runStep(command, args, cwd, { ...env, IKPK_REFRESH_DIAGNOSTIC_FILE: diagnosticFile }, restricted);
     if (!result.ok) {
       try {
-        const id = readFileSync(diagnosticFile, 'utf8');
-        if (/^[1-9][0-9]{0,15}$/.test(id) && Number.isSafeInteger(Number(id))) result.unlinkedOccurrenceId = id;
+        const info = lstatSync(diagnosticFile);
+        if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024) throw new Error('invalid diagnostic size');
+        const value = JSON.parse(readFileSync(diagnosticFile, 'utf8'));
+        if (value?.version === 1 && value.failureKind === 'cms-unavailable') result.failureKind = value.failureKind;
+        else if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+          result.unlinkedOccurrenceId = String(value);
+        }
+        else if (value?.version === 1 && Number.isSafeInteger(value.total) && value.total > 0
+            && Array.isArray(value.entries) && value.entries.length <= 20) result.diagnostics = value;
       } catch { /* Ordinary failures leave no structured diagnostic. */ }
+      if (!result.diagnostics && /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|socket hang up|ECONNRESET/i.test(result.detail ?? '')) {
+        result.failureKind = 'cms-unavailable';
+      } else if (!result.diagnostics && !result.unlinkedOccurrenceId && !result.failureKind) result.failureKind = 'unknown';
     }
     return result;
   } finally {

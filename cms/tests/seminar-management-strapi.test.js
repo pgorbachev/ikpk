@@ -1,7 +1,7 @@
 import { seedLegacyContentAdmin } from './legacy-content-admin.test.fixture.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -447,7 +447,10 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     const teacher = await app.documents('api::teacher.teacher').create({ status: 'published', data: {
       name: 'Часовой преподаватель', slug: 'clock-teacher', legacy_id: 'clock-teacher', trait: 'teacher',
     } });
-    const seminar = await seminars.create({ data: { name: 'Часовой семинар', teachers: [teacher.documentId] } });
+    const seminar = await seminars.create({ status: 'published', data: {
+      name: 'Часовой семинар', slug: 'chasovoy-seminar-integrity', ...validSeminarPublicationFields,
+      course_group: publishedProgram.documentId, teachers: [teacher.documentId],
+    } });
     const draft = await entries.create({ data: { seminar: seminar.documentId, startAt: '2026-12-01T00:00:00+03:00',
       endAt: '2026-12-01T17:45:00+03:00', city: 'Москва', isOnline: false, startTime: '00:00',
       timeZone: 'Europe/Moscow', registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] } });
@@ -531,6 +534,513 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     );
     const kept = await entries.findOne({ documentId: entry.documentId, populate: ['seminar'] });
     assert.equal(kept.seminar.documentId, seminarA.documentId);
+  });
+
+  test('черновое редактирование обратной связи не переносит опубликованное проведение на черновик семинара', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель обратной связи', slug: 'teacher-inverse-version-guard', legacy_id: 'teacher-inverse-version-guard', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар обратной связи', slug: 'seminar-inverse-version-guard',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const occurrence = await entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-07-10T00:00:00.000Z',
+        endAt: '2026-07-10T17:00:00.000Z', city: 'Москва', timeZone: 'Europe/Moscow',
+        isFree: true, price: 0, entry_status: 'active', registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId] },
+    });
+    const seminarVersions = await app.db.query('api::seminar.seminar').findMany({
+      where: { documentId: seminar.documentId },
+    });
+    const publishedSeminar = seminarVersions.find((row) => row.publishedAt != null);
+    const occurrenceVersions = await app.db.query('api::schedule-entry.schedule-entry').findMany({
+      where: { documentId: occurrence.documentId },
+    });
+    const publishedOccurrence = occurrenceVersions.find((row) => row.publishedAt != null);
+    const draftOccurrence = occurrenceVersions.find((row) => row.publishedAt == null);
+
+    await assert.rejects(
+      () => seminars.update({ documentId: seminar.documentId, data: { schedule_entries: { set: [{ id: publishedOccurrence.id }] } } }),
+      /ID опубликованной версии/i,
+    );
+
+    const [savedDraft, savedPublished] = await Promise.all([
+      app.db.query('api::schedule-entry.schedule-entry').findOne({ where: { id: draftOccurrence.id }, populate: ['seminar'] }),
+      app.db.query('api::schedule-entry.schedule-entry').findOne({ where: { id: publishedOccurrence.id }, populate: ['seminar'] }),
+    ]);
+    assert.equal(savedDraft.seminar?.documentId, seminar.documentId);
+    const draftSeminar = seminarVersions.find((row) => row.publishedAt == null);
+    assert.equal(savedDraft.seminar?.id, draftSeminar.id, 'draft occurrence must remain linked to draft seminar row');
+    assert.equal(savedPublished.seminar?.id, publishedSeminar.id, 'published occurrence must remain linked to published seminar row');
+  });
+
+  test('discardDraft сохраняет draft occurrence связь с новым draft seminar и unpublish route', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар discardDraft', slug: 'seminar-discard-draft-link',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const occurrence = await entries.create({ data: { seminar: seminar.documentId, city: 'Москва' } });
+    await seminars.discardDraft({ documentId: seminar.documentId });
+    const refreshedSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'draft' });
+    const refreshedOccurrence = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: occurrence.id }, populate: ['seminar'],
+    });
+    assert.equal(refreshedOccurrence.seminar?.documentId, seminar.documentId);
+    assert.equal(refreshedOccurrence.seminar?.id, refreshedSeminar.id, 'draft occurrence must target the replacement draft row');
+
+    const routeSeminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар unpublish discardDraft', slug: 'seminar-unpublish-discard-draft-link',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const routeOccurrence = await entries.create({ data: { seminar: routeSeminar.documentId, city: 'Казань' } });
+    const superAdminRole = await app.service('admin::role').findOne({ code: 'strapi-super-admin' });
+    const email = `seminar-discard-draft-${process.pid}@example.invalid`;
+    const password = 'Seminar-discard-draft-test-2026';
+    await app.service('admin::user').create({
+      email, firstname: 'Discard', lastname: 'Draft', password, isActive: true,
+      preferedLanguage: 'ru', roles: [superAdminRole.id],
+    });
+    const login = await fetch(`${base}/admin/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const loginBody = await login.json();
+    assert.equal(login.status, 200, JSON.stringify(loginBody));
+    const response = await fetch(`${base}/content-manager/collection-types/api::seminar.seminar/${routeSeminar.documentId}/actions/unpublish`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${loginBody.data.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ discardDraft: true }),
+    });
+    const responseText = await response.text();
+    assert.equal(response.status, 200, responseText);
+    const routeSeminarAfter = await seminars.findOne({ documentId: routeSeminar.documentId, status: 'draft' });
+    const routeOccurrenceAfter = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: routeOccurrence.id }, populate: ['seminar'],
+    });
+    assert.equal(routeOccurrenceAfter.seminar?.documentId, routeSeminar.documentId);
+    assert.equal(routeOccurrenceAfter.seminar?.id, routeSeminarAfter.id);
+    assert.equal(await seminars.findOne({ documentId: routeSeminar.documentId, status: 'published' }), null);
+  });
+
+  test('numeric draft seminar id publishes occurrence against published seminar row', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель прямой связи', slug: 'teacher-forward-version-guard', legacy_id: 'teacher-forward-version-guard', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар прямой связи', slug: 'seminar-forward-version-guard',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const draftSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'draft' });
+    const publishedSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'published' });
+    const dates = { startAt: '2026-07-11T00:00:00.000Z', endAt: '2026-07-11T17:00:00.000Z',
+      city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+      registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] };
+    const created = await entries.create({ status: 'published', data: { seminar: { id: draftSeminar.id }, ...dates } });
+    const createdPublished = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: created.documentId, publishedAt: { $notNull: true } }, populate: ['seminar'],
+    });
+    assert.equal(createdPublished.seminar?.id, publishedSeminar.id);
+
+    const updated = await entries.create({ data: { seminar: seminar.documentId, ...dates, startAt: '2026-07-12T00:00:00.000Z', endAt: '2026-07-12T17:00:00.000Z' } });
+    await entries.update({ documentId: updated.documentId, status: 'published', data: { seminar: { id: draftSeminar.id } } });
+    const updatedPublished = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: updated.documentId, publishedAt: { $notNull: true } }, populate: ['seminar'],
+    });
+    assert.equal(updatedPublished.seminar?.id, publishedSeminar.id);
+  });
+
+  test('связанные проведения блокируют удаление и снятие семинара с публикации', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель для проверки связей', slug: 'teacher-link-integrity', legacy_id: 'teacher-link-integrity', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: {
+        name: 'Семинар с проведением для удаления',
+        slug: 'seminar-s-provedeniem-dlya-udaleniya',
+        ...validSeminarPublicationFields,
+        course_group: publishedProgram.documentId,
+        teachers: [teacher.documentId],
+      },
+    });
+    const entry = await entries.create({
+      status: 'published',
+      data: {
+        seminar: seminar.documentId,
+        startAt: '2026-07-01T00:00:00.000Z',
+        endAt: '2026-07-01T17:00:00.000Z',
+        city: 'Москва',
+        timeZone: 'Europe/Moscow',
+        isFree: true,
+        price: 0,
+        entry_status: 'active',
+        registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId],
+      },
+    });
+
+    await assert.rejects(
+      () => seminars.delete({ documentId: seminar.documentId }),
+      (error) => /связанных проведений 1/i.test(error.message) && error.message.includes(entry.admin_label),
+    );
+    await assert.rejects(
+      () => seminars.unpublish({ documentId: seminar.documentId }),
+      (error) => /сначала снимите связанные проведения с публикации/i.test(error.message) && error.message.includes(entry.admin_label),
+    );
+    await assert.rejects(
+      () => seminars.update({ documentId: seminar.documentId, data: { schedule_entries: { set: [] } } }),
+      /отсоединить сохран[её]нное проведение/i,
+    );
+
+    assert.ok(await seminars.findOne({ documentId: seminar.documentId, status: 'published' }));
+    assert.ok(await entries.findOne({ documentId: entry.documentId }));
+  });
+
+  test('публикация проведения требует опубликованный семинар, но повторная публикация семинара совместима', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель чернового семинара', slug: 'teacher-draft-seminar', legacy_id: 'teacher-draft-seminar', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      data: { name: 'Черновой семинар для публикации', ...validSeminarPublicationFields,
+        course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const occurrence = await entries.create({
+      data: { seminar: seminar.documentId, startAt: '2026-08-01T00:00:00.000Z',
+        endAt: '2026-08-01T17:00:00.000Z', city: 'Москва', timeZone: 'Europe/Moscow',
+        isFree: true, price: 0, entry_status: 'active', registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId] },
+    });
+
+    await assert.rejects(() => entries.publish({ documentId: occurrence.documentId }), /сначала опубликуйте связанный семинар/i);
+    await assert.rejects(() => entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-08-02T00:00:00.000Z',
+        endAt: '2026-08-02T17:00:00.000Z', city: 'Москва', timeZone: 'Europe/Moscow',
+        isFree: true, price: 0, entry_status: 'active', registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId] },
+    }), /сначала опубликуйте связанный семинар/i);
+    assert.equal(await entries.findOne({ documentId: occurrence.documentId, status: 'published' }), null);
+    await seminars.publish({ documentId: seminar.documentId });
+    await seminars.publish({ documentId: seminar.documentId });
+    await entries.publish({ documentId: occurrence.documentId });
+    assert.ok(await entries.findOne({ documentId: occurrence.documentId, status: 'published' }));
+  });
+
+  test('повторная публикация семинара сохраняет черновое проведение с raw-связью на старую published-строку', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Повторная публикация с черновым проведением', slug: 'seminar-repeat-publish-raw-occurrence',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const oldPublishedSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'published' });
+    const draftSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'draft' });
+    const occurrence = await entries.create({
+      data: { seminar: { id: oldPublishedSeminar.id }, city: 'Самара' },
+    });
+    const before = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: occurrence.id }, populate: ['seminar'],
+    });
+    assert.equal(before.seminar.id, oldPublishedSeminar.id);
+
+    await seminars.publish({ documentId: seminar.documentId });
+    const afterExplicitPublish = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: occurrence.id }, populate: ['seminar'],
+    });
+    assert.equal(afterExplicitPublish.seminar?.documentId, seminar.documentId);
+    assert.equal(afterExplicitPublish.seminar?.id, draftSeminar.id, 'explicit publish keeps the draft occurrence on the draft seminar row');
+
+    await seminars.update({ documentId: seminar.documentId, status: 'published', data: { duration: 'Повторная публикация' } });
+    const afterInlinePublish = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: occurrence.id }, populate: ['seminar'],
+    });
+    assert.equal(afterInlinePublish.seminar?.documentId, seminar.documentId);
+    assert.equal(afterInlinePublish.seminar?.id, draftSeminar.id, 'inline repeat publish keeps the draft occurrence on the draft seminar row');
+  });
+
+  test('publish rejects a published-only legacy seminar without deleting its published row', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Опубликованный семинар без черновика', slug: 'seminar-published-only-legacy',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const before = await app.db.query('api::seminar.seminar').findOne({
+      where: { documentId: seminar.documentId, publishedAt: { $notNull: true } },
+    });
+    const draft = await app.db.query('api::seminar.seminar').findOne({
+      where: { documentId: seminar.documentId, publishedAt: { $null: true } },
+    });
+    await app.db.query('api::seminar.seminar').delete({ where: { id: draft.id } });
+
+    await assert.rejects(() => seminars.publish({ documentId: seminar.documentId }), /без черновой версии/i);
+    await assert.rejects(
+      () => seminars.update({ documentId: seminar.documentId, status: 'published', data: { duration: 'Повтор без черновика' } }),
+      /без черновой версии/i,
+    );
+    const after = await app.db.query('api::seminar.seminar').findOne({ where: { id: before.id } });
+    assert.ok(after, 'refused repeat publish must preserve existing published seminar row');
+  });
+
+  test('inline draft update восстанавливает связь published-only legacy occurrence', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель legacy проведения', slug: 'teacher-legacy-occurrence-update', legacy_id: 'teacher-legacy-occurrence-update', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар legacy проведения', slug: 'seminar-legacy-occurrence-update',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const occurrence = await entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-07-14T00:00:00.000Z', endAt: '2026-07-14T17:00:00.000Z',
+        city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+        registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] },
+    });
+    const draft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: occurrence.documentId, publishedAt: { $null: true } },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').delete({ where: { id: draft.id } });
+
+    await entries.update({ documentId: occurrence.documentId, status: 'draft', data: { city: 'Казань' } });
+    const restoredDraft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: occurrence.documentId, publishedAt: { $null: true } }, populate: ['seminar'],
+    });
+    assert.equal(restoredDraft.seminar?.documentId, seminar.documentId);
+
+    const noOpOccurrence = await entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-07-15T00:00:00.000Z', endAt: '2026-07-15T17:00:00.000Z',
+        city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+        registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] },
+    });
+    const noOpDraft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: noOpOccurrence.documentId, publishedAt: { $null: true } },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').delete({ where: { id: noOpDraft.id } });
+    await entries.update({
+      documentId: noOpOccurrence.documentId,
+      status: 'draft',
+      data: { city: 'Казань', seminar: { connect: [], disconnect: [] } },
+    });
+    const restoredNoOpDraft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: noOpOccurrence.documentId, publishedAt: { $null: true } }, populate: ['seminar'],
+    });
+    assert.equal(restoredNoOpDraft.seminar?.documentId, seminar.documentId);
+  });
+
+  test('publish rejects a published-only occurrence without deleting its published row', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель без черновика', slug: 'teacher-no-entry-draft', legacy_id: 'teacher-no-entry-draft', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для публикации без черновика', slug: 'seminar-no-entry-draft',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const occurrence = await entries.create({
+      status: 'published',
+      data: { seminar: seminar.documentId, startAt: '2026-07-13T00:00:00.000Z', endAt: '2026-07-13T17:00:00.000Z',
+        city: 'Москва', timeZone: 'Europe/Moscow', isFree: true, price: 0, entry_status: 'active',
+        registrationFormLink: 'https://example.org/register', teachers: [teacher.documentId] },
+    });
+    const before = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: occurrence.documentId, publishedAt: { $notNull: true } },
+    });
+    const draft = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { documentId: occurrence.documentId, publishedAt: { $null: true } },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').delete({ where: { id: draft.id } });
+
+    await assert.rejects(() => entries.publish({ documentId: occurrence.documentId }), /без черновой версии/i);
+    const after = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: before.id },
+    });
+    assert.ok(after, 'refused publish must preserve existing published occurrence row');
+  });
+
+  test('сохранение существующего проведения не пропускает потерянную связь с семинаром', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const seminar = await seminars.create({ data: { name: 'Семинар для проверки потери связи' } });
+    const occurrence = await entries.create({ data: { seminar: seminar.documentId, city: 'Москва' } });
+    await app.db.query('api::schedule-entry.schedule-entry').update({
+      where: { id: occurrence.id },
+      data: { seminar: null },
+    });
+
+    await assert.rejects(
+      () => entries.update({ documentId: occurrence.documentId, data: { city: 'Казань' } }),
+      /(семинар.*не найден|существующий семинар)/i,
+    );
+    assert.equal((await entries.findOne({ documentId: occurrence.documentId })).city, 'Москва');
+  });
+
+  test('снятие семинара при конкурирующей публикации проведения не создаёт опубликованную связь без семинара', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель гонки', slug: 'teacher-race-seminar', legacy_id: 'teacher-race-seminar', trait: 'teacher' },
+    });
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для гонки', slug: 'seminar-race-integrity', ...validSeminarPublicationFields,
+        course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const occurrence = await entries.create({
+      data: { seminar: seminar.documentId, startAt: '2026-09-01T00:00:00.000Z',
+        endAt: '2026-09-01T17:00:00.000Z', city: 'Москва', timeZone: 'Europe/Moscow',
+        isFree: true, price: 0, entry_status: 'active', registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId] },
+    });
+
+    const race = await Promise.allSettled([
+      entries.publish({ documentId: occurrence.documentId }),
+      seminars.unpublish({ documentId: seminar.documentId }),
+    ]);
+    const failures = race.filter((result) => result.status === 'rejected');
+    assert.ok(failures.length > 0, 'одна из взаимоисключающих операций должна отклониться');
+    assert.ok(failures.every((result) => /сначала|нельзя|повторите/i.test(result.reason?.message ?? '')),
+      JSON.stringify(failures.map((result) => result.reason?.message)));
+
+    const [publishedSeminar, publishedOccurrence] = await Promise.all([
+      seminars.findOne({ documentId: seminar.documentId, status: 'published' }),
+      entries.findOne({ documentId: occurrence.documentId, status: 'published' }),
+    ]);
+    assert.ok(!publishedOccurrence || publishedSeminar, 'конкурирующие действия оставили опубликованное проведение без семинара');
+  });
+
+  test('черновое проведение сохраняет связь после снятия семинара, а bulk routes откатывают пачку при блокере', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const safe = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для штатного снятия', slug: 'seminar-safe-unpublish-integrity',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const draftEntry = await entries.create({
+      data: { seminar: safe.documentId, startAt: '2026-10-01T00:00:00.000Z', city: 'Казань' },
+    });
+    await seminars.unpublish({ documentId: safe.documentId });
+    assert.ok(await seminars.findOne({ documentId: safe.documentId }));
+    assert.equal((await entries.findOne({ documentId: draftEntry.documentId, populate: ['seminar'] })).seminar.documentId,
+      safe.documentId, 'черновик сохранил логическую связь с семинаром');
+
+    const blocked = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для bulk блокера', slug: 'seminar-bulk-blocker-integrity',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    await entries.create({ data: { seminar: blocked.documentId, startAt: '2026-10-02T00:00:00.000Z', city: 'Омск' } });
+    const superAdminRole = await app.service('admin::role').findOne({ code: 'strapi-super-admin' });
+    const email = `seminar-integrity-bulk-${process.pid}@example.invalid`;
+    const password = randomBytes(32).toString('base64url');
+    await app.service('admin::user').create({
+      email, firstname: 'Bulk', lastname: 'Integrity', password, isActive: true,
+      preferedLanguage: 'ru', roles: [superAdminRole.id],
+    });
+    const login = await fetch(`${base}/admin/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const loginBody = await login.json();
+    assert.equal(login.status, 200, JSON.stringify(loginBody));
+    const superAdminToken = loginBody.data.accessToken;
+    const bulkAction = async (action, documentIds) => {
+      const response = await fetch(`${base}/content-manager/collection-types/api::seminar.seminar/actions/${action}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${superAdminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ documentIds }),
+      });
+      const text = await response.text();
+      const body = text ? JSON.parse(text) : null;
+      assert.equal(response.status, 400, JSON.stringify(body));
+      assert.match(JSON.stringify(body), /связанных проведений 1/i);
+      assert.match(JSON.stringify(body), /Нельзя (?:удалить семинар|снять семинар с публикации) «[^»]+» \(ID [^)]+\)/);
+      return body;
+    };
+    await bulkAction('bulkDelete', [safe.documentId, blocked.documentId]);
+    assert.ok(await seminars.findOne({ documentId: safe.documentId }), 'предшествующее удаление пачки откатилось');
+    assert.ok(await seminars.findOne({ documentId: blocked.documentId }), 'заблокированный семинар сохранился');
+
+    const teacher = await app.documents('api::teacher.teacher').create({
+      status: 'published',
+      data: { name: 'Преподаватель bulk снятия', slug: 'teacher-bulk-unpublish-integrity', legacy_id: 'teacher-bulk-unpublish-integrity', trait: 'teacher' },
+    });
+    const safePublished = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар для bulk снятия', slug: 'seminar-safe-bulk-unpublish-integrity',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const blockedPublished = await seminars.create({
+      status: 'published',
+      data: { name: 'Семинар с проведением для bulk снятия', slug: 'seminar-blocked-bulk-unpublish-integrity',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId, teachers: [teacher.documentId] },
+    });
+    const publishedOccurrence = await entries.create({
+      status: 'published',
+      data: { seminar: blockedPublished.documentId, startAt: '2026-10-03T00:00:00.000Z',
+        endAt: '2026-10-03T17:00:00.000Z', city: 'Москва', timeZone: 'Europe/Moscow',
+        isFree: true, price: 0, entry_status: 'active', registrationFormLink: 'https://example.org/register',
+        teachers: [teacher.documentId] },
+    });
+    await bulkAction('bulkUnpublish', [safePublished.documentId, blockedPublished.documentId]);
+    assert.ok(await seminars.findOne({ documentId: safePublished.documentId, status: 'published' }), 'bulk rollback сохранил безопасный семинар');
+    assert.ok(await seminars.findOne({ documentId: blockedPublished.documentId, status: 'published' }), 'bulk rollback сохранил блокированный семинар');
+    assert.ok(await entries.findOne({ documentId: publishedOccurrence.documentId, status: 'published' }), 'bulk rollback сохранил проведение');
+  });
+
+  test('черновое проведение, связанное с физической опубликованной версией, сохраняет документ при снятии семинара', async () => {
+    const seminars = app.documents('api::seminar.seminar');
+    const entries = app.documents('api::schedule-entry.schedule-entry');
+    const seminar = await seminars.create({
+      status: 'published',
+      data: { name: 'Физическая версия семинара', slug: 'physical-seminar-version-integrity',
+        ...validSeminarPublicationFields, course_group: publishedProgram.documentId },
+    });
+    const publishedVersion = await seminars.findOne({ documentId: seminar.documentId, status: 'published' });
+    const entry = await entries.create({
+      data: { seminar: { id: publishedVersion.id }, startAt: '2026-11-01T00:00:00.000Z', city: 'Самара' },
+    });
+    const before = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: entry.id }, populate: ['seminar'],
+    });
+    assert.equal(before.seminar.id, publishedVersion.id, 'числовой id сохраняет ссылку на конкретную опубликованную строку');
+
+    await seminars.unpublish({ documentId: seminar.documentId });
+
+    const after = await app.db.query('api::schedule-entry.schedule-entry').findOne({
+      where: { id: entry.id }, populate: ['seminar'],
+    });
+    assert.equal(after.seminar?.documentId, seminar.documentId, 'логическая связь пережила удаление опубликованной строки');
   });
 
   test('публикация через create и клонирование не обходят правила', async () => {

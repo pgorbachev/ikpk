@@ -83,6 +83,15 @@ async function findDraft(strapi, uid, documentId, populate = undefined) {
   return strapi.db.query(uid).findOne({ where: { documentId }, populate });
 }
 
+async function assertActualSeminarDraft(strapi, documentId) {
+  const row = await findDraft(strapi, SEMINAR_UID, documentId);
+  if (!row) throw new ValidationError('Семинар не найден.');
+  if (row.publishedAt != null) {
+    throw new ValidationError('Нельзя опубликовать семинар без черновой версии. Создайте черновик и повторите публикацию.');
+  }
+  return row;
+}
+
 function seminarIdOf(row) {
   if (!row?.seminar) return null;
   if (typeof row.seminar === 'string') return row.seminar;
@@ -93,6 +102,118 @@ async function seminarName(strapi, documentId) {
   if (!documentId) return '';
   const row = await findDraft(strapi, SEMINAR_UID, documentId);
   return text(row?.name);
+}
+
+async function assertSeminarExists(strapi, documentId, requirePublished = false) {
+  if (!documentId) throw new ValidationError('Выберите существующий семинар для проведения.');
+  const where = { documentId, ...(requirePublished ? { publishedAt: { $notNull: true } } : {}) };
+  const seminar = await strapi.db.query(SEMINAR_UID).findOne({ where, select: ['documentId'] });
+  if (!seminar) {
+    throw new ValidationError(requirePublished
+      ? 'Сначала опубликуйте связанный семинар перед публикацией проведения.'
+      : 'Связанный семинар не найден. Выберите существующий семинар.');
+  }
+}
+
+async function assertNoSeminarOccurrenceDependents(strapi, documentId, action) {
+  if (!documentId) throw new ValidationError('Укажите семинар для удаления или снятия с публикации.');
+  const rows = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+    where: { seminar: { documentId } },
+    select: ['documentId', 'name', 'admin_label', 'publishedAt'],
+  });
+  const byDocument = new Map();
+  for (const row of rows) {
+    if (!row.documentId) continue;
+    const current = byDocument.get(row.documentId) ?? {
+      label: text(row.admin_label) || text(row.name) || `ID ${row.documentId}`,
+      published: false,
+    };
+    current.published ||= row.publishedAt != null;
+    byDocument.set(row.documentId, current);
+  }
+  const blockers = [...byDocument.entries()]
+    .filter(([, occurrence]) => action === 'delete' || occurrence.published)
+    .map(([id, occurrence]) => `${occurrence.label} (ID ${id}; ${occurrence.published ? 'есть опубликованная версия' : 'черновик'})`);
+  if (blockers.length === 0) return;
+  const operation = action === 'delete' ? 'удалить семинар' : 'снять семинар с публикации';
+  const seminarTitle = await seminarName(strapi, documentId);
+  const seminarLabel = seminarTitle ? `«${seminarTitle}»` : 'Семинар';
+  const guidance = action === 'delete'
+    ? 'Сначала явно удалите связанные проведения.'
+    : 'Сначала снимите связанные проведения с публикации.';
+  throw new ValidationError(`Нельзя ${operation} ${seminarLabel} (ID ${documentId}): связанных проведений ${blockers.length}. ${blockers.join('; ')}. ${guidance}`);
+}
+
+async function repointDraftOccurrenceLinks(strapi, documentId, occurrenceIds, draftSeminar, operation) {
+  if (occurrenceIds.length === 0) return;
+  if (!draftSeminar) {
+    throw new ValidationError(`Нельзя ${operation}: у связанных черновых проведений нет черновика семинара, который сохранил бы их связь. Обратитесь к администратору.`);
+  }
+  for (const id of occurrenceIds) {
+    await strapi.db.query(SCHEDULE_ENTRY_UID).update({
+      where: { id },
+      data: { seminar: draftSeminar.id },
+    });
+    const saved = await strapi.db.query(SCHEDULE_ENTRY_UID).findOne({
+      where: { id },
+      populate: ['seminar'],
+    });
+    if (saved?.seminar?.documentId !== draftSeminar.documentId || saved.seminar.id !== draftSeminar.id) {
+      throw new ValidationError(`Не удалось сохранить связь проведения с черновиком семинара при операции «${operation}». Повторите операцию или обратитесь к администратору.`);
+    }
+  }
+}
+
+async function draftOccurrenceIdsForSeminar(strapi, documentId) {
+  const seminarVersions = await strapi.db.query(SEMINAR_UID).findMany({
+    where: { documentId },
+    select: ['id', 'publishedAt'],
+  });
+  const draftIds = new Set(seminarVersions.filter((row) => row.publishedAt == null).map((row) => row.id));
+  if (draftIds.size === 0) return [];
+  const occurrences = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+    where: { seminar: { documentId } },
+    select: ['id', 'publishedAt'],
+    populate: ['seminar'],
+  });
+  return occurrences
+    .filter((occurrence) => occurrence.publishedAt == null && draftIds.has(occurrence.seminar?.id))
+    .map((occurrence) => occurrence.id);
+}
+
+async function restoreDraftOccurrenceLinksAfterDiscard(strapi, documentId, occurrenceIds) {
+  if (occurrenceIds.length === 0) return;
+  const seminarVersions = await strapi.db.query(SEMINAR_UID).findMany({
+    where: { documentId },
+    select: ['id', 'documentId', 'publishedAt'],
+  });
+  const draftSeminar = seminarVersions.find((row) => row.publishedAt == null);
+  await repointDraftOccurrenceLinks(strapi, documentId, occurrenceIds, draftSeminar, 'сбросить черновик семинара');
+}
+
+async function preserveDraftOccurrenceLinks(strapi, documentId) {
+  const seminarVersions = await strapi.db.query(SEMINAR_UID).findMany({
+    where: { documentId },
+    select: ['id', 'publishedAt'],
+  });
+  const draftSeminar = seminarVersions.find((row) => row.publishedAt == null);
+  const publishedIds = new Set(seminarVersions.filter((row) => row.publishedAt != null).map((row) => row.id));
+  if (publishedIds.size === 0) return;
+
+  const occurrences = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+    where: { seminar: { documentId } },
+    select: ['id', 'documentId', 'publishedAt'],
+    populate: ['seminar'],
+  });
+  const toPreserve = occurrences.filter((occurrence) =>
+    occurrence.publishedAt == null && publishedIds.has(occurrence.seminar?.id));
+  await repointDraftOccurrenceLinks(
+    strapi,
+    documentId,
+    toPreserve.map((occurrence) => occurrence.id),
+    draftSeminar && { ...draftSeminar, documentId },
+    'снять семинар с публикации',
+  );
 }
 
 function requestedProgram(data, existing) {
@@ -337,6 +458,16 @@ async function guardSeminarLinks(strapi, hostDocumentId, data) {
   if (!data || !Object.prototype.hasOwnProperty.call(data, 'schedule_entries')) return;
   const relation = data.schedule_entries;
   assertUnambiguousRelation(relation);
+  const physicalIds = relationNumericIds(relation);
+  if (physicalIds.length > 0) {
+    const physicalRows = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+      where: { id: { $in: physicalIds } },
+      select: ['id', 'publishedAt'],
+    });
+    if (physicalRows.some((row) => row.publishedAt != null)) {
+      throw new ValidationError('Нельзя менять список проведений по ID опубликованной версии: это может нарушить связи черновика и публикации. Выберите проведение по идентификатору документа.');
+    }
+  }
   const rows = await linkedRows(strapi, relation);
   if (rows.some((row) => !row.seminarId || isForeignAssignment(hostDocumentId, row.seminarId))) {
     throw new ValidationError('Нельзя изменить семинар сохранённого проведения.');
@@ -355,9 +486,12 @@ async function guardSeminarLinks(strapi, hostDocumentId, data) {
     (typeof relation === 'object' && Object.prototype.hasOwnProperty.call(relation, 'set'));
   const set = Array.isArray(relation) || shorthand ? relation : relation?.set;
   if (hasSet) {
-    const existing = await findDraft(strapi, SEMINAR_UID, hostDocumentId, ['schedule_entries']);
+    const existingEntries = await strapi.db.query(SCHEDULE_ENTRY_UID).findMany({
+      where: { seminar: { documentId: hostDocumentId } },
+      select: ['documentId'],
+    });
     const included = new Set((await linkedRows(strapi, set)).map((row) => row.documentId));
-    if ((existing?.schedule_entries ?? []).some((row) => !included.has(row.documentId))) {
+    if (existingEntries.some((row) => !included.has(row.documentId))) {
       throw new ValidationError('Нельзя отсоединить сохранённое проведение от семинара.');
     }
   }
@@ -388,6 +522,9 @@ async function assertPublishedWrite(strapi, context) {
   const existing = context.params?.documentId
     ? await findDraft(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, ['seminar', 'teachers'])
     : null;
+  if (existing?.publishedAt != null) {
+    throw new ValidationError('Нельзя опубликовать проведение без черновой версии. Создайте черновик и повторите публикацию.');
+  }
   await assertPublishHasNoNewHiddenTeachers(strapi, SCHEDULE_ENTRY_UID, context.params?.documentId, data, existing);
   const seminarId = await resolvedSeminarId(strapi, data, seminarIdOf(existing));
   const messages = entryPublicationErrors({
@@ -416,12 +553,19 @@ async function applyEntryWrite(strapi, context) {
       : null;
   const previousSeminarId = seminarIdOf(existing);
   const seminarId = await resolvedSeminarId(strapi, data, previousSeminarId);
-  if ((context.action === 'create' || context.action === 'clone') && !seminarId) {
-    throw new ValidationError('Выберите семинар перед сохранением проведения.');
-  }
   if (context.action === 'update' && existing && seminarId !== previousSeminarId) {
     throw new ValidationError('Нельзя изменить семинар сохранённого проведения.');
   }
+  if (context.action === 'update' && existing?.publishedAt != null && previousSeminarId) {
+    // Legacy published-only rows are findDraft()'s fallback; materialize their
+    // verified logical relation when Strapi recreates a draft. This also handles
+    // Content Manager's no-op connect/disconnect relation payload.
+    data.seminar = previousSeminarId;
+  }
+  if ((context.action === 'create' || context.action === 'clone') && !seminarId) {
+    throw new ValidationError('Выберите семинар перед сохранением проведения.');
+  }
+  await assertSeminarExists(strapi, seminarId, context.params?.status === 'published');
   const explicitTeacherSet = data.teachers && !Array.isArray(data.teachers) &&
     typeof data.teachers === 'object' && Object.prototype.hasOwnProperty.call(data.teachers, 'set');
   if (context.action === 'clone' && !explicitTeacherSet) {
@@ -477,7 +621,11 @@ async function applyEntryWrite(strapi, context) {
 async function assertEntryPublishable(strapi, context) {
   const draft = await findDraft(strapi, SCHEDULE_ENTRY_UID, context.params.documentId, ['seminar', 'teachers']);
   if (!draft) throw new ValidationError('Проведение не найдено.');
+  if (draft.publishedAt != null) {
+    throw new ValidationError('Нельзя опубликовать проведение без черновой версии. Создайте черновик и повторите публикацию.');
+  }
   const seminarId = seminarIdOf(draft);
+  await assertSeminarExists(strapi, seminarId, true);
   const title = await seminarName(strapi, seminarId);
   const messages = entryPublicationErrors({
     seminarId,
@@ -578,12 +726,26 @@ async function assertSeminarPublishable(strapi, context) {
 
 export function registerSeminarDocuments(strapi) {
   strapi.documents.use(async (context, next) => {
+    const handle = async () => {
     if (context.params?.data) {
       for (const field of context.uid === SEMINAR_UID ? ['schedule_entries'] : context.uid === SCHEDULE_ENTRY_UID ? ['seminar', 'teachers'] : context.uid === TEACHER_UID ? ['seminars'] : []) {
         if (Object.prototype.hasOwnProperty.call(context.params.data, field)) {
           context.params.data[field] = canonicalizeRelation(context.params.data[field]);
         }
       }
+    }
+    if (context.uid === SEMINAR_UID && ['delete', 'unpublish'].includes(context.action)) {
+      await assertNoSeminarOccurrenceDependents(strapi, context.params.documentId, context.action);
+      if (context.action === 'unpublish') {
+        await preserveDraftOccurrenceLinks(strapi, context.params.documentId);
+      }
+      return next();
+    }
+    if (context.uid === SEMINAR_UID && context.action === 'discardDraft') {
+      const occurrenceIds = await draftOccurrenceIdsForSeminar(strapi, context.params.documentId);
+      const result = await next();
+      await restoreDraftOccurrenceLinksAfterDiscard(strapi, context.params.documentId, occurrenceIds);
+      return result;
     }
     if (context.uid === SEMINAR_UID && (context.action === 'create' || context.action === 'update')) {
       const data = context.params?.data ?? {};
@@ -620,6 +782,9 @@ export function registerSeminarDocuments(strapi) {
           context.action === 'update' && context.params.documentId
             ? await findDraft(strapi, SEMINAR_UID, context.params.documentId, ['course_group', 'teachers'])
             : null;
+        if (existing?.publishedAt != null) {
+          throw new ValidationError('Нельзя опубликовать семинар без черновой версии. Создайте черновик и повторите публикацию.');
+        }
         await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, incoming, existing);
         const name = Object.prototype.hasOwnProperty.call(incoming, 'name') ? incoming.name : existing?.name;
         const message = seminarPublicationError(name);
@@ -634,6 +799,9 @@ export function registerSeminarDocuments(strapi) {
       }
       const hostId = context.params.documentId || documentIdOf(context.params.data);
       await guardSeminarLinks(strapi, hostId, context.params.data);
+      if (context.params?.status === 'published' && context.params.documentId) {
+        await preserveDraftOccurrenceLinks(strapi, context.params.documentId);
+      }
       const result = await applySeminarSlug(strapi, context, next);
       const title = text(context.params.data?.name) || text(result?.name);
       if (context.params.documentId || result?.documentId) {
@@ -660,8 +828,10 @@ export function registerSeminarDocuments(strapi) {
       return next();
     }
     if (context.uid === SEMINAR_UID && context.action === 'publish') {
+      await assertActualSeminarDraft(strapi, context.params.documentId);
       await assertPublishHasNoNewHiddenTeachers(strapi, SEMINAR_UID, context.params.documentId, {});
       await assertSeminarPublishable(strapi, context);
+      await preserveDraftOccurrenceLinks(strapi, context.params.documentId);
       return next();
     }
     if (
@@ -692,6 +862,14 @@ export function registerSeminarDocuments(strapi) {
       return next();
     }
     return next();
+    };
+
+    const transactional = (context.uid === SEMINAR_UID &&
+      ['create', 'update', 'clone', 'publish', 'delete', 'unpublish', 'discardDraft'].includes(context.action)) ||
+      (context.uid === SCHEDULE_ENTRY_UID &&
+        ['create', 'update', 'clone', 'publish'].includes(context.action));
+    if (transactional) return strapi.db.transaction(handle);
+    return handle();
   });
 }
 
