@@ -63,6 +63,7 @@ type ServiceOpts = {
   env: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
   now?: () => Date;
+  syncDirectory?: (fd: number) => void;
 };
 
 function fail(message: string): never {
@@ -457,7 +458,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveRecords(records: PaymentRecord[]): void {
     mkdirSync(dirname(storagePath), { recursive: true });
-    writePrivateAtomic(storagePath, JSON.stringify({ records }));
+    writePrivateAtomic(storagePath, JSON.stringify({ records }), opts.syncDirectory);
   }
 
   function loadJournal(): JournalEntry[] {
@@ -466,7 +467,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveJournal(entries: JournalEntry[]): void {
     mkdirSync(dirname(journalPath), { recursive: true });
-    writePrivateAtomic(journalPath, JSON.stringify({ entries }));
+    writePrivateAtomic(journalPath, JSON.stringify({ entries }), opts.syncDirectory);
   }
 
   function loadTokens(): DuplicateToken[] {
@@ -475,7 +476,7 @@ export function createPaymentService(opts: ServiceOpts) {
 
   function saveTokens(tokens: DuplicateToken[]): void {
     mkdirSync(dirname(tokensPath), { recursive: true });
-    writePrivateAtomic(tokensPath, JSON.stringify({ tokens }));
+    writePrivateAtomic(tokensPath, JSON.stringify({ tokens }), opts.syncDirectory);
   }
 
   function appendJournal(requestId: string, reason: string): void {
@@ -802,6 +803,9 @@ export function createPaymentService(opts: ServiceOpts) {
       return { status: 503, body: { status: 'verification_required', requestId: existing.requestId } };
     }
 
+    // A prior write may have renamed this draft but failed to sync its directory.
+    // Re-establish durability before any retry can create a provider-side payment.
+    saveRecords(records);
     const retried = await yooCreate(body);
     if (!retried.ok) return { status: 502, body: { status: 'error' } };
     const ykId = typeof retried.json.id === 'string' ? retried.json.id : null;
@@ -1037,7 +1041,7 @@ export function createPaymentService(opts: ServiceOpts) {
       }
     } else {
       canary[version] = computed;
-      writePrivateAtomic(canaryPath, JSON.stringify(canary));
+      writePrivateAtomic(canaryPath, JSON.stringify(canary), opts.syncDirectory);
     }
   }
 

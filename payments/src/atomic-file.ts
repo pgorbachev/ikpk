@@ -13,7 +13,11 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 /** File data is synced before atomic replacement; the parent directory is synced afterward. */
-export function writePrivateAtomic(path: string, contents: string): void {
+export function writePrivateAtomic(
+  path: string,
+  contents: string,
+  syncDirectory: (fd: number) => void = fsyncSync,
+): void {
   let destination = path;
   let linkInfo: ReturnType<typeof lstatSync> | undefined;
   try {
@@ -38,7 +42,7 @@ export function writePrivateAtomic(path: string, contents: string): void {
     renameSync(temporary, destination);
     ownsTemporary = false;
     directoryFd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY);
-    fsyncSync(directoryFd);
+    syncDirectory(directoryFd);
     const syncedDirectoryFd = directoryFd;
     directoryFd = undefined;
     closeSync(syncedDirectoryFd);

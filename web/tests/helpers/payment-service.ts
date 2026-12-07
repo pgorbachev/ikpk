@@ -159,6 +159,7 @@ type AppModule = {
     env: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
     now?: () => Date;
+    syncDirectory?: (fd: number) => void;
   }) => {
     start: () => Promise<{ port: number; url: string }>;
     stop: () => Promise<void>;
@@ -190,6 +191,7 @@ export async function startPaymentService(opts: {
   seedCanary?: unknown;
   skipCanarySeed?: boolean;
   emptyFingerprints?: boolean;
+  syncDirectory?: (fd: number) => void;
 }): Promise<StartedService> {
   assertPaymentServiceExists();
   const yookassa = await startYooKassaMock();
@@ -237,6 +239,7 @@ export async function startPaymentService(opts: {
     env,
     fetch: wrappedFetch,
     now: clock,
+    syncDirectory: opts.syncDirectory,
   });
   const started = await app.start();
   return {

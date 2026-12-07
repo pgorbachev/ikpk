@@ -12,6 +12,7 @@ import {
   startPaymentService,
   type StartedService,
 } from './helpers/payment-service';
+import { fstatSync, fsyncSync } from 'node:fs';
 
 let svc: StartedService | undefined;
 afterEach(async () => {
@@ -36,6 +37,31 @@ describe('3.1 POST /payments контракт', () => {
     const second = await jsonOf(await postPayments(svc.url, body));
     expect(second.status).toBe(200);
     expect(second.body).toMatchObject({ status: 'created' });
+  });
+
+  it('не вызывает YooKassa, пока повреждённый по fsync черновик не записан повторно', async () => {
+    let failDirectorySync = true;
+    svc = await startPaymentService({
+      env: prodEnv(),
+      syncDirectory: (fd) => {
+        if (failDirectorySync && fstatSync(fd).isDirectory()) {
+          throw new Error('injected directory fsync failure');
+        }
+        fsyncSync(fd);
+      },
+    });
+    const body = validPayload();
+
+    expect((await jsonOf(await postPayments(svc.url, body))).status).toBe(500);
+    expect(svc.readRecords()).toHaveLength(1);
+    expect(svc.yookassa.creates).toHaveLength(0);
+
+    expect((await jsonOf(await postPayments(svc.url, body))).status).toBe(500);
+    expect(svc.yookassa.creates).toHaveLength(0);
+
+    failDirectorySync = false;
+    expect((await jsonOf(await postPayments(svc.url, body))).status).toBe(200);
+    expect(svc.yookassa.creates).toHaveLength(1);
   });
 });
 
