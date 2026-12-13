@@ -73,7 +73,7 @@
     "@types/markdown-it": "14.2.0",
     "eslint": "^10.15.0",
     "eslint-plugin-astro": "^3.2.2",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "pagefind": "^1.6.0",
     "saxes": "^6.0.0",
     "sharp": "^0.35.5",
