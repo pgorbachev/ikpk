@@ -15,7 +15,7 @@
     "validate-urls:prod": "tsx validate-urls.ts --base-url https://ikpk.su"
   },
   "dependencies": {
-    "form-data": "^4.0.0",
+    "form-data": "^4.0.7",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
