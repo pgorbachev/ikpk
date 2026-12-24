@@ -21,6 +21,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import {
+  acquirePublicationLock,
+  openPublicationLock,
+  publicationLockPath,
+} from '../../src/seminar-management/site-refresh-operation.js';
 
 const loadCommonjs = createRequire(import.meta.url);
 const cmsRoot = path.join(import.meta.dirname, '..', '..');
@@ -102,6 +107,7 @@ describe('семинар из админки доходит до опублик�
   let siteServer;
   let token;
   let articleDocumentId;
+  let previousReleaseId;
   const dbFile = path.join(work, 'data.db');
 
   const admin = async (method, url, body) => {
@@ -131,6 +137,22 @@ describe('семинар из админки доходит до опублик�
     assert.equal(response.status, 200, `опубликованный сайт: ${url}`);
     return response.text();
   };
+  const waitForPublicationLockRelease = async () => {
+    const lockPath = publicationLockPath(process.env);
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const lockFd = openPublicationLock(lockPath);
+      let available;
+      try {
+        available = acquirePublicationLock(lockFd, { path: lockPath });
+      } finally {
+        fs.closeSync(lockFd);
+      }
+      if (available) return;
+      if (Date.now() >= deadline) throw new Error('test publication lock remained busy after refresh success');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  };
   // Кнопка «Обновить сайт»: тот же адрес админки и тот же опрос состояния, что у страницы кнопки.
   const refreshSite = async () => {
     const started = await admin('POST', '/admin/site-refresh', {});
@@ -140,6 +162,10 @@ describe('семинар из админки доходит до опублик�
       const state = await admin('GET', '/admin/site-refresh');
       if (state.status === 'running') continue;
       assert.equal(state.status, 'succeeded', JSON.stringify(state));
+      assert.ok(typeof state.releaseId === 'string' && state.releaseId.length > 0, JSON.stringify(state));
+      assert.notEqual(state.releaseId, previousReleaseId, 'обновление не создало новый release');
+      previousReleaseId = state.releaseId;
+      await waitForPublicationLockRelease();
       return state;
     }
   };
@@ -162,7 +188,7 @@ describe('семинар из админки доходит до опублик�
 
   before(async () => {
     // `strapi build` = компиляция сервера и сборка админки: браузерный сценарий не должен
-    // кликать по устаревшему интерфейсу. E2E_REUSE_ADMIN_BUILD — только для отладки теста.
+    // кликать по устаревшему интерфейсу. Штатный runner собирает артефакт один раз заранее.
     if (!process.env.E2E_REUSE_ADMIN_BUILD) {
       execFileSync(path.join(cmsRoot, 'node_modules/.bin/strapi'), ['build'], {
         cwd: cmsRoot,
@@ -198,7 +224,8 @@ describe('семинар из админки доходит до опублик�
       IKPK_REFRESH_STATE: path.join(webRoot, 'shared', 'site-refresh', 'state.json'),
       IKPK_VERIFY_URL: `${site}/release.json`,
       IKPK_INSTALLED_COMMIT: 'e2e0000000000000000000000000000000000000',
-      PAYMENT_ROLE: 'stand',
+      // This disposable capture has no sealed site_documents record for a signed offer.
+      PAYMENT_ROLE: 'ci',
       DEMO_FORMS: 'stub',
       CHAT_LOADER_SRC: 'none',
     });
@@ -248,6 +275,30 @@ describe('семинар из админки доходит до опублик�
     const loginBody = await login.json();
     assert.equal(login.status, 200, JSON.stringify(loginBody));
     token = loginBody.data.accessToken;
+
+    // Capture validates the published /oplata record on every refresh. Keep this disposable CMS
+    // database on the same valid payment-form contract as the normal document-service fixture.
+    await app.documents('api::page.page').create({ status: 'published', data: {
+      title: 'Оплата',
+      slug: 'oplata',
+      legacy_id: 'oplata',
+      body: 'Опубликованный текст оплаты.',
+      student_document_form_url: 'https://b24-cbqwqo.bitrix24site.ru/crm_form_k5ush/',
+      seo: { seo_title: 'Оплата', seo_description: 'Описание страницы оплаты.' },
+    } });
+    await app.documents('api::page.page').create({ status: 'published', data: {
+      title: 'Книги и учебные материалы',
+      slug: 'knigi-i-uchebnye-materialy',
+      legacy_id: 'knigi-i-uchebnye-materialy',
+      body: 'Книги и учебные материалы тестовой публикации.',
+      seller_name: 'Тестовый продавец',
+      seller_inn: '770000000001',
+      seller_ogrnip: '320770000000001',
+      seo: {
+        seo_title: 'Книги и учебные материалы',
+        seo_description: 'Описание тестовой страницы книг.',
+      },
+    } });
 
     // Каркас, который на проде уже есть и который content-admin создавать не может: институт,
     // группа курсов, преподаватель. Статья — потому что съём отказывает на пустых каркасных типах.
@@ -330,6 +381,7 @@ describe('семинар из админки доходит до опублик�
       startAt: start.toISOString(),
       endAt: new Date(start.getTime() + 2 * day).toISOString(),
       city: 'Самара',
+      timeZone: 'Europe/Samara',
       price: 41_500,
       oldPrice: 48_000,
       isFree: false,
@@ -490,9 +542,10 @@ describe('семинар из админки доходит до опублик�
       await pick('Преподаватели', 'Проверкина', teacherName);
       await pageUi.getByRole('combobox', { name: 'Выдаваемые документы' }).click();
       await pageUi.getByRole('option', { name: 'not-issued', exact: true }).click();
-      const seoField = pageUi.getByText('SEO', { exact: true })
+      const seoField = pageUi.getByText('Поисковая оптимизация', { exact: true })
         .locator('xpath=ancestor::*[.//button[contains(normalize-space(.), "Ещё нет записей")]][1]');
       await seoField.getByRole('button', { name: 'Ещё нет записей. Нажмите кнопку ниже, чтобы добавить.', exact: true }).click();
+      await pageUi.getByRole('menuitem', { name: 'Empty entry Start with blank fields', exact: true }).click();
       await pageUi.locator('input[name="seo.seo_title"]').fill(uiSeminar.name);
       await pageUi.locator('textarea[name="seo.seo_description"]').fill('Описание семинара для поиска.');
       await pageUi.getByRole('region', { name: 'Изображение' })
@@ -517,27 +570,47 @@ describe('семинар из админки доходит до опублик�
       await pageUi.getByRole('textbox', { name: 'Город' }).or(pageUi.locator('input[name="city"]')).first().waitFor();
       await pick('Семинар', 'браузера', new RegExp(uiSeminar.name));
       const ruDate = (date) => date.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' });
-      const setMoment = async (label, date, time) => {
-        const group = pageUi.getByRole('group', { name: label });
+      const isoDate = (date) => date.toLocaleDateString('sv-SE', { timeZone: 'Europe/Moscow' });
+      const setEnd = async (date, time) => {
+        const group = pageUi.getByRole('group', { name: 'Окончание' });
         const dateBox = group.getByRole('combobox', { name: 'Choose date' });
         await dateBox.fill(ruDate(date));
         await dateBox.press('Tab');
         await group.getByRole('combobox', { name: 'Choose time' }).click();
         await pageUi.getByRole('option', { name: time, exact: true }).click();
       };
-      await setMoment('Начало', uiStart, '10:00');
-      await setMoment('Окончание', new Date(uiStart.getTime() + day), '18:00');
-      await pageUi.getByRole('textbox', { name: 'Город' }).fill('Казань');
-      await pageUi.getByRole('textbox', { name: 'Цена', exact: true }).fill('36600');
+      await pageUi.getByRole('textbox', { name: 'Город', exact: true }).fill('Казань');
+      await pageUi.getByRole('textbox', { name: 'Начало', exact: true }).fill(isoDate(uiStart));
+      await pageUi.getByRole('textbox', { name: 'Начало', exact: true }).press('Tab');
+      await pageUi.getByRole('textbox', { name: 'Время начала (местное время города)', exact: true }).fill('10:00');
+      await setEnd(new Date(uiStart.getTime() + day), '18:00');
+      await pageUi.getByRole('textbox', { name: 'Часовой пояс проведения' }).fill('Europe/Moscow');
+      await pageUi.getByRole('button', { name: 'Подтвердить 10:00 в Europe/Moscow', exact: true }).click();
+      await pageUi.getByRole('spinbutton', { name: 'Цена', exact: true }).fill('36600');
+      await pageUi.getByRole('textbox', { name: 'Ссылка на регистрацию на семинар' })
+        .fill('https://example.invalid/zapis');
+      await pageUi.getByRole('textbox', { name: 'Продолжительность', exact: true }).fill('1 день');
       await pageUi.getByRole('button', { name: 'Сохранить' }).click();
       await publishForm();
+      const [publishedOccurrence] = await app.documents('api::schedule-entry.schedule-entry').findMany({
+        filters: { city: 'Казань' },
+        status: 'published',
+      });
+      assert.equal(publishedOccurrence?.price, 36_600);
+      assert.equal(publishedOccurrence?.registrationFormLink, 'https://example.invalid/zapis');
+      assert.equal(publishedOccurrence?.duration, '1 день');
+      assert.equal(publishedOccurrence?.timeZone, 'Europe/Moscow');
 
       // Кнопка «Обновить сайт» — на её собственной странице админки.
       await pageUi.getByRole('link', { name: 'Обновить сайт' }).click();
       // На странице может висеть итог прошлого нажатия, поэтому ждём сначала «идёт» (кнопка
       // заблокирована), и только потом — её разблокировки.
       const refreshButton = pageUi.getByRole('button', { name: 'Обновить сайт' });
+      const refreshStarted = pageUi.waitForResponse(
+        (response) => response.url().includes('/admin/site-refresh') && response.request().method() === 'POST',
+      );
       await refreshButton.click();
+      assert.ok((await refreshStarted).ok(), 'запрос обновления сайта не прошёл');
       await pageUi.locator('button:disabled', { hasText: 'Обновить сайт' }).waitFor();
       await pageUi.locator('button:enabled', { hasText: 'Обновить сайт' }).waitFor({ timeout: 15 * 60_000 });
       await shot('ui-07-refreshed');
