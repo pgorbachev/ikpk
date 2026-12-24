@@ -1,0 +1,4 @@
+# Synthetic fixture values falsely matched as generic API keys in the historical scan.
+0b1650cd9f8482b16387b103a6d5cd22f464af1d:cms/tests/organization-pages-admin-strapi.test.js:generic-api-key:98
+0b1650cd9f8482b16387b103a6d5cd22f464af1d:scripts/tests/test_organization_private_pdf_backup.py:generic-api-key:27
+0b1650cd9f8482b16387b103a6d5cd22f464af1d:scripts/tests/test_organization_private_pdf_backup.py:generic-api-key:28
