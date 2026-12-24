@@ -13,6 +13,7 @@ const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ikpk-org-sec
 const organizationSlug = 'svedeniya-ob-obrazovatelnoy-organizatsii';
 const organizationLabel = 'Сведения об образовательной организации';
 let app, browser, base;
+const loginStorage = new Map();
 const email = 'org-section-super-admin@example.invalid';
 const documentsEmail = 'site-documents-super-admin@example.invalid';
 const editorEmail = 'site-documents-editor@example.invalid';
@@ -79,13 +80,21 @@ after(async () => {
 });
 
 async function login(accountEmail = email) {
-  const page = await browser.newPage({ locale: 'ru-RU', colorScheme: 'dark' });
+  const page = await browser.newPage({ locale: 'ru-RU', colorScheme: 'dark', storageState: loginStorage.get(accountEmail) });
   page.setDefaultTimeout(10_000);
-  await page.goto(`${base}/admin/auth/login`);
-  await page.locator('input[name="email"]').fill(accountEmail);
-  await page.locator('input[name="password"]').fill(password);
-  await page.getByRole('button', { name: /войти|login/i }).click();
-  await page.waitForURL(/\/admin(?!\/auth)/);
+  if (!loginStorage.has(accountEmail)) {
+    try {
+      await page.goto(`${base}/admin/auth/login`);
+      await page.locator('input[name="email"]').fill(accountEmail);
+      await page.locator('input[name="password"]').fill(password);
+      await page.getByRole('button', { name: /войти|login/i }).click();
+      await page.waitForURL(/\/admin(?!\/auth)/);
+      loginStorage.set(accountEmail, await page.context().storageState());
+    } catch (error) {
+      await page.close();
+      throw error;
+    }
+  }
   return page;
 }
 
@@ -122,6 +131,8 @@ test('editor displays Russian collection navigation and institute fields', { tim
   try {
     await page.goto(`${base}/admin/content-manager/collection-types/api::institute.institute`);
     await page.getByRole('heading', { name: 'Институты', exact: true }).waitFor();
+    const skipOnboarding = page.getByRole('button', { name: 'Пропустить', exact: true });
+    if (await skipOnboarding.isVisible().catch(() => false)) await skipOnboarding.click();
     const navigation = page.getByRole('navigation', { name: 'Контент' });
     for (const name of ['Все страницы', 'Другие страницы', 'Документы', 'Преподаватели', 'Институты', 'Новости', 'Акции', 'Видеоплейлисты', 'Пользователи сайта']) {
       await navigation.getByRole('link', { name, exact: true }).waitFor();

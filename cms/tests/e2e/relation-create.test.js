@@ -76,8 +76,16 @@ describe('связь проведения с семинаром: content-admin',
   }
   async function createFromSeminar() {
     await openSeminar();
-    await page.getByRole('button', { name: /создать проведение|добавить проведение/i }).click({ timeout: 5000 });
-    await page.locator('input[name="seminar"]').waitFor({ timeout: 5000 });
+    await openRelationCreator();
+  }
+  async function openRelationCreator() {
+    const relation = page.locator('input[name="schedule_entries"]');
+    await relation.click();
+    await relation.press('ArrowDown');
+    await page.getByRole('option', { name: 'Create a relation' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create a relation' });
+    await dialog.locator('input[name="seminar"]').waitFor({ timeout: 5000 });
+    return dialog;
   }
   async function selectSeminar(name) {
     await page.locator('input[name="seminar"]').click();
@@ -111,22 +119,21 @@ describe('связь проведения с семинаром: content-admin',
     const before = await app.documents(uid).count();
     await createFromSeminar();
     await page.locator('input[name="city"]').fill('Москва');
-    await page.getByRole('button', { name: /отмена/i }).click();
-    const dialog = page.getByRole('alertdialog');
-    await dialog.waitFor({ timeout: 3000 });
-    await dialog.getByRole('button', { name: /отмен|cancel/i }).click();
-    assert.ok(page.url().includes('/create'));
-    await page.getByRole('button', { name: /отмена/i }).click();
-    await dialog.getByRole('button', { name: /подтвердить|confirm/i }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create a relation' });
+    assert.equal(await dialog.getByRole('button', { name: 'Отмена', exact: true }).count(), 0);
+    await dialog.getByRole('button', { name: 'Close modal', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: /подтвердить|confirm/i }).click();
+    await dialog.waitFor({ state: 'hidden' });
     await page.waitForURL(url => url.pathname.endsWith(seminarId), { timeout: 5000 });
     assert.equal(await app.documents(uid).count(), before);
   });
   test('стрелка возврата из проведения открывает исходный семинар', async () => {
-    await app.documents(uid).create({ data: { seminar: seminarId, city: 'Казань' } });
+    const entry = await app.documents(uid).create({ data: { seminar: seminarId, city: 'Казань', timeZone: 'Europe/Moscow' } });
     await openSeminar();
-    await page.getByText('Казань', { exact: false }).first().click({ timeout: 5000 });
-    await page.locator('input[name="seminar"]').waitFor();
-    await page.reload();
+    const relation = page.getByRole('listitem').filter({ hasText: 'Казань' });
+    await relation.getByRole('button', { name: /Казань/ }).click({ timeout: 5000 });
+    await page.getByRole('dialog', { name: 'Edit a relation' }).getByRole('button', { name: 'Go to entry' }).click();
+    await page.waitForURL(url => url.pathname.endsWith(entry.documentId), { timeout: 5000 });
     await page.locator('input[name="seminar"]').waitFor();
     await page.getByRole('link', { name: 'Назад' }).click();
     await page.waitForURL(url => url.pathname.endsWith(seminarId), { timeout: 5000 });
@@ -145,12 +152,15 @@ describe('связь проведения с семинаром: content-admin',
     assert.equal(entry.seminar.documentId, otherId);
     await assertLocked();
   });
-  test('несохранённый семинар предлагает сохранение и не теряет изменения', async () => {
+  test('несохранённый семинар не подставляется в новое проведение', async () => {
     await page.goto(`${base}/admin/content-manager/collection-types/api::seminar.seminar/create`);
     const name = page.locator('input[name="name"]');
     await name.fill('Несохранённое название');
-    await page.getByRole('button', { name: /создать проведение|добавить проведение/i }).click({ timeout: 5000 });
-    assert.match(await page.locator('body').innerText(), /сохраните|сохранить.*семинар/i);
+    const relation = page.locator('input[name="schedule_entries"]');
+    await relation.waitFor();
+    assert.equal(await relation.isDisabled(), true);
+    await page.getByText('Сначала сохраните семинар, чтобы создать связанное проведение.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'Create a relation' }).count(), 0);
     assert.equal(await name.inputValue(), 'Несохранённое название');
   });
   test('только преподаватели семинара, порядок и историческое назначение сохраняются', async () => {
@@ -171,7 +181,7 @@ describe('связь проведения с семинаром: content-admin',
     const entryId = (await response.json()).data.documentId;
     let entry = await app.documents(uid).findOne({ documentId: entryId, populate: ['teachers'] });
     assert.deepEqual(entry.teachers.map(teacher => teacher.documentId), [second.documentId, first.documentId]);
-    await page.reload();
+    await page.goto(`${base}/admin/content-manager/collection-types/${uid}/${entryId}`);
     await box.locator('li').first().getByText('Второй преподаватель').waitFor();
     await box.getByRole('button', { name: 'Опустить Второй преподаватель' }).click();
     const reordered = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(`/content-manager/collection-types/${uid}`), { timeout: 5000 });
@@ -193,23 +203,27 @@ describe('связь проведения с семинаром: content-admin',
     assert.deepEqual(entry.teachers.map(teacher => teacher.documentId), [first.documentId]);
   });
 
-  test('клон семинара нужно сохранить до создания проведения', async () => {
+  test('клон семинара не подставляется в новое проведение до сохранения', async () => {
     await page.goto(`${base}/admin/content-manager/collection-types/api::seminar.seminar/clone/${seminarId}`);
     await page.locator('input[name="name"]').waitFor();
-    await page.getByRole('button', { name: /создать проведение/i }).click();
-    await page.getByRole('alert').getByText(/сначала сохраните семинар/i).waitFor();
+    const relation = page.locator('input[name="schedule_entries"]');
+    await relation.waitFor();
+    assert.equal(await relation.isDisabled(), true);
+    await page.getByText('Сначала сохраните семинар, чтобы создать связанное проведение.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'Create a relation' }).count(), 0);
     assert.ok(page.url().includes('/clone/'));
   });
   test('переход из изменённого семинара предупреждает и сохраняет форму при отмене', async () => {
     await openSeminar();
     const name = page.locator('input[name="name"]');
     await name.fill('Несохранённое изменение');
-    await page.getByRole('button', { name: /создать проведение/i }).click();
-    const dialog = page.getByRole('alertdialog');
-    await dialog.waitFor();
-    await dialog.getByRole('button', { name: /отмен|cancel/i }).click();
+    const createDialog = await openRelationCreator();
+    await createDialog.locator('input[name="city"]').fill('Казань');
+    const warning = page.getByRole('alertdialog');
+    await createDialog.getByRole('button', { name: 'Назад', exact: true }).click();
+    await warning.getByRole('button', { name: 'Отменить', exact: true }).click();
     assert.equal(await name.inputValue(), 'Несохранённое изменение');
-    assert.ok(page.url().includes(seminarId));
+    assert.equal(await createDialog.locator('input[name="city"]').inputValue(), 'Казань');
   });
 
   test('сохранение семинара не отсоединяет опубликованное проведение', async () => {
@@ -222,6 +236,7 @@ describe('связь проведения с семинаром: content-admin',
       city: 'Ижевск',
       startAt: '2026-12-01T00:00:00.000Z',
       endAt: '2026-12-02T00:00:00.000Z',
+      timeZone: 'Europe/Samara',
       entry_status: 'active',
       registrationFormLink: 'https://example.org/register',
     } });
@@ -247,10 +262,12 @@ describe('связь проведения с семинаром: content-admin',
         const savedSeminar = await seminars.findOne({ documentId: seminarId, status, populate: ['schedule_entries'] });
         assert.ok(savedSeminar.schedule_entries.some(row => row.documentId === entry.documentId), status);
       }
-      const message = 'Нельзя отсоединить сохранённое проведение от семинара.';
       assert.equal(response.status(), 400);
-      assert.equal((await response.json()).error.message, message);
-      await page.getByText(message, { exact: true }).waitFor({ timeout: 5000 });
+      const errorMessage = (await response.json()).error.message;
+      assert.match(errorMessage, /Нельзя изменить список проведений семинара/);
+      assert.match(errorMessage, /Ижевск/);
+      assert.match(errorMessage, /Сначала откройте указанные проведения/);
+      await page.getByText(/Нельзя изменить список проведений семинара/, { exact: false }).waitFor({ timeout: 5000 });
 
       await openSeminar();
       await row.getByText(/Ижевск/).click();

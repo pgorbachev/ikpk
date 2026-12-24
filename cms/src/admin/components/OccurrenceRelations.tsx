@@ -33,7 +33,11 @@ async function allRelations(get: Fetcher, model: string, id: string, field: stri
   return out;
 }
 
-function SeminarRelation({ from, creating, ...props }: Props & { from: string | null; creating: boolean }) {
+function SeminarRelation({ from, creating, showFullPageCancel, ...props }: Props & {
+  from: string | null;
+  creating: boolean;
+  showFullPageCancel: boolean;
+}) {
   const navigate = useNavigate();
   const setValue = useForm('SeminarRelation', state => state.onChange);
   const { get } = useFetchClient();
@@ -50,7 +54,13 @@ function SeminarRelation({ from, creating, ...props }: Props & { from: string | 
     }).catch(() => { if (active) setError('Не удалось загрузить семинар. Вернитесь и попробуйте снова.'); });
     return () => { active = false; };
   }, [creating, from, setValue]);
-  return <><RelationsInput {...props} disabled={props.disabled || !creating || Boolean(from)} />{error && <p role="alert">{error}</p>}{creating && from && <button type="button" onClick={() => navigate(`/content-manager/collection-types/${SEMINAR}/${encodeURIComponent(from)}`)}>Отмена</button>}</>;
+  return <>
+    <RelationsInput {...props} disabled={props.disabled || !creating || Boolean(from)} />
+    {error && <p role="alert">{error}</p>}
+    {creating && from && showFullPageCancel && (
+      <button type="button" onClick={() => navigate(`/content-manager/collection-types/${SEMINAR}/${encodeURIComponent(from)}`)}>Отмена</button>
+    )}
+  </>;
 }
 
 function OccurrenceTeachers({ id, creating, disabled, presetSeminar }: { id?: string; creating: boolean; disabled?: boolean; presetSeminar?: string | null }) {
@@ -153,7 +163,16 @@ export function OccurrenceRelations(props: Props) {
     fromSeminar: new URLSearchParams(location.search).get('fromSeminar'),
     entryDocumentId,
   });
-  if (kind === 'seminar') return <SeminarRelation {...props} from={presetSeminar} creating={!entryId} />;
+  const pathSegments = location.pathname.split('/').filter(Boolean);
+  const isSeminarCreateRoute = url.id === 'create' || pathSegments.at(-1) === 'create';
+  const isSeminarCloneRoute = pathSegments.at(-2) === 'clone';
+  const unsavedSeminarRoute = model === SEMINAR && props.name === 'schedule_entries'
+    && (isSeminarCreateRoute || isSeminarCloneRoute);
+  if (unsavedSeminarRoute) return <>
+    <RelationsInput {...props} disabled />
+    <Typography tag="p">Сначала сохраните семинар, чтобы создать связанное проведение.</Typography>
+  </>;
+  if (kind === 'seminar') return <SeminarRelation {...props} from={presetSeminar} creating={!entryId} showFullPageCancel={url.model === ENTRY} />;
   if (kind === 'teachers') return <OccurrenceTeachers id={entryId} creating={!entryId} disabled={props.disabled} presetSeminar={presetSeminar} />;
   return <RelationsInput {...props} />;
 }

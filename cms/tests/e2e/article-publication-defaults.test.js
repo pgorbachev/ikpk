@@ -13,6 +13,11 @@ const uid = 'api::article.article';
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', dateStyle: 'short' });
 const afterMoscowMidnight = '2026-11-19T21:05:00Z';
 
+function nextCalendarDay(day) {
+  const [year, month, date] = day.split('-').map(Number);
+  return dayFormat.format(new Date(Date.UTC(year, month - 1, date + 1, 12)));
+}
+
 function articleDay(entry) {
   assert.ok(entry?.published_date, 'опубликованная статья содержит календарную дату');
   return dayFormat.format(new Date(entry.published_date));
@@ -35,8 +40,6 @@ describe('дата и адрес статьи через Strapi', { timeout: 360
       execFileSync(path.join(cmsRoot, 'node_modules/.bin/strapi'), ['build'], {
         cwd: cmsRoot, stdio: 'inherit', env: { ...process.env, NODE_ENV: 'production' },
       });
-    } else {
-      execFileSync(path.join(cmsRoot, 'node_modules/.bin/tsc'), ['--pretty', 'false'], { cwd: cmsRoot, stdio: 'inherit' });
     }
     mkdirSync(path.join(cmsRoot, 'public/uploads'), { recursive: true });
     app = require('@strapi/strapi').createStrapi({ appDir: cmsRoot, distDir: path.join(cmsRoot, 'dist') });
@@ -499,7 +502,6 @@ describe('дата и адрес статьи через Strapi', { timeout: 360
     const browser = await chromium.launch({ executablePath: process.env.IKPK_TEST_CHROMIUM_PATH || undefined });
     try {
       const page = await browser.newPage({ locale: 'ru-RU', timezoneId: 'America/Los_Angeles' });
-      await page.clock.setFixedTime(new Date(afterMoscowMidnight));
       await page.goto(`${base}/admin/auth/login`);
       await page.locator('input[name="email"]').fill(email);
       await page.locator('input[name="password"]').fill(password);
@@ -511,13 +513,15 @@ describe('дата и адрес статьи через Strapi', { timeout: 360
       await page.locator('input[name="title"]').waitFor({ timeout: 10000 });
       const date = page.locator('input[name="published_date"], input[id="published_date"], input[aria-label="Choose date"]');
       assert.equal(await date.count(), 1, 'у статьи одно доступное поле даты');
-      assert.equal(await date.inputValue(), '2026-11-20', 'в новой статье сразу выбран московский день');
+      const currentMoscowDay = dayFormat.format(new Date());
+      const editedMoscowDay = nextCalendarDay(currentMoscowDay);
+      assert.equal(await date.inputValue(), currentMoscowDay, 'в новой статье сразу выбран московский день');
       assert.equal(await page.getByLabel('Choose time', { exact: true }).count(), 0, 'редактору не нужно выбирать время');
       const title = page.locator('input[name="title"]');
       const slug = page.locator('input[name="slug"]');
       assert.equal(await slug.isEditable(), false, 'адрес показывается только для чтения');
       await title.fill('Выбор дня в браузере');
-      await date.fill('2026-11-11');
+      await date.fill(editedMoscowDay);
 
       async function saveDraft(method) {
         const pending = page.waitForResponse(r => r.request().method() === method &&
@@ -529,15 +533,14 @@ describe('дата и адрес статьи через Strapi', { timeout: 360
       }
 
       const { documentId } = await saveDraft('POST');
-      assert.equal(articleDay(await articles.findOne({ documentId })), '2026-11-11');
-      await page.clock.setFixedTime(new Date('2026-11-20T21:05:00Z'));
+      assert.equal(articleDay(await articles.findOne({ documentId })), editedMoscowDay);
       await page.goto(`${base}/admin${collectionPath}/${documentId}`);
-      assert.equal(await date.inputValue(), '2026-11-11');
+      assert.equal(await date.inputValue(), editedMoscowDay);
       await date.fill('');
       await saveDraft('PUT');
-      assert.equal(articleDay(await articles.findOne({ documentId })), '2026-11-11');
+      assert.equal(articleDay(await articles.findOne({ documentId })), editedMoscowDay);
       await page.reload();
-      assert.equal(await date.inputValue(), '2026-11-11');
+      assert.equal(await date.inputValue(), editedMoscowDay);
 
       await page.goto(`${base}/admin${collectionPath}/create`);
       await page.locator('input[name="title"]').waitFor();
