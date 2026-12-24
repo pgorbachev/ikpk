@@ -21,6 +21,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import {
+  acquirePublicationLock,
+  openPublicationLock,
+  publicationLockPath,
+} from '../../src/seminar-management/site-refresh-operation.js';
 
 const loadCommonjs = createRequire(import.meta.url);
 const cmsRoot = path.join(import.meta.dirname, '..', '..');
@@ -102,6 +107,7 @@ describe('семинар из админки доходит до опублик�
   let siteServer;
   let token;
   let articleDocumentId;
+  let previousReleaseId;
   const dbFile = path.join(work, 'data.db');
 
   const admin = async (method, url, body) => {
@@ -131,6 +137,22 @@ describe('семинар из админки доходит до опублик�
     assert.equal(response.status, 200, `опубликованный сайт: ${url}`);
     return response.text();
   };
+  const waitForPublicationLockRelease = async () => {
+    const lockPath = publicationLockPath(process.env);
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const lockFd = openPublicationLock(lockPath);
+      let available;
+      try {
+        available = acquirePublicationLock(lockFd, { path: lockPath });
+      } finally {
+        fs.closeSync(lockFd);
+      }
+      if (available) return;
+      if (Date.now() >= deadline) throw new Error('test publication lock remained busy after refresh success');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  };
   // Кнопка «Обновить сайт»: тот же адрес админки и тот же опрос состояния, что у страницы кнопки.
   const refreshSite = async () => {
     const started = await admin('POST', '/admin/site-refresh', {});
@@ -140,6 +162,10 @@ describe('семинар из админки доходит до опублик�
       const state = await admin('GET', '/admin/site-refresh');
       if (state.status === 'running') continue;
       assert.equal(state.status, 'succeeded', JSON.stringify(state));
+      assert.ok(typeof state.releaseId === 'string' && state.releaseId.length > 0, JSON.stringify(state));
+      assert.notEqual(state.releaseId, previousReleaseId, 'обновление не создало новый release');
+      previousReleaseId = state.releaseId;
+      await waitForPublicationLockRelease();
       return state;
     }
   };
