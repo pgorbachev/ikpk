@@ -56,10 +56,10 @@
     "test:e2e:seminar-start": "playwright test --config tests/seminar-start-visibility.config.ts && playwright test --config tests/occurrence-start-time.config.ts"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.7.6",
+    "@astrojs/sitemap": "^3.7.7",
     "astro": "7.4.14",
     "markdown-it": "14.3.3",
-    "parse5": "^8.1.0"
+    "parse5": "^8.1.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
@@ -71,12 +71,12 @@
     "@lhci/cli": "^0.16.0",
     "@playwright/test": "^1.65.0",
     "@types/markdown-it": "14.2.0",
-    "eslint": "^10.15.0",
-    "eslint-plugin-astro": "^3.2.2",
-    "globals": "^17.14.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-astro": "^3.2.3",
+    "globals": "^17.15.0",
     "pagefind": "^1.6.0",
     "saxes": "^6.0.0",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",
