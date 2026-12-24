@@ -745,7 +745,36 @@ test.describe('chat entry visibility approved contract', () => {
                 scrollport.scrollTop += r.top - targetTop;
                 r = rect();
               }
-              if (!r || intersects(r) || !rectWithinClips(r, target)) {
+              const isVisibleAndUncovered = (candidate: DOMRect | undefined) =>
+                Boolean(candidate && !intersects(candidate) && rectWithinClips(candidate, target));
+              const stickySchedule = target.closest<HTMLElement>('[data-seminar-schedule-panel], .seminar-schedule-panel');
+              const canReleaseShortStickySchedule = stickySchedule !== null
+                && getComputedStyle(stickySchedule).position === 'sticky'
+                && stickySchedule.scrollHeight <= stickySchedule.clientHeight + 1;
+              if (!isVisibleAndUncovered(r) && canReleaseShortStickySchedule) {
+                // A short sticky seminar panel can have no inner overflow at all. In that
+                // case, scrolling the outer page may leave it pinned under the launcher at
+                // an intermediate sample. First measure the real end of the outer scrollport
+                // to confirm the sticky panel leaves its containing block, then find the
+                // first attainable scroll position where this target clears the launcher.
+                const launcherTop = launcher.getBoundingClientRect().top;
+                let low = item.top;
+                let high = port.scrollHeight - port.clientHeight;
+                port.scrollTo({ top: high, behavior: 'instant' });
+                r = rect();
+                if (r && r.top < 0 && high > low) {
+                  for (let attempt = 0; attempt < 32 && high - low > 1; attempt++) {
+                    const middle = (low + high) / 2;
+                    port.scrollTo({ top: middle, behavior: 'instant' });
+                    const candidate = rect();
+                    if (candidate && candidate.bottom <= launcherTop) high = middle;
+                    else low = middle;
+                  }
+                  port.scrollTo({ top: high, behavior: 'instant' });
+                  r = rect();
+                }
+              }
+              if (!r || !isVisibleAndUncovered(r)) {
                 const nested = target.closest<HTMLElement>('[data-seminar-schedule-panel], .seminar-schedule-panel');
                 misses.push(`${item.kind}:${item.el.tagName}:${item.el.textContent?.trim().slice(0, 28)}@${item.top} rect=${r ? `${r.left.toFixed(1)},${r.top.toFixed(1)}-${r.right.toFixed(1)},${r.bottom.toFixed(1)}` : 'none'} nestedScroll=${nested?.scrollTop.toFixed(1) ?? 'none'}`); continue;
               }
