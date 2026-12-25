@@ -746,7 +746,7 @@
       },
       {
         "path": "scripts/run-data-migrations.mjs",
-        "sha256": "8a964d352f73cdd9b7b94b87de623e486d57d53ae7deaaa9924831846293f7e6"
+        "sha256": "caed512686901a9bb8e46cb8fac09b4050696f1a535652932780d7892a9295a1"
       },
       {
         "path": "scripts/seminar-migration-snapshot.mjs",
