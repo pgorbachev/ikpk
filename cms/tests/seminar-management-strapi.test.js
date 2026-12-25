@@ -814,7 +814,10 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     const oldPublishedSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'published' });
     const draftSeminar = await seminars.findOne({ documentId: seminar.documentId, status: 'draft' });
     const occurrence = await entries.create({
-      data: { seminar: { id: oldPublishedSeminar.id }, city: 'Самара' },
+      data: { seminar: seminar.documentId, city: 'Самара' },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').update({
+      where: { id: occurrence.id }, data: { seminar: oldPublishedSeminar.id },
     });
     const before = await app.db.query('api::schedule-entry.schedule-entry').findOne({
       where: { id: occurrence.id }, populate: ['seminar'],
@@ -1150,7 +1153,10 @@ describe('семинары в собранном Strapi', { timeout: 360000 }, (
     });
     const publishedVersion = await seminars.findOne({ documentId: seminar.documentId, status: 'published' });
     const entry = await entries.create({
-      data: { seminar: { id: publishedVersion.id }, startAt: '2026-11-01T00:00:00.000Z', city: 'Самара' },
+      data: { seminar: seminar.documentId, startAt: '2026-11-01T00:00:00.000Z', city: 'Самара' },
+    });
+    await app.db.query('api::schedule-entry.schedule-entry').update({
+      where: { id: entry.id }, data: { seminar: publishedVersion.id },
     });
     const before = await app.db.query('api::schedule-entry.schedule-entry').findOne({
       where: { id: entry.id }, populate: ['seminar'],
