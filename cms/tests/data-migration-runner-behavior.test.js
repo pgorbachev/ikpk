@@ -1493,17 +1493,30 @@ for (const mutation of ['source', 'lock', 'installed']) test(`5.68.0 transition 
   assert.equal(existsSync(f.receiptPath), false);
 });
 
+const resumeFailureReasons = {
+  source: /source Strapi version differs from the original operation receipt/,
+  plan: /candidate receipt and migration plan differ; discard and reprepare/,
+  artifact: /CMS artifact identity changed after preparation; discard and reprepare/,
+  receipt: /candidate receipt and migration plan differ; discard and reprepare/,
+};
 for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`5.68.0 transition refuses ${mutation} substitution on resume`, async t => {
   const f = fixture(t, { operationId: `strapi-568-resume-${mutation}` });
   configureStrapi568Transition(f);
   const runner = await loadRunner();
   assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
   const before = hash(readFileSync(f.candidateDbPath));
-  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.51.2' } }));
-  if (mutation === 'plan') { f.plan.transition.targetVersion = '5.65.0'; writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan)); }
+  const planPath = join(f.artifactDir, 'database/migrations/plan.json');
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  if (mutation === 'plan') {
+    const original = JSON.parse(readFileSync(planPath));
+    writeFileSync(planPath, JSON.stringify(original, null, 2));
+    assert.deepEqual(JSON.parse(readFileSync(planPath)), original, 'the replacement plan must have the same fields and values');
+    assert.notEqual(hash(readFileSync(planPath)), JSON.parse(readFileSync(f.receiptPath)).planSha256,
+      'the valid replacement plan must have different bytes from the receipt-bound plan');
+  }
   if (mutation === 'artifact') writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
   if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
-  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source|version|plan|artifact|receipt|binding|changed|different|mismatch/i);
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), resumeFailureReasons[mutation]);
   assert.equal(hash(readFileSync(f.candidateDbPath)), before);
 });
 
@@ -1520,7 +1533,73 @@ test('5.68.0 delivery inherits the prior plan proof and never replays sealed ste
   assert.equal(receipt.planSha256, newPlanSha256);
   assert.deepEqual(receipt.seminarStepHistory, f.history);
   assert.equal(receipt.compositionAudit.mode, 'inherited-cohort');
+  assert.equal(receipt.operationId, f.args.operationId);
+  assert.equal(receipt.registryBinding.proofArtifactSha256, f.args.proofArtifactSha256);
+  assert.equal(receipt.registryBinding.migrationPlanDigest, newPlanSha256);
   assert.equal((await f.runner.prepareMigration(f.args)).phase, 'prepared');
+
+  const firstReceiptSha256 = hash(readFileSync(f.next.receiptPath));
+  const nextManifest = {
+    version: 2,
+    operationId: receipt.operationId,
+    sourceCommit: receipt.sourceCommitSha,
+    receiptSha256: firstReceiptSha256,
+    database: { path: realpathSync(f.next.candidateDbPath) },
+    cmsArtifactSha256: receipt.artifactSha256,
+    migrationPlanDigest: receipt.planSha256,
+    registrySha256: receipt.registryBinding.registrySha256,
+  };
+  const nextManifestPath = join(f.next.root, 'current-568.json');
+  writeFileSync(nextManifestPath, JSON.stringify(nextManifest));
+  const nextCohort = {
+    manifestPath: nextManifestPath,
+    expectedManifestSha256: hash(readFileSync(nextManifestPath)),
+    receiptPath: realpathSync(f.next.receiptPath),
+    expectedReceiptSha256: firstReceiptSha256,
+    registryPath: f.args.inheritedCohort.registryPath,
+  };
+  const nextSnapshots = join(f.next.root, 'snapshots-568-repeat');
+  mkdirSync(nextSnapshots, { mode: 0o700 });
+  writeFileSync(join(f.next.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  const secondOperation = {
+    ...f.args,
+    sourceDbPath: realpathSync(f.next.candidateDbPath),
+    candidateDbPath: join(f.next.root, 'private', 'candidate-568-repeat.db'),
+    receiptPath: join(f.next.root, 'receipt-568-repeat.json'),
+    operationId: 'strapi-568-second-delivery',
+    sourceCommitSha: 'd'.repeat(40),
+    stageSnapshotDir: realpathSync(nextSnapshots),
+    proofArtifactSha256: 'e'.repeat(64),
+    inheritedCohort: nextCohort,
+  };
+  const secondResult = await f.runner.prepareMigration(secondOperation);
+  assert.equal(secondResult.phase, 'prepared');
+  const secondReceipt = JSON.parse(readFileSync(secondOperation.receiptPath));
+  assert.equal(secondReceipt.operationId, secondOperation.operationId);
+  assert.equal(secondReceipt.source.strapiVersion, '5.68.0');
+  assert.equal(secondReceipt.planSha256, newPlanSha256);
+  assert.equal(secondReceipt.registryBinding.proofArtifactSha256, secondOperation.proofArtifactSha256);
+  assert.equal(secondReceipt.registryBinding.migrationPlanDigest, newPlanSha256);
+  assert.deepEqual(secondReceipt.seminarStepHistory, f.history);
+  assert.equal(secondReceipt.compositionAudit.mode, 'inherited-cohort');
+});
+
+test('5.68.0 inherited admission rejects a manifest plan digest substituted with the new plan hash', async t => {
+  const f = await inheritedFixture(t);
+  configureStrapi568Transition(f.next, { source: '5.65.0' });
+  const manifestPath = f.args.inheritedCohort.manifestPath;
+  const manifest = JSON.parse(readFileSync(manifestPath));
+  const newPlanSha256 = hash(readFileSync(join(f.next.artifactDir, 'database/migrations/plan.json')));
+  assert.notEqual(newPlanSha256, manifest.migrationPlanDigest);
+  manifest.migrationPlanDigest = newPlanSha256;
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  f.args.inheritedCohort.expectedManifestSha256 = hash(readFileSync(manifestPath));
+
+  const before = databaseDigest(f.args.sourceDbPath);
+  await assert.rejects(() => f.runner.prepareMigration(f.args), /inherited cohort is not a sealed prior migration/);
+  assert.equal(databaseDigest(f.args.sourceDbPath), before);
+  assert.equal(existsSync(f.next.candidateDbPath), false);
+  assert.equal(existsSync(f.next.receiptPath), false);
 });
 
 test('fake closed lifecycle cannot authorize a 5.51.2 to 5.65.0 transition without framework schema sync', async t => {
