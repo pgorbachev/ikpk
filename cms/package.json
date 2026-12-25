@@ -20,8 +20,8 @@
     "upgrade:dry": "npx @strapi/upgrade latest --dry"
   },
   "dependencies": {
-    "@strapi/plugin-users-permissions": "5.65.0",
-    "@strapi/strapi": "5.65.0",
+    "@strapi/plugin-users-permissions": "5.68.0",
+    "@strapi/strapi": "5.68.0",
     "better-sqlite3": "13.0.3",
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
@@ -64,8 +64,7 @@
     },
     "@strapi/cloud-cli": {
       "axios": "1.22.0",
-      "minimatch": "11.0.10",
-      "tar": "7.5.24"
+      "minimatch": "11.0.10"
     },
     "@strapi/content-manager": {
       "qs": "6.16.1",
@@ -96,7 +95,6 @@
       "vite": "6.4.6"
     },
     "@strapi/data-transfer": {
-      "tar": "7.5.24",
       "ws": "8.23.4"
     },
     "semver@7.7.4": "7.8.6"

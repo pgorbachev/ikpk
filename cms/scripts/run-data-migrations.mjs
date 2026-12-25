@@ -546,10 +546,25 @@ function resolvePlan(artifactDir, { fingerprint = true } = {}) {
   const historicalVersion = [...strapiVersions][0];
   const transition = manifest.transition ?? { sourceVersions: [historicalVersion], targetVersion: historicalVersion };
   const exactVersion = value => typeof value === 'string' && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(value);
+  // Migration step provenance remains pinned to the original 5.51.2 schema.
+  // Current source admission is a separate, exact release contract: 5.51.2
+  // may only use the original 5.65.0 plan; 5.68.0 plans accept 5.65.0 or
+  // 5.68.0. Requiring the complete source list prevents a changed plan from
+  // authorizing the unsupported direct 5.51.2 -> 5.68.0 transition.
+  const approvedSourcesByHistoricalVersion = {
+    '5.51.2': {
+      '5.51.2': ['5.51.2'],
+      '5.65.0': ['5.51.2', '5.65.0'],
+      '5.68.0': ['5.65.0', '5.68.0'],
+    },
+  };
+  const approvedSources = approvedSourcesByHistoricalVersion[historicalVersion]?.[transition?.targetVersion];
   if (!transition || !Array.isArray(transition.sourceVersions) || transition.sourceVersions.length === 0 ||
       !transition.sourceVersions.every(exactVersion) || new Set(transition.sourceVersions).size !== transition.sourceVersions.length ||
-      !exactVersion(transition.targetVersion) || !transition.sourceVersions.includes(historicalVersion) ||
-      !transition.sourceVersions.includes(transition.targetVersion)) fail('invalid Strapi version transition');
+      !exactVersion(transition.targetVersion) || !transition.sourceVersions.includes(transition.targetVersion) ||
+      !approvedSources || JSON.stringify(transition.sourceVersions) !== JSON.stringify(approvedSources)) {
+    fail('invalid Strapi version transition');
+  }
   const artifact = fingerprint
     ? artifactFingerprint(root, transition.targetVersion)
     : { sha256: null, externalDependencyRoot: null, artifactIdentityKind: null };
