@@ -15,10 +15,10 @@ const codeOf = (result) => typeof result === 'string' ? result : result?.code;
 const context = { error(message) { throw new Error(message); } };
 
 function assertTargetVersion(packageRoot) {
-  assert.equal(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).version, '5.65.0');
+  assert.equal(JSON.parse(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).version, '5.68.0');
 }
 
-test('5.65 login transform preserves safe deep links and rejects dangerous destinations', async () => {
+test('5.68 login transform preserves safe deep links and rejects dangerous destinations', async () => {
   assertTargetVersion(admin);
   const { createAdminLoginRedirectPlugin } = await load(resolve(root, 'src/admin/admin-login-redirect-plugin.ts'));
   const plugin = createAdminLoginRedirectPlugin();
@@ -54,7 +54,7 @@ test('5.65 login transform preserves safe deep links and rejects dangerous desti
   }
 });
 
-test('5.65 login transform fails closed for changed source and missing consumer', async () => {
+test('5.68 login transform fails closed for changed source and missing consumer', async () => {
   assertTargetVersion(admin);
   const { createAdminLoginRedirectPlugin } = await load(resolve(root, 'src/admin/admin-login-redirect-plugin.ts'));
   const changed = createAdminLoginRedirectPlugin();
@@ -65,7 +65,7 @@ test('5.65 login transform fails closed for changed source and missing consumer'
   assert.throws(() => missing.generateBundle.call(context));
 });
 
-test('5.65 real LeftMenu receives capability-gated Pages link and fails closed on drift', async () => {
+test('5.68 real LeftMenu receives capability-gated Pages link and fails closed on drift', async () => {
   assertTargetVersion(manager);
   const { bookSellerMenuLinkPlugin } = await load(resolve(root, 'src/admin/book-seller-menu-plugin.ts'));
   const source = readFileSync(menu, 'utf8');

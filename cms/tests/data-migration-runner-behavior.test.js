@@ -1424,6 +1424,184 @@ function configureStrapiTransition(f, { source = '5.51.2', external = false } = 
   }
 }
 
+function configureStrapi568Transition(f, { source = '5.65.0', external = false } = {}) {
+  // The historical step metadata remains pinned to 5.51.2. Current source
+  // admission is intentionally limited to the approved 5.65.0 and 5.68.0 pair.
+  f.plan.transition = { sourceVersions: ['5.65.0', '5.68.0'], targetVersion: '5.68.0' };
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': source } }));
+  writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  if (external) return addExternalDependencies(f);
+}
+
+test('5.68.0 source admission rejects sealed dependency provenance for 5.65.0', async () => {
+  const runner = await loadRunner();
+  const dependencyRoot = '/var/lib/private/deps/node_modules';
+  const packageLockSha256 = 'a'.repeat(64);
+  const receipt = {
+    schemaVersion: 1,
+    dependencyRoot,
+    packageLockSha256,
+    npmVersion: '10.9.9',
+    nodeAbi: process.versions.modules,
+    strapiVersion: '5.65.0',
+    installCommand: 'npm ci --omit=dev --no-audit --no-fund',
+    exitCode: 0,
+    completionObservedAt: '2026-10-16T10:00:00.000Z',
+  };
+  assert.throws(() => runner.validateSealedInstallMetadata({
+    receipt, dependencyRoot, expectedStrapiVersion: '5.68.0', packageLockSha256,
+  }), /Strapi version differs/i);
+});
+
+for (const source of ['5.65.0', '5.68.0']) test(`synthetic runner admits Strapi ${source} to target 5.68.0`, async t => {
+  const f = fixture(t, { operationId: `strapi-568-source-${source}` });
+  configureStrapi568Transition(f, { source });
+  const runner = await loadRunner();
+  const result = await runner.prepareMigration(prepareArgs(f));
+  assert.equal(result.phase, 'prepared');
+  const receipt = JSON.parse(readFileSync(f.receiptPath));
+  assert.equal(receipt.source.strapiVersion, source);
+  assert.equal(f.plan.transition.targetVersion, '5.68.0');
+  assert.equal(JSON.parse(readFileSync(f.receiptPath)).planSha256, hash(readFileSync(join(f.artifactDir, 'database/migrations/plan.json'))));
+});
+
+test('Strapi 5.51.2 is rejected as a source for the 5.68.0 transition', async t => {
+  const f = fixture(t, { operationId: 'strapi-568-reject-legacy-source' });
+  configureStrapi568Transition(f, { source: '5.51.2' });
+  const before = databaseDigest(f.sourceDbPath);
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source Strapi version 5\.51\.2 is not supported/i);
+  assert.equal(databaseDigest(f.sourceDbPath), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
+for (const mutation of ['source', 'lock', 'installed']) test(`5.68.0 transition rejects mismatched ${mutation} before candidate creation`, async t => {
+  const f = fixture(t, { operationId: `strapi-568-bad-${mutation}` });
+  const deps = configureStrapi568Transition(f, { external: true });
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.66.0' } }));
+  if (mutation === 'lock') writeFileSync(join(f.artifactDir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/@strapi/strapi': { version: '5.65.0' } } }));
+  if (mutation === 'installed') writeFileSync(join(deps, '@strapi/strapi/package.json'), JSON.stringify({ version: '5.65.0' }));
+  const before = databaseDigest(f.sourceDbPath);
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), mutation === 'source'
+    ? /source Strapi version 5\.66\.0 is not supported/i
+    : mutation === 'lock' ? /lock.*5\.68\.0/i : /node_modules.*5\.65\.0.*5\.68\.0/i);
+  assert.equal(databaseDigest(f.sourceDbPath), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
+const resumeFailureReasons = {
+  source: /source Strapi version differs from the original operation receipt/,
+  plan: /candidate receipt and migration plan differ; discard and reprepare/,
+  artifact: /CMS artifact identity changed after preparation; discard and reprepare/,
+  receipt: /candidate receipt and migration plan differ; discard and reprepare/,
+};
+for (const mutation of ['source', 'plan', 'artifact', 'receipt']) test(`5.68.0 transition refuses ${mutation} substitution on resume`, async t => {
+  const f = fixture(t, { operationId: `strapi-568-resume-${mutation}` });
+  configureStrapi568Transition(f);
+  const runner = await loadRunner();
+  assert.equal((await runner.prepareMigration(prepareArgs(f))).phase, 'prepared');
+  const before = hash(readFileSync(f.candidateDbPath));
+  const planPath = join(f.artifactDir, 'database/migrations/plan.json');
+  if (mutation === 'source') writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  if (mutation === 'plan') {
+    const original = JSON.parse(readFileSync(planPath));
+    writeFileSync(planPath, JSON.stringify(original, null, 2));
+    assert.deepEqual(JSON.parse(readFileSync(planPath)), original, 'the replacement plan must have the same fields and values');
+    assert.notEqual(hash(readFileSync(planPath)), JSON.parse(readFileSync(f.receiptPath)).planSha256,
+      'the valid replacement plan must have different bytes from the receipt-bound plan');
+  }
+  if (mutation === 'artifact') writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.65.0' } }));
+  if (mutation === 'receipt') { const receipt = JSON.parse(readFileSync(f.receiptPath)); receipt.planSha256 = 'f'.repeat(64); writeFileSync(f.receiptPath, JSON.stringify(receipt)); }
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), resumeFailureReasons[mutation]);
+  assert.equal(hash(readFileSync(f.candidateDbPath)), before);
+});
+
+test('5.68.0 delivery inherits the prior plan proof and never replays sealed steps', async t => {
+  const f = await inheritedFixture(t);
+  configureStrapi568Transition(f.next, { source: '5.65.0' });
+  const oldPlanSha256 = JSON.parse(readFileSync(f.args.inheritedCohort.manifestPath)).migrationPlanDigest;
+  const newPlanSha256 = hash(readFileSync(join(f.next.artifactDir, 'database/migrations/plan.json')));
+  assert.notEqual(newPlanSha256, oldPlanSha256);
+  const result = await f.runner.prepareMigration(f.args);
+  assert.equal(result.phase, 'prepared');
+  const receipt = JSON.parse(readFileSync(f.next.receiptPath));
+  assert.equal(receipt.inheritedCohort.expectedManifestSha256, f.args.inheritedCohort.expectedManifestSha256);
+  assert.equal(receipt.planSha256, newPlanSha256);
+  assert.deepEqual(receipt.seminarStepHistory, f.history);
+  assert.equal(receipt.compositionAudit.mode, 'inherited-cohort');
+  assert.equal(receipt.operationId, f.args.operationId);
+  assert.equal(receipt.registryBinding.proofArtifactSha256, f.args.proofArtifactSha256);
+  assert.equal(receipt.registryBinding.migrationPlanDigest, newPlanSha256);
+  assert.equal((await f.runner.prepareMigration(f.args)).phase, 'prepared');
+
+  const firstReceiptSha256 = hash(readFileSync(f.next.receiptPath));
+  const nextManifest = {
+    version: 2,
+    operationId: receipt.operationId,
+    sourceCommit: receipt.sourceCommitSha,
+    receiptSha256: firstReceiptSha256,
+    database: { path: realpathSync(f.next.candidateDbPath) },
+    cmsArtifactSha256: receipt.artifactSha256,
+    migrationPlanDigest: receipt.planSha256,
+    registrySha256: receipt.registryBinding.registrySha256,
+  };
+  const nextManifestPath = join(f.next.root, 'current-568.json');
+  writeFileSync(nextManifestPath, JSON.stringify(nextManifest));
+  const nextCohort = {
+    manifestPath: nextManifestPath,
+    expectedManifestSha256: hash(readFileSync(nextManifestPath)),
+    receiptPath: realpathSync(f.next.receiptPath),
+    expectedReceiptSha256: firstReceiptSha256,
+    registryPath: f.args.inheritedCohort.registryPath,
+  };
+  const nextSnapshots = join(f.next.root, 'snapshots-568-repeat');
+  mkdirSync(nextSnapshots, { mode: 0o700 });
+  writeFileSync(join(f.next.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  const secondOperation = {
+    ...f.args,
+    sourceDbPath: realpathSync(f.next.candidateDbPath),
+    candidateDbPath: join(f.next.root, 'private', 'candidate-568-repeat.db'),
+    receiptPath: join(f.next.root, 'receipt-568-repeat.json'),
+    operationId: 'strapi-568-second-delivery',
+    sourceCommitSha: 'd'.repeat(40),
+    stageSnapshotDir: realpathSync(nextSnapshots),
+    proofArtifactSha256: 'e'.repeat(64),
+    inheritedCohort: nextCohort,
+  };
+  const secondResult = await f.runner.prepareMigration(secondOperation);
+  assert.equal(secondResult.phase, 'prepared');
+  const secondReceipt = JSON.parse(readFileSync(secondOperation.receiptPath));
+  assert.equal(secondReceipt.operationId, secondOperation.operationId);
+  assert.equal(secondReceipt.source.strapiVersion, '5.68.0');
+  assert.equal(secondReceipt.planSha256, newPlanSha256);
+  assert.equal(secondReceipt.registryBinding.proofArtifactSha256, secondOperation.proofArtifactSha256);
+  assert.equal(secondReceipt.registryBinding.migrationPlanDigest, newPlanSha256);
+  assert.deepEqual(secondReceipt.seminarStepHistory, f.history);
+  assert.equal(secondReceipt.compositionAudit.mode, 'inherited-cohort');
+});
+
+test('5.68.0 inherited admission rejects a manifest plan digest substituted with the new plan hash', async t => {
+  const f = await inheritedFixture(t);
+  configureStrapi568Transition(f.next, { source: '5.65.0' });
+  const manifestPath = f.args.inheritedCohort.manifestPath;
+  const manifest = JSON.parse(readFileSync(manifestPath));
+  const newPlanSha256 = hash(readFileSync(join(f.next.artifactDir, 'database/migrations/plan.json')));
+  assert.notEqual(newPlanSha256, manifest.migrationPlanDigest);
+  manifest.migrationPlanDigest = newPlanSha256;
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  f.args.inheritedCohort.expectedManifestSha256 = hash(readFileSync(manifestPath));
+
+  const before = databaseDigest(f.args.sourceDbPath);
+  await assert.rejects(() => f.runner.prepareMigration(f.args), /inherited cohort is not a sealed prior migration/);
+  assert.equal(databaseDigest(f.args.sourceDbPath), before);
+  assert.equal(existsSync(f.next.candidateDbPath), false);
+  assert.equal(existsSync(f.next.receiptPath), false);
+});
+
 test('fake closed lifecycle cannot authorize a 5.51.2 to 5.65.0 transition without framework schema sync', async t => {
   const f = fixture(t, { operationId: 'strapi-incomplete-framework-sync' });
   configureStrapiTransition(f);
@@ -1540,15 +1718,14 @@ test('partial closed-load Strapi 5.65 framework schema sync is rejected by the p
 });
 
 
-test('real Strapi 5.65 closed-load migrates a synthetic Strapi 5.51 database through the actual runner and preservation audit', { timeout: 240000 }, async t => {
-  const f = fixture(t, { operationId: 'strapi-real-synthetic-upgrade' });
-  const synthetic = gunzipSync(readFileSync(join(repoRoot, 'cms/tests/fixtures/strapi-5512-synthetic.sqlite.gz')));
+test('real Strapi 5.68 migrates the synthetic 5.65 fixture and repeats without native replay', { timeout: 360000 }, async t => {
+  const installedVersion = cmsRequire('@strapi/strapi/package.json').version;
+  assert.equal(installedVersion, '5.68.0', 'closed-load must run the actually installed target version');
+  const f = fixture(t, { operationId: 'strapi-real-synthetic-565-to-568' });
+  const synthetic = gunzipSync(readFileSync(join(repoRoot, 'cms/tests/fixtures/strapi-565-synthetic.sqlite.gz')));
   writeFileSync(f.sourceDbPath, synthetic);
-  configureStrapiTransition(f);
-  // Historical data migrations have already run or are outside this isolated
-  // framework test; the real native migration and preservation gate remain.
   f.plan.steps = f.plan.steps.filter(step => step.kind === 'strapi-native');
-  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  configureStrapi568Transition(f, { source: '5.65.0' });
   const realApp = join(f.root, 'real-strapi-app'); mkdirSync(realApp);
   for (const path of ['config','src','database','public','types']) {
     const source = join(repoRoot, 'cms', path);
@@ -1557,6 +1734,8 @@ test('real Strapi 5.65 closed-load migrates a synthetic Strapi 5.51 database thr
   for (const path of ['package.json','tsconfig.json']) copyFileSync(join(repoRoot, 'cms', path), join(realApp, path));
   symlinkSync(realpathSync(join(repoRoot, 'cms/node_modules')), join(realApp, 'node_modules'));
   mkdirSync(join(realApp,'public','uploads'), {recursive:true});
+  const realAppRequire = createRequire(join(realApp, 'package.json'));
+  assert.equal(realAppRequire('@strapi/strapi/package.json').version, '5.68.0');
   const { compileStrapi } = cmsRequire('@strapi/strapi');
   await compileStrapi({ appDir: realApp });
   const runner = await loadRunner();
@@ -1576,8 +1755,32 @@ test('real Strapi 5.65 closed-load migrates a synthetic Strapi 5.51 database thr
     try {
       assert.equal(candidate.prepare('SELECT name FROM site_documents WHERE id=1').get().name,'Synthetic document');
       assert.equal(candidate.prepare('SELECT storage_key FROM site_document_versions WHERE id=1').get().storage_key,'synthetic.pdf');
+      assert.equal(candidate.prepare("SELECT count(*) n FROM admin_users").get().n,0);
       assert.equal(candidate.prepare("SELECT count(*) n FROM strapi_migrations_internal WHERE name='upload::unsign-richtext-and-blocks-urls'").get().n,1);
     } finally { candidate.close(); }
+
+    const following = fixture(t, { operationId: 'strapi-real-synthetic-568-to-568' });
+    writeFileSync(following.sourceDbPath, readFileSync(f.candidateDbPath));
+    following.plan.steps = following.plan.steps.filter(step => step.kind === 'strapi-native');
+    configureStrapi568Transition(following, { source: '5.68.0' });
+    const migrationHistory = path => {
+      const db = new Database(path, { readonly: true });
+      try {
+        return {
+          native: db.prepare('SELECT name,time FROM strapi_migrations ORDER BY id').all(),
+          internal: db.prepare('SELECT name,time FROM strapi_migrations_internal ORDER BY id').all(),
+        };
+      } finally { db.close(); }
+    };
+    const priorHistory = migrationHistory(following.sourceDbPath);
+    const repeated = await runner.prepareMigration({ ...prepareArgs(following), lifecycleAdapter: adapter });
+    assert.equal(repeated.phase, 'prepared');
+    const repeatedReceipt = JSON.parse(readFileSync(following.receiptPath));
+    assert.equal(repeatedReceipt.source.strapiVersion, '5.68.0');
+    assert.equal(repeatedReceipt.planSha256,
+      hash(readFileSync(join(following.artifactDir, 'database/migrations/plan.json'))));
+    assert.deepEqual(migrationHistory(following.candidateDbPath), priorHistory,
+      'same-version delivery must not replay native or internal migration history');
   } finally {
     if (oldPrivate === undefined) delete process.env.IKPK_PRIVATE_DOCUMENTS_ROOT;
     else process.env.IKPK_PRIVATE_DOCUMENTS_ROOT = oldPrivate;

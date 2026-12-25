@@ -3,13 +3,13 @@ import { resolve } from 'node:path';
 import { createAdminLoginRedirectPlugin } from './admin-login-redirect-plugin';
 import { bookSellerMenuLinkPlugin } from './book-seller-menu-plugin';
 
-// Strapi 5.51.2's BackButton otherwise depends on transient navigation history.
+// Strapi 5.68.0's BackButton otherwise depends on transient navigation history.
 // Restrict the override to an occurrence opened explicitly from a seminar.
 // Opening the occurrence on its own page must keep the seminar it was created from.
 function occurrenceCreateUrl(): Plugin {
   let transformed = false;
   const modalBack = 'disabled: state.documentHistory.length < 2,\n                                                onClick: ()=>{\n                                                    dispatch({\n                                                        type: \'GO_BACK\',';
-  const marker = 'const generateCreateUrl = (currentDocumentMeta)=>{\n    return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${currentDocumentMeta.params?.locale ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}` : \'\'}`;\n};';
+  const marker = 'const generateCreateUrl = (currentDocumentMeta, plugins)=>{\n    return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;\n};';
   return {
     name: 'ikpk-occurrence-create-url',
     enforce: 'pre',
@@ -22,12 +22,12 @@ function occurrenceCreateUrl(): Plugin {
                                                 onClick: ()=>{
                                                     dispatch({
                                                         type: state.documentHistory.length < 2 ? 'CLOSE_MODAL' : 'GO_BACK',`)
-        .replace(marker, `const generateCreateUrl = (currentDocumentMeta)=>{
-    const base = \`/content-manager/\${currentDocumentMeta.collectionType}/\${currentDocumentMeta.model}/create\${currentDocumentMeta.params?.locale ? \`?plugins[i18n][locale]=\${currentDocumentMeta.params.locale}\` : ''}\`;
+        .replace(marker, `const generateCreateUrl = (currentDocumentMeta, plugins)=>{
+    const base = \`/content-manager/\${currentDocumentMeta.collectionType}/\${currentDocumentMeta.model}/create\${getRelationQueryString(currentDocumentMeta, plugins)}\`;
     if (currentDocumentMeta.model !== 'api::schedule-entry.schedule-entry') return base;
     const source = window.location.pathname.match(/\\/api::seminar\\.seminar\\/([a-z0-9]+)(?:\\/|$)/);
     if (!source) return base;
-    return base + (base.includes('?') ? '&' : '?') + 'fromSeminar=' + source[1];
+    return base + (base.includes('?') ? '&' : '?') + 'fromSeminar=' + encodeURIComponent(source[1]);
 };`);
     },
     generateBundle() {

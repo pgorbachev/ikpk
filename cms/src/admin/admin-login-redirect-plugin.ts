@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
-const PINNED_ADMIN_VERSION = '5.65.0';
+const PINNED_ADMIN_VERSION = '5.68.0';
 const PINNED_LOGIN_SHA256 = 'e243637208f015298e323118b5ee69f3d8aa53b974a6e10edd780f027e3fd7be';
 const ORIGINAL_REDIRECT = 'navigate(getRedirectTo(searchString));';
 const SAFE_REDIRECT = 'navigate(safeAdminRedirect(getRedirectTo(searchString), window.location.origin));';
