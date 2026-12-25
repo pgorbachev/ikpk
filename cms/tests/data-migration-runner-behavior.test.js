@@ -1424,6 +1424,39 @@ function configureStrapiTransition(f, { source = '5.51.2', external = false } = 
   }
 }
 
+function configureStrapi568Transition(f, { source = '5.65.0', external = false } = {}) {
+  // The historical step metadata remains pinned to 5.51.2. Current source
+  // admission is intentionally limited to the approved 5.65.0 and 5.68.0 pair.
+  f.plan.transition = { sourceVersions: ['5.65.0', '5.68.0'], targetVersion: '5.68.0' };
+  writeFileSync(join(f.sourceCmsRoot, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': source } }));
+  writeFileSync(join(f.artifactDir, 'package.json'), JSON.stringify({ dependencies: { '@strapi/strapi': '5.68.0' } }));
+  writeFileSync(join(f.artifactDir, 'database/migrations/plan.json'), JSON.stringify(f.plan));
+  if (external) return addExternalDependencies(f);
+}
+
+for (const source of ['5.65.0', '5.68.0']) test(`synthetic runner admits Strapi ${source} to target 5.68.0`, async t => {
+  const f = fixture(t, { operationId: `strapi-568-source-${source}` });
+  configureStrapi568Transition(f, { source });
+  const runner = await loadRunner();
+  const result = await runner.prepareMigration(prepareArgs(f));
+  assert.equal(result.phase, 'prepared');
+  const receipt = JSON.parse(readFileSync(f.receiptPath));
+  assert.equal(receipt.source.strapiVersion, source);
+  assert.equal(f.plan.transition.targetVersion, '5.68.0');
+  assert.equal(JSON.parse(readFileSync(f.receiptPath)).planSha256, hash(readFileSync(join(f.artifactDir, 'database/migrations/plan.json'))));
+});
+
+test('Strapi 5.51.2 is rejected as a source for the 5.68.0 transition', async t => {
+  const f = fixture(t, { operationId: 'strapi-568-reject-legacy-source' });
+  configureStrapi568Transition(f, { source: '5.51.2' });
+  const before = databaseDigest(f.sourceDbPath);
+  const runner = await loadRunner();
+  await assert.rejects(() => runner.prepareMigration(prepareArgs(f)), /source Strapi version 5\.51\.2 is not supported/i);
+  assert.equal(databaseDigest(f.sourceDbPath), before);
+  assert.equal(existsSync(f.candidateDbPath), false);
+  assert.equal(existsSync(f.receiptPath), false);
+});
+
 test('fake closed lifecycle cannot authorize a 5.51.2 to 5.65.0 transition without framework schema sync', async t => {
   const f = fixture(t, { operationId: 'strapi-incomplete-framework-sync' });
   configureStrapiTransition(f);
