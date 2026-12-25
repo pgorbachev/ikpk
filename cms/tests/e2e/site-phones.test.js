@@ -15,7 +15,7 @@ const center = 'Телефон центра';
 const manager = 'Мобильный телефон менеджера';
 
 describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
-  let app, browser, base, pages, contacts, another, work;
+  let app, browser, base, pages, contacts, books, another, work;
 
   before(async () => {
     work = mkdtempSync(join(tmpdir(), 'ikpk-phone-ui-'));
@@ -43,7 +43,7 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
     } });
     contacts = await page('kontakty', { center_phone: '+78126465450', manager_phone: '+79810387797' });
     another = await page('another-page', {});
-    await page('knigi-i-uchebnye-materialy', { body: 'Вводный текст книг.' });
+    books = await page('knigi-i-uchebnye-materialy', { body: 'Вводный текст книг.' });
     const editor = await app.service('admin::role').create({ code: 'page-editor-no-phone', name: 'Page editor without phone access' });
     for (const action of ['read', 'update']) {
       await app.db.query('admin::permission').create({ data: {
@@ -116,6 +116,49 @@ describe('site phone fields in the Strapi admin', { timeout: 360_000 }, () => {
         const published = await pages.findOne({ documentId: contacts.documentId, status: 'published' });
         assert.equal(published[field].replace(/[ ()-]/g, ''), number);
       }
+    } finally { await page.close(); }
+  });
+
+  test('strapi-editor saves and publishes books intro and publishes a contact phone through Other pages', async () => {
+    const page = await login('strapi-editor');
+    const booksDraft = 'Черновой текст книг для проверки strapi-editor.';
+    const booksPublished = 'Опубликованный текст книг для проверки strapi-editor.';
+    const contactPhone = '+78125550404';
+    try {
+      await page.goto(base + '/admin/content-manager');
+      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click();
+      await page.getByRole('heading', { name: 'Другие страницы', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Вводный текст книг', exact: true }).click();
+      await page.waitForURL('**/admin/content-manager/collection-types/site-book-intro');
+      const intro = page.getByRole('textbox', { name: 'Вводный текст' });
+      await intro.waitFor();
+      await intro.fill(booksDraft);
+      const savedDraft = page.waitForResponse(r => r.url().endsWith('/site-books/draft') && r.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+      assert.ok((await savedDraft).ok());
+      assert.equal((await pages.findOne({ documentId: books.documentId, status: 'draft' })).body, booksDraft);
+      assert.equal((await pages.findOne({ documentId: books.documentId, status: 'published' })).body, 'Вводный текст книг.');
+
+      await intro.fill(booksPublished);
+      const publishedBooks = page.waitForResponse(r => r.url().endsWith('/site-books/publish') && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+      assert.ok((await publishedBooks).ok());
+      assert.equal((await pages.findOne({ documentId: books.documentId, status: 'draft' })).body, booksPublished);
+      assert.equal((await pages.findOne({ documentId: books.documentId, status: 'published' })).body, booksPublished);
+
+      await page.goto(base + '/admin/content-manager');
+      await page.getByRole('link', { name: 'Другие страницы', exact: true }).click();
+      await page.getByRole('heading', { name: 'Другие страницы', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Контакты сайта', exact: true }).click();
+      await page.waitForURL('**/admin/content-manager/collection-types/site-contact-phones');
+      const centerInput = page.getByRole('textbox', { name: center });
+      await centerInput.waitFor();
+      await centerInput.fill(contactPhone);
+      const publishedPhone = page.waitForResponse(r => r.url().endsWith('/site-phones/publish') && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+      assert.ok((await publishedPhone).ok());
+      const publishedContacts = await pages.findOne({ documentId: contacts.documentId, status: 'published' });
+      assert.equal(publishedContacts.center_phone.replace(/[ ()-]/g, ''), contactPhone);
     } finally { await page.close(); }
   });
 
