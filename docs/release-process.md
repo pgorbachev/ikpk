@@ -42,12 +42,20 @@ Draft, Prerelease, ветка, произвольный SHA и один Git-те
 launcher откажет: дождаться CI новой головы и выпустить новую версию. Зелёный CI
 не отменяет проверки снимка CMS, миграций, резервных копий и назначения.
 
+## Гейт публикации
+
+В условие публикации входят `Tests`, `Lint and Typecheck`, `Security` и `Lighthouse CI`
+на SHA релиза.
+
+Не входят в гейт публикации `Nightly full checks`, `Snapshot fixture compatibility`,
+`Dependabot auto-merge`, `Dependabot auto-merge policy`, `Dependabot auto-merge signal`,
+`Dependabot rebase`, `Dependabot rebase policy` и `Dependabot rebase signal`.
+
 Обязательные jobs `Tests` и проверки количества тестов сохраняются. Дополнительно
 проверяются все package checks и `OpenSpec integration` в `lint.yml`, Secret scan,
 runtime audits web/scripts/payments и исправность CMS audit report в `security.yml`,
 а также Lighthouse budgets в `lighthouse.yml`. CMS audit остаётся report only по
-найденным advisory; сбой самого измерения блокирует допуск. Ночные и Dependabot
-workflow не являются релизным CI для коммита; их цвет не заменяет эти четыре workflow.
+найденным advisory. Сбой самого измерения блокирует допуск.
 
 ## Обновление контента и восстановление
 

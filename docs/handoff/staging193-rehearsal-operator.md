@@ -43,6 +43,23 @@ python3 scripts/rehearsal/staging193.py static-main --operation-id <fresh-id> --
 
 This command performs a static activation on staging194; it does not deploy the helper or config. Do not run it until the owner authorizes the deployment and the installed helper/config are confirmed to match the reviewed revision. For a crash during activation, use `static-main-recover --operation-id <same-id>`; it can restore only this operation's old static pointer and refuses to overwrite a newer foreign pointer.
 
+#### Scope and acceptance for a repeat refresh
+
+A repeat static-only refresh with the existing publication mechanism is an
+operator task. It can use the current main admission above without a new PR,
+OpenSpec change, RED run, separate reviews, or a full production rehearsal.
+
+Use a separate working directory and build one candidate for the selected mode.
+One operator carries the refresh through, and the technical lead accepts the
+served result. Check the SHA in `release.json`, affected HTTP routes and assets,
+a short desktop/mobile browser smoke for the task, and preservation of the CMS.
+Record the stand URL, SHA, checks, and rollback point. If acceptance fails, use
+the retained static tree through the recovery procedure below.
+
+Updating CMS, database, uploads, or permissions requires separate scope and the
+applicable paired-operation safeguards. Existing merge and publication checks
+apply throughout.
+
 ### Reuse a sealed staging194 capture
 
 For a front-only refresh with unchanged CMS inputs and schema/mapping, select the operation that originally created the capture. In the current static release's `release.json`, use `reusedCapture.operationId` when present, otherwise `operationId`. Do not select the newer build operation that merely reused that capture. The selected origin must have durable preparation evidence and be terminal as `static-main-committed` or `static-main-recovered`; a recovered operation without preparation evidence is refused.
