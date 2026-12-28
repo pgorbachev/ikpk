@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "form-data": "^4.0.7",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
