@@ -97,4 +97,4 @@ jobs:
     if: needs.authenticate.result == 'success' && needs.authenticate.outputs.merged == 'true'
     permissions:
       pull-requests: write
-    uses: "pgorbachev/ikpk/.github/workflows/dependabot-rebase-policy.yml@a5eb17b4514e5044a149ffc47878125772d6a663" # engine v2
+    uses: "pgorbachev/ikpk/.github/workflows/dependabot-rebase-policy.yml@3fe62c30fcd3f8c6751b9207b9189c58f9ebc35f" # engine v2
