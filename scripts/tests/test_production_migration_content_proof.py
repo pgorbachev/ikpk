@@ -2227,6 +2227,46 @@ class OrdinaryProjectorEquivalenceTests(unittest.TestCase):
         with self.assertRaisesRegex(operator.Refusal, "no reviewed equivalence binding"):
             operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **unreviewed)
 
+    def test_production_160c_to_3fe_pair_is_bound_to_identical_public_snapshots(self):
+        old = "160c2d780a57b2c380e409bdc04ca6de2b6c8dae"
+        candidate = "3fe62c30fcd3f8c6751b9207b9189c58f9ebc35f"
+        original, candidate_snapshot = self.snapshots()
+        original["captureProof"]["sourceSha"] = candidate
+        candidate_snapshot["captureProof"]["sourceSha"] = candidate
+        binding = {
+            "old_projector_sha": old,
+            "candidate_projector_sha": candidate,
+            "old_projector_contract_sha256": "98d798dadb230888e47eb7b38c62cc3dfc710e4a5ccaa400d8eaac2afdf47561",
+            "candidate_projector_contract_sha256": "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
+            "old_schema_sha256": "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6",
+            "candidate_schema_sha256": "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6",
+        }
+        operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **binding)
+        changed = copy.deepcopy(candidate_snapshot)
+        changed["content"]["types"]["schedule_entries"][0]["newPublicField"] = "changed"
+        with self.assertRaisesRegex(operator.Refusal, "public projection differs"):
+            operator.validate_ordinary_projector_equivalence(original, changed, **binding)
+
+    def test_production_160c_to_3fe_pair_rejects_tampered_bindings(self):
+        old = "160c2d780a57b2c380e409bdc04ca6de2b6c8dae"
+        candidate = "3fe62c30fcd3f8c6751b9207b9189c58f9ebc35f"
+        original, candidate_snapshot = self.snapshots()
+        binding = {
+            "old_projector_sha": old,
+            "candidate_projector_sha": candidate,
+            "old_projector_contract_sha256": "98d798dadb230888e47eb7b38c62cc3dfc710e4a5ccaa400d8eaac2afdf47561",
+            "candidate_projector_contract_sha256": "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
+            "old_schema_sha256": "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6",
+            "candidate_schema_sha256": "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6",
+        }
+        wrong_old = {**binding, "old_projector_sha": "62744c31283e2c9b31e84512d3b8cfc793e8d5f7"}
+        with self.assertRaisesRegex(operator.Refusal, "no reviewed equivalence binding"):
+            operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **wrong_old)
+        unreviewed = {**binding, "candidate_projector_contract_sha256": "f" * 64}
+        with self.assertRaisesRegex(operator.Refusal, "no reviewed equivalence binding"):
+            operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **unreviewed)
+
+
     def test_historical_projector_offline_install_timeout_is_a_clear_refusal(self):
         original_run = subprocess.run
 
