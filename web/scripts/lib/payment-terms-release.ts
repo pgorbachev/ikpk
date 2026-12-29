@@ -108,15 +108,18 @@ export function publishPaymentTerms(webRoot: string, dist: string) {
   }
   const offer = checkedFile(join(dist, signedUrl));
   if (offer.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid signed offer');
-  const privacy = privacyText(checkedFile(join(dist, terms.privacyUrl, 'index.html')).toString());
+  const policyPage = checkedFile(join(dist, terms.privacyUrl, 'index.html'));
+  const privacy = privacyText(policyPage.toString());
   // Reserve space for the MIME envelope, confirmation and Base64 wrapping.
   if (offer.length + Buffer.byteLength(privacy) > 7_500_000) throw new Error('Payment attachments too large');
   const manifest = JSON.stringify({ ...terms, offerSha256: digest(offer), privacySha256: digest(privacy) });
   const revision = digest(manifest);
+  const paymentPage = html.replace(placeholder, `data-terms-revision="${revision}"`);
+  const pages = digest(digest(paymentPage) + digest(policyPage));
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(dirname(target), '.payment-terms-'));
   try {
-    for (const [file, bytes] of [['manifest.json', manifest], ['offer.pdf', offer], ['privacy.txt', privacy]] as const) {
+    for (const [file, bytes] of [['manifest.json', manifest], ['offer.pdf', offer], ['privacy.txt', privacy], ['pages.sha256', pages]] as const) {
       writeFileSync(join(stage, file), bytes, { mode: 0o600, flag: 'wx' });
     }
     if (!process.env.PAYMENTS_TERMS_DIR && existsSync(target)) {
@@ -124,7 +127,7 @@ export function publishPaymentTerms(webRoot: string, dist: string) {
       rmSync(target, { recursive: true });
     }
     renameSync(stage, target);
-    writeFileSync(path, html.replace(placeholder, `data-terms-revision="${revision}"`));
+    writeFileSync(path, paymentPage);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

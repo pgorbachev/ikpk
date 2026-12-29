@@ -956,7 +956,10 @@ function paymentSource(f) {
   const offer = '%PDF-1.7\nprinted offer\n%%EOF';
   const privacy = 'private consent policy text';
   const offerUrl = '/documents/site/' + sha(offer) + '.pdf';
-  const manifest = JSON.stringify({ offerSha256: sha(offer), privacySha256: sha(privacy), offerUrl });
+  const manifest = JSON.stringify({
+    mailEnabled: false, offerText: 'Принимаю', consentText: 'Согласен', offerLabel: 'Оферта',
+    privacyLabel: 'Политика', privacyUrl: '/politika-konfidencialnosti',
+    offerSha256: sha(offer), privacySha256: sha(privacy), offerUrl });
   mkdirSync(dirname(join(f.source, offerUrl)), { recursive: true });
   writeFileSync(join(f.source, offerUrl), offer);
   mkdirSync(join(f.source, 'oplata'));
@@ -964,6 +967,10 @@ function paymentSource(f) {
   writeFileSync(join(bundle, 'manifest.json'), manifest);
   writeFileSync(join(bundle, 'offer.pdf'), offer);
   writeFileSync(join(bundle, 'privacy.txt'), privacy);
+  mkdirSync(join(f.source, 'politika-konfidencialnosti'));
+  const policyPage = '<article>' + privacy + '</article>';
+  writeFileSync(join(f.source, 'politika-konfidencialnosti/index.html'), policyPage);
+  writeFileSync(join(bundle, 'pages.sha256'), sha(sha(readFileSync(join(f.source, 'oplata/index.html'))) + sha(policyPage)));
   f.operation.treeDigest = digest(f.source);
   return { bundle, remote: join(remote, 'new'), offerUrl, offerSha256: sha(offer) };
 }
@@ -1038,3 +1045,17 @@ test('terms: a symlink cannot supply private data to the publisher', options, as
   await assert.rejects(f.transport.withLock((session) => f.stage(session)), /payment terms/);
   assert.equal(f.active(), 'old');
 });
+
+for (const page of ['oplata/index.html', 'politika-konfidencialnosti/index.html']) {
+  test('terms: changed HTML cannot be activated with an unchanged revision in ' + page, options, async (t) => {
+    const f = setup(t);
+    paymentSource(f);
+    await f.transport.withLock(async (session) => {
+      await f.stage(session);
+      await assert.rejects(f.activate(session, async () => {}, {
+        beforeActivate: () => writeFileSync(join(f.root, 'releases/new', page), 'tampered', { flag: 'a' }),
+      }), /payment terms/);
+    });
+    assert.equal(f.active(), 'old');
+  });
+}

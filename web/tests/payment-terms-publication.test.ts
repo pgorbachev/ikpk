@@ -47,7 +47,7 @@ function fixture() {
 }
 
 it('связывает HTML, PDF с печатью и текст текущей политики с одной приватной редакцией', () => {
-  const { dist, target, html, build } = fixture();
+  const { dist, target, html, privacy, build } = fixture();
   build();
   expect(existsSync(join(target, 'manifest.json'))).toBe(true);
   expect(readFileSync(join(target, 'offer.pdf'), 'utf8')).toBe(pdf);
@@ -61,7 +61,9 @@ it('связывает HTML, PDF с печатью и текст текущей 
   expect(manifest).toBe(JSON.stringify({ mailEnabled: false, offerText, consentText, offerLabel: 'Публичная оферта',
     privacyLabel: 'Политика конфиденциальности', offerUrl, privacyUrl, offerSha256: sha(pdf), privacySha256: sha(text) }));
   expect(readFileSync(html, 'utf8')).toContain(`data-terms-revision="${sha(manifest)}"`);
-  for (const file of ['manifest.json', 'offer.pdf', 'privacy.txt']) expect(existsSync(join(dist, file))).toBe(false);
+  expect(readFileSync(join(target, 'pages.sha256'), 'utf8'))
+    .toBe(sha(sha(readFileSync(html, 'utf8')) + sha(readFileSync(privacy, 'utf8'))));
+  for (const file of ['manifest.json', 'offer.pdf', 'privacy.txt', 'pages.sha256']) expect(existsSync(join(dist, file))).toBe(false);
 });
 
 it('в редакции с почтой использует подписанный PDF из опубликованного снимка и исключает снятую редакцию', () => {

@@ -862,17 +862,27 @@ function readPaymentTerms(source, releaseDir) {
   const manifest = bytes(join(source, 'manifest.json'));
   const offer = bytes(join(source, 'offer.pdf'));
   const privacy = bytes(join(source, 'privacy.txt'));
+  const pages = bytes(join(source, 'pages.sha256'));
   const sha = data => createHash('sha256').update(data).digest('hex');
   const metadata = JSON.parse(manifest.toString());
-  const html = bytes(join(releaseDir, 'oplata', 'index.html')).toString();
+  const paymentPage = bytes(join(releaseDir, 'oplata', 'index.html'));
+  const policyPage = bytes(join(releaseDir, 'politika-konfidencialnosti', 'index.html'));
+  const html = paymentPage.toString();
   const revisions = [...html.matchAll(/\bdata-terms-revision="([^"]*)"/g)];
   if (revisions.length !== 1 || revisions[0][1] !== sha(manifest) ||
+      !pages.equals(Buffer.from(sha(sha(paymentPage) + sha(policyPage)))) ||
+      manifest.length > 65536 || !manifest.equals(Buffer.from(JSON.stringify(metadata))) ||
+      typeof metadata?.mailEnabled !== 'boolean' || metadata.privacyUrl !== '/politika-konfidencialnosti' ||
+      ![metadata.offerText, metadata.consentText, metadata.offerLabel, metadata.privacyLabel, metadata.offerUrl]
+        .every(value => typeof value === 'string' && value.trim()) ||
+      !offer.subarray(0, 5).equals(Buffer.from('%PDF-')) || !privacy.toString().trim() ||
+      offer.length + privacy.length > 7500000 ||
       metadata.offerSha256 !== sha(offer) || metadata.privacySha256 !== sha(privacy) ||
       !/^\/documents\/(?:site\/[a-f0-9]{64}|publichnaya-oferta-s-pechatyu)\.pdf$/.test(metadata.offerUrl) ||
       !offer.equals(bytes(join(releaseDir, metadata.offerUrl)))) {
     throw new Error('private payment terms do not match the candidate release');
   }
-  return { manifest, offer, privacy };
+  return { manifest, offer, privacy, pages };
 }
 
 // The public release and this private sibling are selected by the same current pointer.
@@ -887,9 +897,9 @@ export function stagePaymentTerms(web, webRoot, releaseId, releaseDir, managed) 
   if (!base.isDirectory() || base.uid !== process.geteuid() || (base.mode & 0o7777) !== (managed ? 0o700 : 0o2750)) {
     throw new Error('private payment directory is not provisioned');
   }
-  const { manifest, offer, privacy } = readPaymentTerms(source, releaseDir);
+  const { manifest, offer, privacy, pages } = readPaymentTerms(source, releaseDir);
   mkdirSync(target, { mode: 0o700 });
-  for (const [name, data] of [['offer.pdf', offer], ['privacy.txt', privacy], ['manifest.json', manifest]]) {
+  for (const [name, data] of [['offer.pdf', offer], ['privacy.txt', privacy], ['pages.sha256', pages], ['manifest.json', manifest]]) {
     const file = join(target, name);
     writeFileSync(file, data, { mode: 0o600, flag: 'wx', flush: true });
     if (!managed) {

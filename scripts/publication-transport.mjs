@@ -70,7 +70,7 @@ function paymentTerms(root, paths) {
   const page = 'oplata/index.html';
   if (!paths.includes(page) || !readFileSync(join(root, page)).includes('data-terms-revision=')) return [];
   const folder = join(dirname(root), '.payment-terms', basename(root));
-  return [['manifest.json', 65536], ['offer.pdf', 7500000], ['privacy.txt', 7500000]].map(([name, limit]) => {
+  return [['manifest.json', 65536], ['offer.pdf', 7500000], ['privacy.txt', 7500000], ['pages.sha256', 64]].map(([name, limit]) => {
     const localPath = join(folder, name);
     const info = lstatSync(localPath, { throwIfNoEntry: false });
     if (!info?.isFile() || info.nlink !== 1 || realpathSync(localPath) !== localPath || !info.size || info.size > limit) {

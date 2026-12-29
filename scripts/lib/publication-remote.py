@@ -278,7 +278,7 @@ def tree_digest(root):
     return digest.hexdigest()
 
 
-PAYMENT_FILES = {"manifest.json": 65536, "offer.pdf": 7500000, "privacy.txt": 7500000}
+PAYMENT_FILES = {"manifest.json": 65536, "offer.pdf": 7500000, "privacy.txt": 7500000, "pages.sha256": 64}
 
 
 def read_payment_file(path, limit, owner=None):
@@ -302,8 +302,10 @@ def retain_payment_terms(private, tree, release_id, files=None):
         page = os.path.join(tree, "oplata", "index.html")
         html = read_payment_file(page, 20 * 1024 * 1024) if os.path.lexists(page) else b""
         marker = b'data-terms-revision='
+        folder = os.path.join(private, valid_id(release_id))
         if marker not in html:
-            require(not files, "unexpected payment terms upload")
+            require(not files and not os.path.lexists(folder)
+                    and not re.search(rb'data-payment-role="(?:prod|stand)"', html), "missing payment terms marker")
             return None
         match = re.search(rb'data-terms-revision="([0-9a-f]{64})"', html)
         require(match and html.count(marker) == 1, "invalid payment terms revision")
@@ -312,7 +314,6 @@ def retain_payment_terms(private, tree, release_id, files=None):
         require(os.path.realpath(private) == private and stat.S_ISDIR(parent.st_mode)
                 and parent.st_uid == os.geteuid() and not parent.st_mode & 0o027,
                 "unsafe payment terms root")
-        folder = os.path.join(private, valid_id(release_id))
         existing = os.path.lexists(folder)
         if existing:
             info = os.lstat(folder)
@@ -327,11 +328,21 @@ def retain_payment_terms(private, tree, release_id, files=None):
                 and all(0 < len(files[name]) <= limit for name, limit in PAYMENT_FILES.items()),
                 "missing or invalid payment terms upload")
         manifest = json.loads(files["manifest.json"], object_pairs_hook=unique_json_object)
-        require(isinstance(manifest, dict) and hashlib.sha256(files["manifest.json"]).hexdigest() == revision
+        fields = ("offerText", "consentText", "offerLabel", "privacyLabel", "offerUrl", "privacyUrl")
+        require(isinstance(manifest, dict) and isinstance(manifest.get("mailEnabled"), bool)
+                and all(isinstance(manifest.get(key), str) and manifest[key].strip() for key in fields)
+                and manifest["privacyUrl"] == "/politika-konfidencialnosti"
+                and json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode() == files["manifest.json"]
+                and len(files["offer.pdf"]) + len(files["privacy.txt"]) <= 7500000
+                and hashlib.sha256(files["manifest.json"]).hexdigest() == revision
                 and hashlib.sha256(files["offer.pdf"]).hexdigest() == manifest.get("offerSha256")
                 and hashlib.sha256(files["privacy.txt"]).hexdigest() == manifest.get("privacySha256")
                 and files["offer.pdf"].startswith(b"%PDF-") and files["privacy.txt"].strip(),
                 "payment terms digest or content mismatch")
+        policy = read_payment_file(os.path.join(tree, "politika-konfidencialnosti", "index.html"), 20 * 1024 * 1024)
+        hashes = hashlib.sha256(html).hexdigest() + hashlib.sha256(policy).hexdigest()
+        require(hashlib.sha256(hashes.encode()).hexdigest().encode() == files["pages.sha256"],
+                "payment terms HTML mismatch")
         url = manifest.get("offerUrl")
         require(isinstance(url, str) and re.fullmatch(
                 r"/documents/(?:site/[a-f0-9]{64}|publichnaya-oferta-s-pechatyu)\.pdf", url)
