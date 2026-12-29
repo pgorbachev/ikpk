@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { reconcileLogs } from '../../payments/src/consent-logs';
 import { removeExpired } from '../../payments/src/mail-expiry';
 import { classify, type Smtp } from '../../payments/src/smtp';
 import { MailSettings } from '../../payments/src/mail-settings';
-import { readTerms } from '../../payments/src/terms';
+import { readTerms, hash } from '../../payments/src/terms';
 import { MailQueue } from '../../payments/src/mail-queue';
 import type { PaymentRecord } from '../../payments/src/app';
 import { readFileSync, readdirSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
@@ -139,7 +141,26 @@ it('отвечает только по текущему комплекту по�
   const revision = writeTestTerms(join(root, '.payment-terms', 'r1'));
   const page = join(release, 'oplata', 'index.html');
   writeFileSync(page, '<form data-terms-revision="' + revision + '">');
+  const policy = join(release, 'politika-konfidencialnosti');
+  mkdirSync(policy);
+  writeFileSync(join(policy, 'index.html'), 'policy');
+  const pages = hash(hash(readFileSync(page)) + hash('policy'));
+  writeFileSync(join(root, '.payment-terms', 'r1', 'pages.sha256'), pages);
   service = await startPaymentService({ env: prodEnv({ PAYMENTS_WEB_ROOT: root, PAYMENTS_TERMS_DIR: '' }) });
+  const fd = openSync(join(root, '.payment-terms'), 'r');
+  try {
+    expect(
+      spawnSync('python3', ['-c', 'import fcntl; fcntl.flock(3,fcntl.LOCK_EX)'], {
+        stdio: ['ignore', 'ignore', 'pipe', fd],
+      }).status,
+    ).toBe(0);
+    expect((await postPayments(service.url, validPayload())).status).toBe(503);
+  } finally {
+    closeSync(fd);
+  }
+  writeFileSync(join(policy, 'index.html'), 'other');
+  expect((await postPayments(service.url, validPayload())).status).toBe(503);
+  writeFileSync(join(policy, 'index.html'), 'policy');
   expect((await postPayments(service.url, validPayload())).status).toBe(201);
   writeFileSync(page, '<form data-terms-revision="old">');
   expect((await postPayments(service.url, validPayload({ amount: 2 }))).status).toBe(503);
@@ -308,6 +329,68 @@ it('смена получателя ждёт начатую передачу и 
 });
 
 it('не повторяет передачу после разрыва сокета с неясным исходом', () => {
+  expect(classify({ code: 'ECONNECTION', command: 'CONN' })).toBe('unknown');
   expect(classify({ code: 'ESOCKET', command: 'CONN' })).toBe('unknown');
   expect(classify({ command: 'DATA', responseCode: 451 })).toBe('temporary');
+});
+
+it('сохраняет строки дня после восстановления старой копии и добавляет новые с сигналом о расхождении', async () => {
+  const root = join(service.dataDir, 'consent-logs');
+  await postPayments(service.url, validPayload());
+  service.writeRecords([]);
+  await postPayments(service.url, validPayload({ amount: 2 }));
+  const lines = readFileSync(join(root, 'offer_accepted', '2026-12-28.jsonl'), 'utf8')
+    .trim()
+    .split('\n');
+  expect(lines).toHaveLength(2);
+  expect(readdirSync(service.dataDir)).toContain('2026-12-28.incomplete');
+});
+
+it('после подмены адреса в CMS требуется ручная сверка и новая версия даже после рестарта', async () => {
+  await configure();
+  const env = prodEnv({
+    PAYMENTS_MAIL_TOKEN: token,
+    CMS_MAIL_TOKEN: 'other'.repeat(10),
+    CMS_MAIL_URL: 'https://cms.invalid',
+  });
+  const control = () => new MailSettings(env, service.dataDir, () => time, smtp);
+  const poll = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(
+      Response.json({ connection, recipient: { ...recipient, address: 'other@example.invalid' } }),
+    );
+  try {
+    await control().poll();
+    const restarted = control();
+    poll.mockResolvedValueOnce(Response.json({ connection, recipient }));
+    await restarted.poll();
+    expect(restarted.recipient).toBeUndefined();
+    expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 2 } })).toBe('applied');
+    expect(restarted.recipient?.version).toBe(2);
+  } finally {
+    poll.mockRestore();
+  }
+});
+
+it('при исчезновении задания и результата сообщает о пропуске и не создаёт письмо заново', async () => {
+  await configure();
+  await postPayments(service.url, data());
+  await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
+  rmSync(join(service.dataDir, 'confirmation-queue'), { recursive: true });
+  const settings = new MailSettings(prodEnv({ PAYMENTS_MAIL_TOKEN: token }), service.dataDir, () => time, smtp);
+  const queue = new MailQueue(
+    service.dataDir,
+    settings,
+    () => time,
+    () => service.readRecords() as PaymentRecord[],
+  );
+  const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    queue.start();
+    expect(log).toHaveBeenCalledWith('payment_mail_missing\n');
+    expect(smtp).toHaveBeenCalledTimes(2);
+  } finally {
+    queue.stop();
+    log.mockRestore();
+  }
 });

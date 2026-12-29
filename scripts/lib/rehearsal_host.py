@@ -3769,7 +3769,8 @@ def _switch_static_pointer(config: dict[str, Any], pointer: Path, target: Path,
     user = pwd.getpwnam(config["cmsUser"])
     private = allowed_root.parent / ".payment-terms"
     _retain_payment_terms(target, private / target.name, private, target.name)
-    _switch_pointer(pointer, target, allowed_root, owner=(user.pw_uid, user.pw_gid))
+    with _publication_remote().payment_switch(private):
+        _switch_pointer(pointer, target, allowed_root, owner=(user.pw_uid, user.pw_gid))
 
 
 def _copy_atomic(source: Path, destination: Path) -> None:

@@ -4,6 +4,7 @@ Stdin: a JSON header line, followed (for stage) by exact-length raw file bodies.
 Stdout: JSON replies only. No retained release code is imported or executed.
 """
 import base64
+from contextlib import contextmanager
 import fcntl
 import fnmatch
 import hashlib
@@ -355,6 +356,20 @@ def retain_payment_terms(private, tree, release_id, files=None):
         return revision
     except (OSError, ValueError) as error:
         raise Refusal("missing or unreadable payment terms") from error
+
+
+@contextmanager
+def payment_switch(private):
+    """Wait for POST admissions using the old release before replacing current."""
+    if not os.path.lexists(private):
+        yield
+        return
+    descriptor = os.open(private, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 class PublicationSession:
@@ -1516,7 +1531,8 @@ class PublicationSession:
         try:
             target = "releases/" + self.prepared["releaseId"]
             os.symlink(target, temporary)
-            os.replace(temporary, self.current)
+            with payment_switch(self.private_terms):
+                os.replace(temporary, self.current)
             self.active_operation = self.prepared
             sync_dir(self.root)
             if intent is not None:

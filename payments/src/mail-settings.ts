@@ -9,6 +9,7 @@ type Stamp = {
   connection?: { version: number; id: string; tag: string };
   recipient?: Recipient;
   paused?: boolean;
+  recipientConflict?: boolean;
   lastTest?: { at: number; id: string };
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -114,7 +115,7 @@ export class MailSettings {
     }
   }
   get status() {
-    if (this.broken) return 'error';
+    if (this.broken || this.state.recipientConflict) return 'error';
     if (this.now() >= this.until) this.connection = undefined;
     if (this.state.paused) return 'paused';
     if (!this.state.recipient || !this.state.connection) return 'unconfigured';
@@ -172,6 +173,7 @@ export class MailSettings {
         } else {
           this.until = 0;
           this.connection = undefined;
+          if (!this.state.paused) this.save({ paused: true });
           alertOperator('connection_mismatch');
         }
       }
@@ -184,6 +186,7 @@ export class MailSettings {
           this.recipientUntil = this.now() + 60000;
         else {
           this.recipientUntil = 0;
+          if (!this.state.recipientConflict) this.save({ recipientConflict: true });
           alertOperator('recipient_mismatch');
         }
       }
@@ -285,7 +288,7 @@ export class MailSettings {
       const prev = this.state.recipient;
       if (prev?.version === r.version && prev.address === r.address) return 'applied';
       if ((!prev && r.address !== 'info@ikpk.su') || r.version !== (prev?.version ?? 0) + 1) return 'blocked';
-      this.save({ recipient: r });
+      this.save({ recipient: r, recipientConflict: false });
       this.recipientUntil = this.now() + 60000;
       return 'applied';
     }

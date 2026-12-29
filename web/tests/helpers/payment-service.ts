@@ -160,7 +160,7 @@ type AppModule = {
     env: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
     now?: () => Date;
-    smtp?: (connection: unknown, message?: unknown) => Promise<string>;
+    smtp?: import('../../../payments/src/smtp').Smtp;
     syncDirectory?: (fd: number) => void;
   }) => {
     start: () => Promise<{ port: number; url: string }>;
@@ -193,7 +193,7 @@ export async function startPaymentService(opts: {
   seedCanary?: unknown;
   skipCanarySeed?: boolean;
   emptyFingerprints?: boolean;
-  smtp?: (connection: unknown, message?: unknown) => Promise<string>;
+  smtp?: import('../../../payments/src/smtp').Smtp;
   syncDirectory?: (fd: number) => void;
 }): Promise<StartedService> {
   assertPaymentServiceExists();

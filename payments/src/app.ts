@@ -2,11 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
-import { evidence, moscowTime, activeTerms, type Terms } from './terms.js';
+import { evidence, moscowTime, lockTerms, activeTerms, type Terms } from './terms.js';
 import { MailSettings } from './mail-settings.js';
 import { MailQueue } from './mail-queue.js';
 import type { Smtp } from './smtp.js';
-import { reconcileLogs } from './consent-logs.js';
+import { markLogDay, reconcileLogs } from './consent-logs.js';
 import { writePrivateAtomic } from './atomic-file.js';
 
 const UUID_V4 =
@@ -35,6 +35,7 @@ export type PaymentRecord = {
   confirmationId?: string;
   offerRevision?: string;
   consentRevision?: string;
+  mailExpected?: true;
   confirmedAt?: string | null;
   verificationAt?: string | null;
   verificationReason?: string | null;
@@ -142,6 +143,7 @@ function parsePaymentRecord(raw: unknown, index: number): PaymentRecord {
     record.confirmationId = o.confirmationId;
     record.offerRevision = o.offerRevision;
     record.consentRevision = o.consentRevision;
+    if (o.mailExpected === true) record.mailExpected = true;
   }
   if (o.confirmedAt !== undefined) {
     if (
@@ -408,7 +410,7 @@ function validatePayload(raw: unknown): { ok: true; body: PaymentBody } | { ok: 
 
   if (errors.length) {
     const status = errors.some((e) => e.field === 'amount') ? 422 : 400;
-    return { ok: false, status: errors.some((e) => e.field === 'amount') ? 422 : status, errors };
+    return { ok: false, status, errors };
   }
 
   return {
@@ -688,14 +690,25 @@ export function createPaymentService(opts: ServiceOpts) {
       return { status: 400, body: { status: 'rejected', errors: [{ field: '_body', message: 'invalid json' }] } };
     }
     let terms: Terms;
+    let unlock;
     try {
+      unlock = lockTerms(env);
       terms = activeTerms(env, dataDir);
     } catch {
+      unlock?.();
       return {
         status: 503,
         body: { status: 'rejected', errors: [{ field: 'termsRevision', message: 'terms_unavailable' }] },
       };
     }
+    try {
+      // Admission is synchronous up to the first operator request. Release
+      // before waiting for that request, including every early rejection.
+      return processPost(parsed, raw, terms);
+    } finally { unlock?.(); }
+  }
+
+  async function processPost(parsed:unknown, raw:string, terms:Terms):Promise<{status:number;body:unknown}> {
     const input = (parsed ?? {}) as Record<string, unknown>;
     const errors: FieldError[] = [];
     for (const field of ['offer', 'consent']) {
@@ -759,17 +772,7 @@ export function createPaymentService(opts: ServiceOpts) {
       });
       if (confirmed) {
         const token = body.duplicateConfirmationToken;
-        if (!token) {
-          return {
-            status: 409,
-            body: {
-              status: 'duplicate_confirmation_required',
-              confirmationToken: issueToken(body.requestId, currentFp, terms.revision),
-            },
-          };
-        }
-        const taken = takeToken(token, body.requestId, currentFp, terms.revision);
-        if (taken !== 'ok') {
+        if (!token || takeToken(token, body.requestId, currentFp, terms.revision) !== 'ok') {
           return {
             status: 409,
             body: {
@@ -792,6 +795,7 @@ export function createPaymentService(opts: ServiceOpts) {
       const createdAt = nowFn().toISOString();
       const draft: PaymentRecord = {
         ...evidence(terms.manifest),
+        ...(terms.manifest.mailEnabled && mailSettings.recipient ? { mailExpected: true as const } : {}),
         requestId: body.requestId,
         yookassaPaymentId: null,
         status: 'unknown',
@@ -800,8 +804,10 @@ export function createPaymentService(opts: ServiceOpts) {
         createdAt,
       };
       records = [...records, draft];
+      const day = moscowTime(createdAt).slice(0, 10);
+      markLogDay(dataDir, day);
       saveRecords(records);
-      reconcileLogs(logRoot, records, t, moscowTime(createdAt).slice(0, 10));
+      reconcileLogs(logRoot, records, t, day, dataDir);
       const { firstName, lastName, seminar, amount, startDate, email } = body;
       mailQueue.enqueue(draft, terms, {
         firstName,
@@ -1182,7 +1188,7 @@ export function createPaymentService(opts: ServiceOpts) {
     if (!addr || typeof addr === 'string') fail('failed to bind payment service');
     if (env.PAYMENT_MODE !== 'demo') {
       const recover = () => {
-        try { reconcileLogs(logRoot, loadRecords(), nowFn().getTime()); }
+        try { reconcileLogs(logRoot, loadRecords(), nowFn().getTime(), undefined, dataDir); }
         catch { process.stderr.write('consent_logs_incomplete\n'); }
       };
       recover();

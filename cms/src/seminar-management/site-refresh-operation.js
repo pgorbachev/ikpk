@@ -759,7 +759,8 @@ export function switchCurrent(webRoot, releaseId, expectedPrevious = undefined) 
       || !targetInfo.isDirectory() || targetInfo.isSymbolicLink()) throw new Error('release-not-directory');
   // The unmanaged restore path does not rebuild or restage the candidate.
   const paymentPage = join(target, 'oplata', 'index.html');
-  if (existsSync(paymentPage) && /data-payment-role="(?:prod|stand)"/.test(readFileSync(paymentPage, 'utf8'))) {
+  if (existsSync(join(webRoot, '.payment-terms', releaseId)) ||
+      (existsSync(paymentPage) && /data-payment-role="(?:prod|stand)"|data-terms-revision=/.test(readFileSync(paymentPage, 'utf8')))) {
     readPaymentTerms(join(webRoot, '.payment-terms', releaseId), target);
   }
   const link = join(webRoot, 'current');
@@ -801,7 +802,14 @@ export function switchCurrent(webRoot, releaseId, expectedPrevious = undefined) 
   if (expectedPrevious !== undefined && readlinkSync(link) !== expectedPrevious) {
     throw new Error('current release changed before switch');
   }
-  renameSync(temp, link);
+  const privateRoot = join(webRoot, '.payment-terms');
+  const fd = existsSync(privateRoot) ? openSync(privateRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW) : undefined;
+  try {
+    if (fd !== undefined) acquirePublicationLock(fd, { wait: true });
+    renameSync(temp, link);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
   return { previous };
 }
 

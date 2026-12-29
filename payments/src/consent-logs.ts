@@ -35,6 +35,7 @@ function publish(root: string, day: string, records: PaymentRecord[]) {
   const parent = join(root, '.days', day);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const pointer = join(parent, 'current');
+  let gap = false;
   const files = events.map((event, index) => {
     const dir = join(root, event);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -52,11 +53,22 @@ function publish(root: string, day: string, records: PaymentRecord[]) {
         }),
       ),
     );
-    if (previous.split('\n').some((line) => line && !lines.has(line))) throw Error('journal gap');
-    const text = [...lines].join('\n') + '\n';
+    const history = new Set(previous.split('\n').filter(Boolean));
+    for (const line of history) {
+      if (lines.has(line)) continue;
+      const row = JSON.parse(line);
+      if (
+        row.event !== event ||
+        !/^IK-[a-f0-9]{32}$/.test(row.confirmation_id) ||
+        records.some((r) => r.confirmationId === row.confirmation_id)
+      )
+        throw Error('journal conflict');
+      gap = true;
+    }
+    const text = [...new Set([...history, ...lines])].join('\n') + '\n';
     return { event, text, changed: previous !== text };
   });
-  if (!files.some((f) => f.changed)) return;
+  if (!files.some((f) => f.changed)) return gap;
   const old = existsSync(pointer) ? readlinkSync(pointer) : '';
   const next = mkdtempSync(join(parent, 'set-'));
   for (const { event, text } of files) writePrivateAtomic(join(next, event), text);
@@ -69,23 +81,45 @@ function publish(root: string, day: string, records: PaymentRecord[]) {
     closeSync(fd);
   }
   if (/^set-[a-zA-Z0-9]+$/.test(old)) rmSync(join(parent, old), { recursive: true });
+  return gap;
 }
 
-export function reconcileLogs(root: string, records: PaymentRecord[], now: number, onlyDay?: string) {
+// Store the intent beside payments.json so that a failed journal volume
+// cannot hide an interruption between acceptance and publishing all three files.
+export function markLogDay(dir: string, day: string) {
+  try {
+    writePrivateAtomic(join(dir, day + '.incomplete'), day);
+  } catch {
+    process.stderr.write('consent_logs_incomplete\n');
+  }
+}
+
+export function reconcileLogs(
+  root: string,
+  records: PaymentRecord[],
+  now: number,
+  onlyDay?: string,
+  stateDir = root,
+) {
   const days = new Map<string, PaymentRecord[]>();
   for (const r of records) {
     if (!r.confirmationId) continue;
     const day = moscowTime(r.createdAt).slice(0, 10);
     if (onlyDay && day !== onlyDay) continue;
-    if (!onlyDay && now - Date.parse(day + 'T00:00:00+03:00') > 14 * 86400000) continue;
+    if (
+      !onlyDay &&
+      now - Date.parse(day + 'T00:00:00+03:00') > 14 * 86400000 &&
+      !existsSync(join(stateDir, day + '.incomplete'))
+    )
+      continue;
     if (!days.has(day)) days.set(day, []);
     days.get(day)!.push(r);
   }
   for (const [day, group] of days) {
-    const marker = join(root, day + '.incomplete');
+    const marker = join(stateDir, day + '.incomplete');
     try {
       mkdirSync(root, { recursive: true, mode: 0o700 });
-      publish(root, day, group);
+      if (publish(root, day, group)) throw Error('journal gap');
       if (existsSync(marker)) unlinkSync(marker);
     } catch {
       try {

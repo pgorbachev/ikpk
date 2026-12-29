@@ -43,7 +43,7 @@ export function classify(error: unknown): Outcome {
   if (e?.responseCode && e.responseCode >= 500) return 'error';
   // Nodemailer also tags mid-transfer socket errors as CONN. Only retry
   // explicit transient replies or failures known to precede transmission.
-  if ((e?.responseCode && e.responseCode >= 400) || e?.code === 'ECONNECTION' || e?.code === 'EDNS') return 'temporary';
+  if ((e?.responseCode && e.responseCode >= 400) || e?.code === 'EDNS') return 'temporary';
   // A socket failure after DATA might mean the server already accepted the message.
   return 'unknown';
 }

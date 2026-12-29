@@ -108,6 +108,23 @@ export class MailQueue {
   }
   start() {
     this.closed = false;
+    try {
+      // Only a missing outcome is reported. A payment contains no mail fields
+      // and can never be used to reconstruct or resubmit a lost job.
+      const files = new Set(existsSync(this.root) ? readdirSync(this.root) : []);
+      for (const r of this.records()) {
+        if (
+          r.mailExpected &&
+          Date.parse(r.createdAt) + 14 * DAY > this.now() &&
+          !files.has(r.confirmationId + '.job') &&
+          !files.has(r.confirmationId + '.result')
+        ) {
+          alertOperator('missing');
+        }
+      }
+    } catch {
+      alertOperator('queue_failed');
+    }
     void this.settings.poll().then(() => this.run());
     void this.run();
     this.timer = setInterval(() => {
@@ -183,11 +200,7 @@ export class MailQueue {
     if (this.running || this.closed || !existsSync(this.root)) return;
     this.running = true;
     try {
-      const current = new Map(
-        this.records()
-          .filter((r) => r.confirmationId)
-          .map((r) => [r.confirmationId, r]),
-      );
+      let current: Map<string | undefined, PaymentRecord> | undefined;
       for (const file of readdirSync(this.root)) {
         if (this.closed) return;
         const path = join(this.root, file);
@@ -204,6 +217,7 @@ export class MailQueue {
           const job: Job = JSON.parse(readFileSync(path, 'utf8'));
           if (job.id + '.job' !== file || !/^[a-f0-9]{64}$/.test(job.revision)) throw Error('invalid job');
           const done = (reason: string) => this.finish(path, job, reason);
+          current ??= new Map(this.records().map((r) => [r.confirmationId, r]));
           const record = current.get(job.id);
           if (job.started) {
             done('unknown');

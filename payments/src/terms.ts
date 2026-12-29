@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { openSync, closeSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 export function hash(bytes: string | Buffer) {
@@ -50,6 +51,28 @@ export function readTerms(directory: string): Terms {
   return { manifest: m, revision: hash(raw), offer, privacy };
 }
 
+// flock on the directory is shared by the CMS, SSH and paired publishers.
+// The inherited descriptor stays open in Node until admission has finished.
+export function lockTerms(env: NodeJS.ProcessEnv) {
+  if (!env.PAYMENTS_WEB_ROOT || env.PAYMENTS_TERMS_DIR) return;
+  const fd = openSync(
+    join(env.PAYMENTS_WEB_ROOT, '.payment-terms'),
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  );
+  try {
+    const lock = spawnSync(
+      'python3',
+      ['-I', '-S', '-c', 'import fcntl; fcntl.flock(3,fcntl.LOCK_SH|fcntl.LOCK_NB)'],
+      { timeout: 1500, stdio: ['ignore', 'ignore', 'ignore', fd] },
+    );
+    if (lock.status !== 0) throw Error('publication busy');
+    return () => closeSync(fd);
+  } catch (e) {
+    closeSync(fd);
+    throw e;
+  }
+}
+
 export function activeTerms(env: NodeJS.ProcessEnv, dataDir: string) {
   if (env.PAYMENTS_TERMS_DIR) return readTerms(env.PAYMENTS_TERMS_DIR);
   if (!env.PAYMENTS_WEB_ROOT) return readTerms(join(dataDir, 'terms'));
@@ -61,6 +84,9 @@ export function activeTerms(env: NodeJS.ProcessEnv, dataDir: string) {
   if (realpathSync(folder) !== folder) throw Error('unexpected terms');
   const terms = readTerms(folder);
   const page = readFileSync(join(release, 'oplata', 'index.html'), 'utf8');
+  const privacy = readFileSync(join(release, 'politika-konfidencialnosti', 'index.html'));
+  if (hash(hash(page) + hash(privacy)) !== readFileSync(join(folder, 'pages.sha256'), 'ascii'))
+    throw Error('pages differ');
   const markers = page.match(/data-terms-revision="[^"]*"/g);
   if (
     markers?.length !== 1 ||
