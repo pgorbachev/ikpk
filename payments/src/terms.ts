@@ -87,8 +87,12 @@ export function activeTerms(env: NodeJS.ProcessEnv, dataDir: string) {
   if (!/^\/documents\/(?:site\/[a-f0-9]{64}|publichnaya-oferta-s-pechatyu)\.pdf$/.test(url))
     throw Error('unexpected offer path');
   const publicOffer = join(release, url);
-  if (realpathSync(publicOffer) !== publicOffer || statSync(publicOffer).size !== terms.offer.length ||
-      !readFileSync(publicOffer).equals(terms.offer)) throw Error('offer differs');
+  if (
+    realpathSync(publicOffer) !== publicOffer ||
+    statSync(publicOffer).size !== terms.offer.length ||
+    !readFileSync(publicOffer).equals(terms.offer)
+  )
+    throw Error('offer differs');
   const page = readFileSync(join(release, 'oplata', 'index.html'), 'utf8');
   const privacy = readFileSync(join(release, 'politika-konfidencialnosti', 'index.html'));
   if (hash(hash(page) + hash(privacy)) !== readFileSync(join(folder, 'pages.sha256'), 'ascii'))

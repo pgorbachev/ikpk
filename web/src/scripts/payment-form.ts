@@ -137,7 +137,7 @@ function boot(formEl: HTMLFormElement) {
     }
   }
 
-  window.addEventListener('pageshow', resetChoices);
+  window.addEventListener('pageshow', () => { resetChoices(); readHolds(true); });
   enhanceEntry();
   void restoreOnLoad().finally(() => setEntryReady(true));
 
@@ -272,19 +272,18 @@ function boot(formEl: HTMLFormElement) {
     }
   }
 
-  function readHolds(): Hold[] {
+  function readHolds(pruneOrphans = false): Hold[] {
     try {
       const raw = JSON.parse(localStorage.getItem(HOLD_KEY) ?? '[]') as Hold[];
       const now = Date.now();
       const live = raw.filter((h) => now - h.createdAt <= TTL_MS);
-      if (live.length !== raw.length && live.length <= MAX_HOLDS) {
+      if (pruneOrphans || live.length !== raw.length) {
         const fields = readFields();
-        for (const hold of raw) {
-          if (!live.some(h => h.requestId === hold.requestId)) delete fields[hold.requestId];
-        }
-        try { writeFields(fields); } catch { /* sessionStorage may be disabled */ }
-        writeHolds(live);
+        const expired = Object.keys(fields).filter(id => !live.some(h => h.requestId === id));
+        for (const id of expired) delete fields[id];
+        try { if (expired.length) writeFields(fields); } catch { /* sessionStorage may be disabled */ }
       }
+      if (live.length !== raw.length && live.length <= MAX_HOLDS) writeHolds(live);
       return live;
     } catch {
       return [];

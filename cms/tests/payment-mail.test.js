@@ -268,6 +268,18 @@ test('После отката к прежнему адресу оператор 
   assert.equal((await request('recipient',same)).status,409);
   assert.equal((await request('recipient',{...same,recover:true})).result,'applied');
   assert.equal(calls.at(-1).recipient.version,3);
+  assert.equal(calls.at(-1).recover,true);
   assert.equal((await request()).recipient.version,3);
   assert.equal((await request('recipient',{...same,version:3,recover:true})).status,409);
+});
+
+test('После отката настроек SMTP новая версия выше подтверждённой в payments', async t => {
+  const { request, auth, calls } = setup(t);
+  const draft = await request('check', check);
+  await request('apply', { draftId: draft.draftId, version: 0 });
+  await request('config', undefined, 3, { ...auth, 'x-mail-status': 'paused', 'x-connection-version': '3' });
+  assert.equal((await request('check', { ...check, version: 1, password: '' })).status, 400);
+  const current = await request('check', { ...check, version: 1, password: 'new-test-only' });
+  assert.equal(calls.at(-1).connection.version, 4);
+  assert.equal((await request('apply', { draftId: current.draftId, version: 1 })).result, 'applied');
 });

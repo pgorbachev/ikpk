@@ -79,6 +79,7 @@ export function registerPaymentMail(strapi) {
   const actions = new Map<number, { actionId: string; connectionId: string; recipientVersion: number; until: number }>();
   let lastPoll = 0;
   let serviceRecipientVersion = 0;
+  let serviceConnectionVersion = 0;
   let mailStatus = 'unconfigured';
   const open = () => openMailStore(strapi.dirs.static.public);
 
@@ -107,6 +108,7 @@ export function registerPaymentMail(strapi) {
         }
         const status = ctx.get('x-mail-status');
         lastPoll = Date.now();
+        serviceConnectionVersion = Number(ctx.get('x-connection-version') || '0');
         serviceRecipientVersion = Number(ctx.get('x-recipient-version') || '0');
         mailStatus = statusValues.has(status) ? status : 'error';
         ctx.body = { connection: state.connection, recipient: allowed(state.recipient?.address) ? state.recipient : null };
@@ -164,13 +166,17 @@ export function registerPaymentMail(strapi) {
           await store.change(async state => {
             const version = state.connection?.version ?? 0;
             const addressVersion = state.recipient?.version ?? 0;
+            const nextConnection = Math.max(version, serviceConnectionVersion) + 1;
             let result: Result;
             if (operation === 'check') {
               if (!checkedProfile(body)) return reject(ctx, 400);
               if (body.version !== version || state.applying) return reject(ctx, 409);
+              if (!Number.isSafeInteger(nextConnection) || (serviceConnectionVersion > version && !body.password)) {
+                return reject(ctx, 400);
+              }
               const password = body.password as string || state.connection?.password;
               if (!password) return reject(ctx, 400);
-              const connection = { ...PROFILE, password, id: randomUUID(), version: version + 1 };
+              const connection = { ...PROFILE, password, id: randomUUID(), version: nextConnection };
               drafts.delete(actor);
               result = await callPayments('check', { connection });
               if (result === 'checked') {
@@ -188,7 +194,7 @@ export function registerPaymentMail(strapi) {
               const retry = pending && pending.connection.id === body.draftId;
               if (pending && !retry) return reject(ctx, 409);
               if (!retry && (!draft || draft.until <= Date.now() || draft.connection.id !== body.draftId ||
-                  draft.connection.version !== version + 1)) return reject(ctx, 409);
+                  draft.connection.version !== nextConnection)) return reject(ctx, 409);
               const connection = retry ? pending.connection : draft.connection;
               drafts.delete(actor);
               state.applying = { connection, actor };
@@ -222,7 +228,7 @@ export function registerPaymentMail(strapi) {
               state.confirming = { recipient, actor };
               audit(state, actor, operation, 'pending', { recipientVersion: recipient.version, address });
               store.save(state);
-              result = await callPayments('recipient', { recipient });
+              result = await callPayments('recipient', { recipient, ...(conflict ? {recover:true} : {}) });
               if (result === 'applied') {
                 setRecipient(state);
                 if (conflict) mailStatus = 'expired';

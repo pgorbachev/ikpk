@@ -147,6 +147,9 @@ it('отвечает только по текущему комплекту по�
   const pages = hash(hash(readFileSync(page)) + hash('policy'));
   writeFileSync(join(root, '.payment-terms', 'r1', 'pages.sha256'), pages);
   service = await startPaymentService({ env: prodEnv({ PAYMENTS_WEB_ROOT: root, PAYMENTS_TERMS_DIR: '' }) });
+  const offer = join(release, 'documents/publichnaya-oferta-s-pechatyu.pdf');
+  mkdirSync(join(release, 'documents'));
+  writeFileSync(offer, readFileSync(join(root, '.payment-terms', 'r1', 'offer.pdf')));
   const fd = openSync(join(root, '.payment-terms'), 'r');
   try {
     expect(
@@ -161,8 +164,7 @@ it('отвечает только по текущему комплекту по�
   writeFileSync(join(policy, 'index.html'), 'other');
   expect((await postPayments(service.url, validPayload())).status).toBe(503);
   writeFileSync(join(policy, 'index.html'), 'policy');
-  const offer = join(release, 'documents/publichnaya-oferta-s-pechatyu.pdf');
-  mkdirSync(join(release, 'documents'));
+  rmSync(offer);
   expect((await postPayments(service.url, validPayload())).status).toBe(503);
   writeFileSync(offer, '%PDF-1.4 changed');
   expect((await postPayments(service.url, validPayload())).status).toBe(503);
@@ -371,8 +373,13 @@ it('после подмены адреса в CMS требуется ручна�
     poll.mockResolvedValueOnce(Response.json({ connection, recipient }));
     await restarted.poll();
     expect(restarted.recipient).toBeUndefined();
-    expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 2 } })).toBe('applied');
-    expect(restarted.recipient?.version).toBe(2);
+    expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 2 } })).toBe('blocked');
+    poll.mockResolvedValueOnce(Response.json({ connection, recipient: { ...recipient, version: 3 } }));
+    await restarted.poll();
+    expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 4 }, recover: true })).toBe(
+      'applied',
+    );
+    expect(restarted.recipient?.version).toBe(4);
   } finally {
     poll.mockRestore();
   }

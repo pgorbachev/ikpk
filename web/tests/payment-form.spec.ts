@@ -491,6 +491,12 @@ test.describe('3.10a-2 удержание переживает перезагр�
     await expect(page.locator(`[${PAYMENT_ENTRY_ATTR}]`).first()).toBeEnabled();
     expect(await holdsIn(page), 'просроченное удержание не снято').toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('ikpk-payment-fields') ?? '')).not.toContain('expired@example.invalid');
+    // Другая вкладка уже сняла общее удержание. В этой вкладке остался только снимок полей.
+    await page.evaluate(() => sessionStorage.setItem('ikpk-payment-fields', JSON.stringify({
+      '11111111-1111-4111-8111-111111111111': { email: 'expired@example.invalid' },
+    })));
+    await gotoOplata(page);
+    expect(await page.evaluate(() => sessionStorage.getItem('ikpk-payment-fields') ?? '')).not.toContain('expired@example.invalid');
   });
 });
 

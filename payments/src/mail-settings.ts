@@ -10,6 +10,8 @@ type Stamp = {
   recipient?: Recipient;
   paused?: boolean;
   recipientConflict?: boolean;
+  recipientFloor?: number;
+  connectionFloor?: number;
   lastTest?: { at: number; id: string };
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -154,6 +156,7 @@ export class MailSettings {
           Authorization: 'Bearer ' + token,
           'x-mail-status': this.status,
           'x-connection-id': stamp.connection?.id ?? '',
+          'x-connection-version': String(stamp.connection?.version ?? 0),
           'x-recipient-version': String(stamp.recipient?.version ?? 0),
           'x-recipient-address': stamp.recipient?.address ?? '',
         },
@@ -174,7 +177,9 @@ export class MailSettings {
         } else {
           this.until = 0;
           this.connection = undefined;
-          if (!this.state.paused) this.save({ paused: true });
+          const floor = Math.max(this.state.connectionFloor ?? 0, validConnection(c) ? c.version : 0);
+          if (!this.state.paused || floor !== this.state.connectionFloor)
+            this.save({ paused: true, connectionFloor: floor });
           alertOperator('connection_mismatch');
         }
       }
@@ -187,7 +192,9 @@ export class MailSettings {
           this.recipientUntil = this.now() + 60000;
         else {
           this.recipientUntil = 0;
-          if (!this.state.recipientConflict) this.save({ recipientConflict: true });
+          const floor = Math.max(this.state.recipientFloor ?? 0, this.validRecipient(r) ? r.version : 0);
+          if (!this.state.recipientConflict || floor !== this.state.recipientFloor)
+            this.save({ recipientConflict: true, recipientFloor: floor });
           alertOperator('recipient_mismatch');
         }
       }
@@ -285,18 +292,24 @@ export class MailSettings {
       );
       return ['accepted', 'unknown'].includes(result) ? result : 'error';
     }
-    if (op === 'recipient' && exact(body, ['recipient']) && this.validRecipient(r)) {
+    if (op === 'recipient' && exact(body, ['recipient', 'recover']) && this.validRecipient(r)) {
       const prev = this.state.recipient;
-      if (prev?.version === r.version && prev.address === r.address) return 'applied';
-      if ((!prev && r.address !== 'info@ikpk.su') || r.version !== (prev?.version ?? 0) + 1) return 'blocked';
-      this.save({ recipient: r, recipientConflict: false });
+      if (!this.state.recipientConflict && prev?.version === r.version && prev.address === r.address)
+        return 'applied';
+      if (this.state.recipientConflict ? body.recover !== true : body.recover !== undefined) return 'blocked';
+      const floor = Math.max(prev?.version ?? 0, this.state.recipientFloor ?? 0);
+      if ((!prev && !floor && r.address !== 'info@ikpk.su') || r.version !== floor + 1) return 'blocked';
+      this.save({ recipient: r, recipientConflict: false, recipientFloor: undefined });
       this.recipientUntil = this.now() + 60000;
       return 'applied';
     }
     if (!exact(body, ['connection']) || !validConnection(c)) return 'blocked';
     const tag = this.tag(c);
     if (op === 'apply' && this.state.connection?.tag === tag && !this.state.paused) return 'applied';
-    if (c.version !== (this.state.connection?.version ?? 0) + 1 || c.id === this.state.connection?.id)
+    if (
+      c.version !== Math.max(this.state.connection?.version ?? 0, this.state.connectionFloor ?? 0) + 1 ||
+      c.id === this.state.connection?.id
+    )
       return 'blocked';
     if (op === 'check') {
       if (!this.limit()) return 'limited';
@@ -312,7 +325,7 @@ export class MailSettings {
       }
     }
     if (op === 'apply' && this.draft?.tag === tag && this.now() < this.draft.until) {
-      this.save({ connection: { id: c.id, version: c.version, tag }, paused: false });
+      this.save({ connection: { id: c.id, version: c.version, tag }, paused: false, connectionFloor: undefined });
       this.connection = c;
       this.until = this.now() + 60000;
       this.draft = undefined;
