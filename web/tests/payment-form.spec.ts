@@ -577,6 +577,81 @@ test.describe('3.10a-2a удержание с момента отправки', 
   });
 });
 
+test('отчество доступно только с почтой и вместе с отметками не восстанавливается из сессии', async ({ page }) => {
+  const withMail = process.env.WEB_PAYMENT_CONFIRMATION_MAIL === '1';
+  const posts: Record<string, unknown>[] = [];
+  await mockApi(page, (req) => {
+    if (req.method === 'GET') return { status: 200, body: { status: 'pending' } };
+    posts.push(JSON.parse(req.postData ?? '{}'));
+    return { status: 503, body: { status: 'verification_required' } };
+  });
+  await openForm(page);
+  await fillValid(page);
+  const name = page.getByLabel('Отчество (при наличии)');
+  await expect(name).toHaveCount(withMail ? 1 : 0);
+  if (withMail) {
+    await name.fill('Иван\u0007ович');
+    await page.locator(`${FORM} [type="submit"]`).click();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute('aria-describedby', 'payment-err-patronymic');
+    expect(posts).toHaveLength(0);
+    await name.fill('Иванович');
+  }
+  await page.locator(`${FORM} [type="submit"]`).click();
+  await expect(page.locator(STATE('verification_required'))).toBeVisible();
+  expect(posts[0]?.patronymic).toBe(withMail ? 'Иванович' : undefined);
+  const session = await page.evaluate(() => JSON.stringify(sessionStorage));
+  expect(session).not.toMatch(/patronymic|Иванович|offer|consent/);
+  // Старая вкладка могла сохранить положительные значения. Эти поля не источник выбора.
+  await page.evaluate(() => {
+    const key = 'ikpk-payment-fields';
+    const values = JSON.parse(sessionStorage.getItem(key)!);
+    Object.assign(Object.values(values)[0] as object, { consent: true, offer: true });
+    sessionStorage.setItem(key, JSON.stringify(values));
+  });
+  await gotoOplata(page);
+  await page.locator(`[${PAYMENT_CONTINUE_ATTR}]`).click();
+  await expect(name).toHaveCount(0);
+  await expect(page.locator('#payment-offer')).not.toBeChecked();
+  await expect(page.locator('#payment-consent')).not.toBeChecked();
+});
+
+test('серверные ошибки обеих отметок привязаны к полям, фокус по порядку формы', async ({ page }) => {
+  const checks: string[] = [];
+  await mockApi(page, (req) => {
+    checks.push(req.method);
+    return req.method === 'GET'
+      ? { status: 404, body: { status: 'not_found' } }
+      : { status: 422, body: { status: 'rejected', errors: [{ field: 'consent' }, { field: 'offer' }] } };
+  });
+  await openForm(page);
+  await fillValid(page);
+  await page.locator(`${FORM} [type="submit"]`).click();
+  await expect(page.locator('#payment-offer')).toBeFocused();
+  await expect(page.locator('#payment-err-consent')).toBeVisible();
+  await expect(page.locator('#payment-err-offer')).toBeVisible();
+  await expect.poll(() => checks).toEqual(['POST', 'GET']);
+});
+
+test('повторный отказ при недоступном статусе сохраняет удержание и предупреждение', async ({ page }) => {
+  const id = randomUUID();
+  await seedHolds(page, [id]);
+  let queries = 0;
+  await mockApi(page, (req) => {
+    if (req.method === 'POST') return { status: 429, body: { status: 'rejected' } };
+    queries++;
+    return queries === 1 ? { status: 200, body: { status: 'pending' } } : { status: 503, body: {} };
+  });
+  await gotoOplata(page);
+  await page.locator(`[${PAYMENT_CONTINUE_ATTR}]`).click();
+  await fillValid(page);
+  await page.locator(`${FORM} [type="submit"]`).click();
+  await expect.poll(() => queries).toBe(2);
+  await expect(page.locator(`[${PAYMENT_HOLD_WARNING_ATTR}]`)).toBeVisible();
+  await expect(page.locator(`[${PAYMENT_CONTINUE_ATTR}]`)).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), HOLD_KEY)).toContain(id);
+});
+
 test('форма отправляет обе отметки и редакцию, при смене условий просит обновить страницу', async ({ page }) => {
   const posts: Record<string, unknown>[] = [];
   await mockApi(page, (req) => {
@@ -597,6 +672,32 @@ test('форма отправляет обе отметки и редакцию,
 });
 
 test.describe('3.10a-3c вопрос о повторной оплате', () => {
+  test('отмена повтора и закрытие окна сбрасывают токен', async ({ page }) => {
+    const posts: Record<string, unknown>[] = [];
+    await mockApi(page, req => {
+      posts.push(JSON.parse(req.postData ?? '{}'));
+      return { status: 409, body: { status: 'duplicate_confirmation_required', confirmationToken: 'tok-1' } };
+    });
+    await openForm(page);
+    await fillValid(page);
+    for (const action of ['cancel', 'close']) {
+      await page.locator(`${FORM} [type="submit"]`).click();
+      await expect(page.locator(STATE('duplicate_confirmation_required'))).toBeVisible();
+      await expect(page.locator('#payment-firstName')).not.toBeEditable();
+      await page.locator('#payment-firstName').press('Enter');
+      if (action === 'cancel') await page.getByRole('button', { name: 'Отменить повторную оплату' }).click();
+      else {
+        await page.keyboard.press('Escape');
+        await page.locator(`[${PAYMENT_ENTRY_ATTR}]`).first().click();
+        await expect(page.locator('#payment-consent')).not.toBeChecked();
+      }
+      await expect(page.locator(`[${PAYMENT_CONFIRM_DUPLICATE_ATTR}]`)).toHaveCount(0);
+      await expect(page.locator('#payment-firstName')).toBeEditable();
+    }
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).not.toHaveProperty('duplicateConfirmationToken');
+  });
+
   test('duplicate_confirmation_required различим, платёж не уходит без действия, токен из ответа', async ({ page }) => {
     const posts: unknown[] = [];
     await mockApi(page, (req) => {
@@ -1380,6 +1481,8 @@ test.describe('3.15 идентификатор попытки не показы�
     await second.locator('[data-payment-attempt-select]').click();
     const cont = page.locator(`[${PAYMENT_CONTINUE_ATTR}]`);
     if (await cont.count()) await cont.first().click();
+    await page.locator('#payment-offer').check();
+    await page.locator('#payment-consent').check();
     const posted = page.waitForRequest((r) => r.method() === 'POST' && /\/payments/.test(r.url()));
     await page.locator(`${FORM} [type="submit"]`).click({ noWaitAfter: true });
     const body = JSON.parse((await posted).postData() ?? '{}') as { requestId?: string };

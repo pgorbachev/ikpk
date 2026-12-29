@@ -33,6 +33,7 @@ import { installThirdPartyGuard } from './helpers/third-party-guard';
 
 const FORM = `[${PAYMENT_FORM_ATTR}]`;
 const DIALOG = '[role="dialog"]';
+const withMail = process.env.WEB_PAYMENT_CONFIRMATION_MAIL === '1';
 
 async function openForm(page: Page) {
   await gotoOplata(page);
@@ -267,11 +268,9 @@ test.describe('3a.3a-2 проводка пересчёта полосы футе
 // Проверяются оба конца перехода: что признак сначала действительно появился (иначе тест
 // зелен вакуумно — снимать было бы нечего) и что после валидной отправки он снят.
 test.describe('3a.3a-3 признак «места нет» снимается после исправления полей', () => {
-  // 390×400, не 320. Вторая галочка (оферта) подняла футер: на 320 px он 260 px
-  // даже без ошибок при блоке поля 77 px и панели 288 px, и признак снять нечем.
-  // На 400 px панель 368 px: с ошибкой согласия футер 310 px и блок поля 103 px
-  // (места нет), без ошибок футер 260 px и блок поля 77 px (место есть).
-  test.use({ viewport: { width: 390, height: 400 } });
+  // При 390×480 в панели 448 px помещаются футер и поле без ошибок (298 + 77),
+  // но не с ошибками (376 + 103). С почтой это 471 + 77 и 549 + 103 при панели 618 px.
+  test.use({ viewport: { width: 390, height: withMail ? 650 : 480 } });
 
   test('признак снят после валидной отправки с терминальным ответом', async ({ page }) => {
     await page.route(/\/payments$/, async (route) => {
@@ -556,13 +555,10 @@ test.describe('3a.3b контраст текста ошибки', () => {
 // Высоты не произвольные, и их ДВЕ, потому что у продукта здесь две ветви, а непройденная
 // ветвь — такое же обещание, как непроверенный гейт:
 //
-//   390×480 — места хватает и с двумя галочками. Футер с ошибкой согласия 310 px,
-//       панель 448 px, блок поля 103 px: 448 − 310 ≥ 103, футер остаётся липким,
-//       и поле выводится из-под него прокруткой. Прежние 400 px после галочки оферты
-//       уже ветвь «места нет» (панель 368 − футер 310 < 103);
-//   390×320 — landscape iPhone SE. Места нет физически: футер с ошибкой согласия
-//       310 px при панели 288 px. Прилипание снимается — иначе требование
-//       «поле и сообщение видимы» невыполнимо ни при какой прокрутке.
+//   390×650 — футер с двумя ошибками 376 px и блок поля 103 px помещаются в панель
+//       618 px. С почтой для футера 549 px выбираем 390×740 (панель 708 px).
+//       Поле выводится из-под липкого футера прокруткой.
+//   390×320 — при панели 288 px прилипание необходимо снять.
 //
 // Каждый тест ЗАЯВЛЯЕТ ожидаемую ветвь (`cramped`), а не только исход: без этого оба
 // прошли бы по одной и той же ветви, и вторая осталась бы непроверенной при зелёном
@@ -573,7 +569,7 @@ test.describe('3a.3b контраст текста ошибки', () => {
 // измерения — попадание курсора и геометрия. Первое отвечает «увидит ли посетитель»,
 // второе даёт числа для сообщения об ошибке.
 const LOW_VIEWPORTS = [
-  { label: 'места хватает — футер остаётся липким', height: 480, cramped: false },
+  { label: 'места хватает — футер остаётся липким', height: withMail ? 740 : 650, cramped: false },
   { label: 'места нет — футер перестаёт прилипать', height: 320, cramped: true },
 ] as const;
 
@@ -704,7 +700,7 @@ test.describe('3a.3c axe над окном оплаты', () => {
         // нарушений — «нечего проверять» прочиталось бы как «нарушений нет». Ровно так
         // гейт axe в проекте уже проверял страницу 404 вместо шаблонов.
         const fields = await page.locator(`${FORM} input:not([tabindex="-1"])`).count();
-        expect(fields, 'в окне нет полей формы — axe проверил бы пустой диалог').toBe(9);
+        expect(fields, 'в окне нет полей формы — axe проверил бы пустой диалог').toBe(withMail ? 10 : 9);
 
         const results = await analyze(page);
         // Прибор действительно работал: если ни одно правило не применилось, ноль
@@ -800,12 +796,30 @@ test.describe('3a.4 согласие на ПДн', () => {
     await offer.check();
     await expect(consent).not.toBeChecked();
     await consent.check();
+    // В браузере «Назад» может вернуть прежний DOM, не повторяя инициализацию.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(offer).not.toBeChecked();
+    await expect(consent).not.toBeChecked();
+    await offer.check();
+    await consent.check();
     await page.keyboard.press('Escape');
     await page.locator('[data-payment-entry]').first().click();
     await expect(offer).not.toBeChecked();
     await expect(consent).not.toBeChecked();
     const link = page.locator(`${FORM} a[href="/documents/publichnaya-oferta-s-pechatyu.pdf"]`);
     await expect(link).toHaveCount(1);
+    for (const anchor of [link, page.locator(`${FORM} a[href="/politika-konfidencialnosti"]`)]) {
+      await expect(anchor).toHaveAttribute('target', '_blank');
+      // Открываем только локальные документы. Проверяем, что клик внутри label
+      // не перепутан с нажатием на саму подпись флажка.
+      const href = new URL((await anchor.getAttribute('href'))!, page.url());
+      expect(href.origin).toEqual(new URL(page.url()).origin);
+      const popup = page.context().waitForEvent('page');
+      await anchor.click();
+      await (await popup).close();
+      await expect(offer).not.toBeChecked();
+      await expect(consent).not.toBeChecked();
+    }
     const res = await page.request.get(new URL('/documents/publichnaya-oferta-s-pechatyu.pdf', page.url()).href);
     expect(res.ok(), 'файл оферты с печатью не отдаётся').toBe(true);
     expect(res.headers()['content-type'] ?? '').toMatch(/pdf/i);
@@ -961,6 +975,11 @@ test.describe('3a.7a повторная отправка не создаёт в�
     await expect(page.getByText('Карта не запрашивалась')).toBeVisible();
     await expect(page.locator('[data-payment-continue]')).toHaveCount(0);
     await expect(page.locator(`${FORM} [name="firstName"]`)).toBeEditable();
+    await page.locator(`${FORM} [type="submit"]`).click();
+    await expect(page.locator('#payment-offer')).toBeFocused();
+    expect(ids).toHaveLength(1);
+    await page.locator('#payment-offer').check();
+    await page.locator('#payment-consent').check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect.poll(() => ids.length).toBeGreaterThan(1);
     expect(ids[1] === ids[0] || ids[1] === 'canonical').toBe(true);

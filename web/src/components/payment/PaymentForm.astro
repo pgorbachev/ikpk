@@ -1,4 +1,5 @@
 ---
+import { getPaymentTerms } from '../../lib/payment-terms';
 import { paymentEndpoint, paymentRole } from '../../lib/forms';
 import { PUBLIC_OFFER_STAMPED_HREF } from '../../lib/public-offer';
 import { getSiteDocuments, getSiteDocumentHref, hasManagedContentPayload } from '../../lib/data';
@@ -14,6 +15,7 @@ const managedDocuments = getSiteDocuments();
 const managedSnapshot = managedDocuments !== undefined || hasManagedContentPayload();
 const stampedOffer = managedSnapshot ? getSiteDocumentHref('payment_offer_signed') : PUBLIC_OFFER_STAMPED_HREF;
 if (hasForm && !stampedOffer) throw new Error('В опубликованном снимке отсутствует действующая оферта с печатью.');
+const terms = hasForm ? getPaymentTerms(stampedOffer!) : null;
 ---
 
 <div id="payment-dialog-root" data-payment-role={role} hidden>
@@ -39,10 +41,11 @@ if (hasForm && !stampedOffer) throw new Error('В опубликованном �
 
       <div data-payment-state-host aria-live="polite"></div>
 
-      {hasForm && (
+      {terms && (
         <form
           data-payment-form
           data-payment-endpoint={endpoint}
+          data-terms-revision={terms.termsRevision}
           method="post"
           action={`${endpoint}/payments`}
           novalidate
@@ -69,6 +72,13 @@ if (hasForm && !stampedOffer) throw new Error('В опубликованном �
                 <p id="payment-err-lastName" class="payment-error" hidden></p>
               </div>
             </div>
+            {terms.mailEnabled && (
+              <div class="payment-field" data-patronymic>
+                <label for="payment-patronymic">Отчество (при наличии)</label>
+                <input id="payment-patronymic" name="patronymic" type="text" maxlength="100" autocomplete="off" />
+                <p id="payment-err-patronymic" class="payment-error" hidden></p>
+              </div>
+            )}
             <div class="payment-field">
               <label for="payment-email">Электронная почта</label>
               <input id="payment-email" name="email" type="email" required autocomplete="email" />
@@ -105,19 +115,20 @@ if (hasForm && !stampedOffer) throw new Error('В опубликованном �
           <div class="payment-footer">
             <div class="payment-consent">
               <label for="payment-offer">
-                <input id="payment-offer" name="offer" type="checkbox" checked disabled />
+                <input id="payment-offer" name="offer" type="checkbox" required autocomplete="off" />
                 <span>
-                  Принимаю условия публичной оферты на оказание платных образовательных услуг.
-                  <a href={stampedOffer!} target="_blank" rel="noopener noreferrer">Публичная оферта</a>
+                  {terms.offerText}{' '}
+                  <a href={terms.offerUrl} target="_blank" rel="noopener noreferrer">{terms.offerLabel}</a>
                 </span>
               </label>
+              <p id="payment-err-offer" class="payment-error" hidden></p>
             </div>
             <div class="payment-consent">
               <label for="payment-consent">
-                <input id="payment-consent" name="consent" type="checkbox" required />
+                <input id="payment-consent" name="consent" type="checkbox" required autocomplete="off" />
                 <span>
-                  Согласен на обработку персональных данных и передачу их оператору платежей для проведения оплаты.
-                  <a href="/politika-konfidencialnosti">Политика конфиденциальности</a>
+                  {terms.consentText}{' '}
+                  <a href={terms.privacyUrl} target="_blank" rel="noopener noreferrer">{terms.privacyLabel}</a>
                 </span>
               </label>
               <p id="payment-err-consent" class="payment-error" hidden></p>
@@ -292,6 +303,9 @@ if (hasForm && !stampedOffer) throw new Error('В опубликованном �
     margin-bottom: 0.9rem;
     min-width: 0;
   }
+  .payment-submit[hidden] {
+    display: none;
+  }
   .payment-field:last-child {
     margin-bottom: 0;
   }
@@ -363,8 +377,8 @@ if (hasForm && !stampedOffer) throw new Error('В опубликованном �
   }
   /* Места нет физически: футер выше, чем остаток панели за вычетом самого высокого
      блока поля. Прилипание в этом случае снимается — иначе поле с сообщением показать
-     нельзя никакой прокруткой. Замерено при окне 390x360 после галочки оферты: футер
-     с ошибкой согласия 310 из 328 доступных при блоке поля 103. Признак ставит скрипт,
+     нельзя никакой прокруткой. При окне 390x360 футер с обеими ошибками выше
+     панели даже для короткой редакции без почты. Признак ставит скрипт,
      потому что в CSS ни высота футера, ни высота блока поля не выразимы: обе зависят
      от переноса текста. */
   .payment-dialog-panel.payment-panel-cramped .payment-footer {

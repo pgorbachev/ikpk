@@ -13,6 +13,7 @@ type ApiBody = {
   confirmationUrl?: string;
   requestId?: string;
   confirmationToken?: string;
+  errors?: Array<{ field: string; message?: string }>;
 };
 
 /**
@@ -100,11 +101,43 @@ function boot(formEl: HTMLFormElement) {
   const fieldsTemplate = formEl.cloneNode(true) as HTMLFormElement;
   let activeRequestId = '';
   let pendingToken = '';
+  let refreshButton: HTMLButtonElement | undefined;
+  const consentErrors = {
+    offer: 'Примите условия оферты',
+    consent: 'Подтвердите согласие на обработку персональных данных',
+  };
+  const savedFields = new Set(['firstName', 'lastName', 'seminar', 'startDate', 'email', 'phone', 'amount']);
   let lastOpener: HTMLElement | null = null;
   let inFlight = false;
   let inertObserver: MutationObserver | null = null;
   const holdStatuses = new Map<string, ApiBody>();
 
+  function setDuplicate(token: string) {
+    pendingToken = token;
+    for (const field of formEl.querySelectorAll<HTMLInputElement>('.payment-field input')) {
+      field.readOnly = Boolean(token);
+    }
+    const submit = formEl.querySelector<HTMLButtonElement>('[data-payment-submit]');
+    if (submit) submit.hidden = Boolean(token);
+    syncFooterBand();
+  }
+
+  function cancelDuplicate() {
+    if (!pendingToken) return;
+    setDuplicate('');
+    stateHost.replaceChildren();
+    setChrome({});
+    clearErrors();
+  }
+
+  function resetChoices() {
+    cancelDuplicate();
+    for (const flag of formEl.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+      flag.checked = false;
+    }
+  }
+
+  window.addEventListener('pageshow', resetChoices);
   enhanceEntry();
   void restoreOnLoad().finally(() => setEntryReady(true));
 
@@ -191,6 +224,7 @@ function boot(formEl: HTMLFormElement) {
   }
 
   function openDialog(opener?: HTMLElement) {
+    if (dialog.hidden) resetChoices();
     lastOpener = opener ?? lastOpener;
     root.hidden = false;
     dialog.hidden = false;
@@ -211,6 +245,8 @@ function boot(formEl: HTMLFormElement) {
   }
 
   function closeDialog() {
+    resetChoices();
+    clearErrors();
     dialog.hidden = true;
     root.hidden = true;
     setBackgroundInert(false);
@@ -290,25 +326,26 @@ function boot(formEl: HTMLFormElement) {
 
   function showNotStarted(name: 'error' | 'unknown') {
     setState(name, NOT_STARTED);
-    restoreFieldsDom();
     const stored = readFields()[activeRequestId];
     if (stored) applyFields(stored);
+    else restoreFieldsDom();
     setChrome({});
   }
 
   function upsertHold(requestId: string): boolean {
     if (isDemoBuild) return true;
-    const holds = readHolds().filter((h) => h.requestId !== requestId);
+    const current = readHolds();
+    const previous = current.find(h => h.requestId === requestId);
+    const holds = current.filter(h => h.requestId !== requestId);
     if (holds.length >= MAX_HOLDS) return false;
-    holds.push({ requestId, createdAt: Date.now() });
+    holds.push(previous ?? { requestId, createdAt: Date.now() });
     writeHolds(holds);
     return true;
   }
 
-  function dropHold(requestId: string, opts: { keepFields?: boolean } = {}) {
+  function dropHold(requestId: string) {
     holdStatuses.delete(requestId);
     writeHolds(readHolds().filter((h) => h.requestId !== requestId));
-    if (opts.keepFields) return;
     const all = readFields();
     delete all[requestId];
     writeFields(all);
@@ -317,8 +354,7 @@ function boot(formEl: HTMLFormElement) {
   function collectFields(): FieldMap {
     const data: FieldMap = {};
     for (const el of formEl.querySelectorAll<HTMLInputElement>('input')) {
-      if (el.name === 'website' || !el.name) continue;
-      data[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+      if (savedFields.has(el.name)) data[el.name] = el.value;
     }
     // Места в DOM больше нет; при повторе сохраняем его только из снимка этой попытки.
     const venue = readFields()[activeRequestId]?.venue;
@@ -326,20 +362,24 @@ function boot(formEl: HTMLFormElement) {
     return data;
   }
 
+  function syncPatronymic(continuation: boolean) {
+    const current = formEl.querySelector('[data-patronymic]');
+    if (continuation) current?.remove();
+    else if (!current) {
+      const field = fieldsTemplate.querySelector('[data-patronymic]');
+      if (field) formEl.querySelector('.payment-row2')?.after(field.cloneNode(true));
+    }
+  }
+
   function restoreFieldsDom() {
     if (!formEl.querySelector('[name="firstName"]')) {
       formEl.replaceChildren(...[...fieldsTemplate.childNodes].map((node) => node.cloneNode(true)));
     }
     formEl.hidden = false;
-    // Пересчёта полосы футера здесь СОЗНАТЕЛЬНО НЕТ, и это результат измерения, а не
-    // упущение. Ревью предложило пересчитывать «после любой перерисовки формы», и первая
-    // редакция так и делала — но мутация показала, что ни одна проверка от снятия этого
-    // вызова не краснеет, то есть он был непроверяемым кодом. Причина в том, что
-    // достижимого сценария нет: восстановленная форма несёт футер БЕЗ ошибок, а ровно эту
-    // геометрию уже посчитала валидация (`validate` пересчитывает безусловно), открытие
-    // окна и обработчик resize. Держать защиту, для которой не удалось построить путь,
-    // значит держать код, про который никто не узнает, когда он сломается. Если путь
-    // назовут — вызов вернётся вместе с тестом на него.
+    syncPatronymic(Boolean(activeRequestId));
+    resetChoices();
+    clearErrors();
+    syncFooterBand();
   }
 
   function stripFieldsDom() {
@@ -349,11 +389,9 @@ function boot(formEl: HTMLFormElement) {
 
   function applyFields(data: FieldMap) {
     restoreFieldsDom();
-    for (const [name, value] of Object.entries(data)) {
-      const el = formEl.querySelector<HTMLInputElement>(`[name="${name}"]`);
-      if (!el) continue;
-      if (el.type === 'checkbox') el.checked = Boolean(value);
-      else el.value = String(value);
+    for (const name of savedFields) {
+      const field = formEl.querySelector<HTMLInputElement>(`[name="${name}"]`);
+      if (field) field.value = String(data[name] ?? '');
     }
   }
 
@@ -385,6 +423,7 @@ function boot(formEl: HTMLFormElement) {
       btn.setAttribute('data-payment-continue', '');
       btn.textContent = 'Продолжить эту оплату';
       btn.addEventListener('click', () => {
+        if (inFlight) return;
         const stored = readFields()[activeRequestId];
         if (stored) applyFields(stored);
         else restoreFieldsDom();
@@ -398,7 +437,11 @@ function boot(formEl: HTMLFormElement) {
       btn.setAttribute('data-payment-confirm-duplicate', '');
       btn.textContent = 'Создать ещё один платёж';
       btn.addEventListener('click', () => void onSubmit({ confirmDuplicate: true }));
-      actions.append(btn);
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = 'Отменить повторную оплату';
+      cancel.addEventListener('click', cancelDuplicate);
+      actions.append(btn, cancel);
     }
     const other = document.createElement('button');
     other.type = 'button';
@@ -430,6 +473,7 @@ function boot(formEl: HTMLFormElement) {
       select.setAttribute('data-payment-attempt-select', '');
       select.textContent = `Попытка ${index + 1}`;
       select.addEventListener('click', () => {
+        if (inFlight) return;
         const json = holdStatuses.get(h.requestId) ?? { status: 'unknown' };
         applyStatus(h.requestId, json);
       });
@@ -488,8 +532,7 @@ function boot(formEl: HTMLFormElement) {
   //   явная прокрутка БЛОКА поля (`.payment-field` целиком — подпись, поле, сообщение) —
   //       путь валидации;
   //   снятие прилипания, когда места нет физически — при высоте окна 360 футер с двумя
-  //       галочками и ошибкой согласия занимает 310 из 328 доступных, и никакая
-  //       прокрутка не покажет блок поля высотой 103.
+  //       ошибками выше самой панели, и никакая прокрутка не покажет блок поля.
   //       Без этой ветви гарантия «поле и сообщение видимы» была бы невыполнима, а тест
   //       на неё — заведомо красным на низких окнах.
   function tallestFieldHeight(): number {
@@ -524,7 +567,7 @@ function boot(formEl: HTMLFormElement) {
     // Согласие живёт в самом футере: закрыть себя футер не может, а прокрутка к нему
     // сдвинула бы панель без причины.
     if (footer?.contains(el) && getComputedStyle(footer).position === 'sticky') return;
-    const field = (el.closest('.payment-field') ?? el) as HTMLElement;
+    const field = (el.closest('.payment-field, .payment-consent') ?? el) as HTMLElement;
     field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -556,12 +599,13 @@ function boot(formEl: HTMLFormElement) {
       setState('error', 'Отправка отклонена.');
       return false;
     }
-    const required = ['firstName', 'lastName', 'seminar', 'amount', 'email', 'phone'] as const;
+    const fields = ['firstName', 'lastName', 'patronymic', 'email', 'phone', 'seminar', 'amount'] as const;
     let firstInvalid: HTMLInputElement | null = null;
-    for (const name of required) {
+    for (const name of fields) {
       const el = formEl.querySelector<HTMLInputElement>(`[name="${name}"]`);
       if (!el) continue;
       let ok = el.value.trim().length > 0;
+      if (name === 'patronymic') ok = el.value.length <= 100 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(el.value);
       if (name === 'amount') ok = Number.isInteger(Number(el.value)) && Number(el.value) > 0;
       if (name === 'email') ok = el.value.includes('@') && Boolean(el.value.split('@')[1]?.includes('.'));
       if (name === 'phone') ok = el.value.replace(/\D/g, '').length >= 10;
@@ -570,10 +614,13 @@ function boot(formEl: HTMLFormElement) {
         firstInvalid ??= el;
       }
     }
-    const consent = formEl.querySelector<HTMLInputElement>('[name="consent"]');
-    if (consent && !consent.checked) {
-      showFieldError('consent', 'Отметьте передачу данных оператору платежей');
-      firstInvalid ??= consent;
+    for (const [name, message] of Object.entries(consentErrors)) {
+      const flag = formEl.querySelector<HTMLInputElement>(`[name="${name}"]`);
+      if (!flag) return false;
+      if (!flag.checked) {
+        showFieldError(name, message);
+        firstInvalid ??= flag;
+      }
     }
     // Пересчёт БЕЗУСЛОВНЫЙ, а не в ветви `firstInvalid`, и это находка ревью (P2):
     // `validate()` начинается с `clearErrors()`, от которого футер уменьшается, поэтому
@@ -598,6 +645,7 @@ function boot(formEl: HTMLFormElement) {
     const amount = Number((formEl.querySelector<HTMLInputElement>('[name="amount"]')?.value ?? '').trim());
     const start = (formEl.querySelector<HTMLInputElement>('[name="startDate"]')?.value ?? '').trim();
     const savedVenue = readFields()[requestId]?.venue;
+    const patronymic = formEl.querySelector<HTMLInputElement>('[name="patronymic"]')?.value.trim();
     const venue = typeof savedVenue === 'string' ? savedVenue.trim() : '';
     return {
       requestId,
@@ -609,7 +657,10 @@ function boot(formEl: HTMLFormElement) {
       venue: venue || null,
       email: (formEl.querySelector<HTMLInputElement>('[name="email"]')?.value ?? '').trim(),
       phone: (formEl.querySelector<HTMLInputElement>('[name="phone"]')?.value ?? '').trim(),
-      consent: true,
+      ...(patronymic ? { patronymic } : {}),
+      offer: formEl.querySelector<HTMLInputElement>('[name="offer"]')?.checked === true,
+      consent: formEl.querySelector<HTMLInputElement>('[name="consent"]')?.checked === true,
+      termsRevision: formEl.dataset.termsRevision,
       ...extra,
     };
   }
@@ -630,7 +681,11 @@ function boot(formEl: HTMLFormElement) {
   }
 
   async function onSubmit(opts: { confirmDuplicate?: boolean } = {}) {
-    if (inFlight) return;
+    if (inFlight || Boolean(pendingToken) !== Boolean(opts.confirmDuplicate)) return;
+    if (refreshButton) {
+      refreshButton.focus();
+      return;
+    }
     lockSubmit();
     try {
       if (!formEl.querySelector('[name="firstName"]')) {
@@ -638,11 +693,14 @@ function boot(formEl: HTMLFormElement) {
         if (stored) applyFields(stored);
         else restoreFieldsDom();
       }
-      if (!opts.confirmDuplicate && !validate()) {
+      if (!validate()) {
         unlockSubmit();
         return;
       }
       if (!activeRequestId) activeRequestId = generateRequestId();
+      const previous = holdStatuses.get(activeRequestId)?.status;
+      const continuation = readHolds().some(h => h.requestId === activeRequestId) &&
+        previous !== 'rejected' && previous !== 'duplicate_confirmation_required';
       const extra: Record<string, unknown> = {};
       if (opts.confirmDuplicate && pendingToken) {
         extra.duplicateConfirmationToken = pendingToken;
@@ -653,6 +711,8 @@ function boot(formEl: HTMLFormElement) {
         unlockSubmit();
         return;
       }
+      // Без ответа на эту отправку предыдущий отказ уже не доказывает отсутствие платежа.
+      holdStatuses.delete(activeRequestId);
       const body = payload(activeRequestId, extra);
       const fields = readFields();
       fields[activeRequestId] = collectFields();
@@ -667,11 +727,72 @@ function boot(formEl: HTMLFormElement) {
       });
       clearTimeout(timer);
       const json = (await res.json().catch(() => ({}))) as ApiBody;
-      applyResponse(res.status, json);
+      setDuplicate('');
+      if (json.status === 'rejected' && res.status !== 409) {
+        await handleRejection(res.status, json, continuation);
+      } else {
+        applyResponse(res.status, json);
+      }
       if (shouldUnlockAfter(res.status, json)) unlockSubmit();
     } catch {
+      setDuplicate('');
       showNotStarted('unknown');
       unlockSubmit();
+    }
+  }
+
+  async function handleRejection(http: number, json: ApiBody, continuation: boolean) {
+    const id = activeRequestId;
+    const errors = Array.isArray(json.errors) ? json.errors : [];
+    const needsRefresh = errors.some(error => error.field === 'termsRevision');
+    if (!continuation) holdStatuses.set(id, json);
+    setChrome({ warning: continuation, continue: continuation });
+    if (needsRefresh) {
+      resetChoices();
+      stateHost.replaceChildren();
+      // В отличие от статуса выбранной попытки, смена редакции относится ко всей странице.
+      const notice = document.createElement('p');
+      notice.setAttribute('role', 'alert');
+      notice.textContent = http === 503
+        ? 'Документы временно недоступны. После восстановления обновите форму и снова поставьте обе отметки. '
+        : 'Документы изменились. Обновите форму, откройте документы и снова поставьте обе отметки. ';
+      refreshButton = document.createElement('button');
+      refreshButton.type = 'button';
+      refreshButton.textContent = 'Обновить форму';
+      refreshButton.addEventListener('click', () => location.reload());
+      notice.append(refreshButton);
+      stateHost.before(notice);
+      refreshButton.focus();
+    } else {
+      setState('error', http === 429 ? 'Слишком много запросов. Подождите и попробуйте снова.' : 'Проверьте поля формы.');
+    }
+    for (const input of formEl.querySelectorAll<HTMLInputElement>('input[name]')) {
+      if (!errors.some(error => error.field === input.name)) continue;
+      const message = input.name === 'offer' || input.name === 'consent'
+        ? consentErrors[input.name] : 'Проверьте поле';
+      showFieldError(input.name, message);
+    }
+    const first = formEl.querySelector<HTMLInputElement>('[aria-invalid]');
+    syncFooterBand();
+    if (first) {
+      first.focus();
+      revealField(first);
+    }
+    if (isDemoBuild) return;
+    // Status remains authoritative for an earlier attempt with the same ID.
+    const result = await pollStatus(id);
+    if (activeRequestId !== id || !result) return;
+    if (result.status === 'not_found' || result.status === 'demo') {
+      dropHold(id);
+      activeRequestId = '';
+      syncPatronymic(false);
+      setChrome({});
+    } else if (result.status === 'succeeded' || result.status === 'canceled') {
+      applyStatus(id, result);
+    } else if (result.status === 'pending' || result.status === 'verification_required') {
+      holdStatuses.set(id, result);
+      syncPatronymic(true);
+      setChrome({ warning: true, continue: true });
     }
   }
 
@@ -740,20 +861,20 @@ function boot(formEl: HTMLFormElement) {
       setChrome({});
       return;
     }
-    if (status === 'rejected') {
-      setState('error', http === 429 ? 'Слишком много запросов. Подождите и попробуйте снова.' : 'Проверьте поля формы.');
-      setChrome({});
-      return;
-    }
     if (status === 'duplicate_confirmation_required') {
-      pendingToken = json.confirmationToken ?? '';
-      dropHold(activeRequestId, { keepFields: true });
+      if (!json.confirmationToken || dialog.hidden) {
+        setState('error', 'Для проверки повторной оплаты отправьте форму заново.');
+        resetChoices();
+        setChrome({});
+        return;
+      }
+      setDuplicate(json.confirmationToken);
       setState(
         'duplicate_confirmation_required',
         'По этим данным оплата уже подтверждена — создать ещё один платёж?',
       );
-      stripFieldsDom();
       setChrome({ confirm: true });
+      stateHost.scrollIntoView({ block: 'nearest' });
       return;
     }
     if (status === 'verification_required') {
@@ -778,8 +899,8 @@ function boot(formEl: HTMLFormElement) {
   }
 
   function startOtherSeminar() {
+    if (inFlight) return;
     activeRequestId = '';
-    pendingToken = '';
     stateHost.replaceChildren();
     restoreFieldsDom();
     formEl.reset();
@@ -834,6 +955,7 @@ function boot(formEl: HTMLFormElement) {
   }
 
   function applyStatus(requestId: string, json: ApiBody) {
+    resetChoices();
     activeRequestId = requestId;
     holdStatuses.set(requestId, json);
     const status = json.status ?? '';
