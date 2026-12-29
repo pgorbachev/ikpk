@@ -60,7 +60,9 @@ test('панель Content Manager включает русские действ�
   assert.equal(typeof managerRu, 'object');
   assert.ok(Object.keys(managerRu).length > 0);
   const fields = [];
+  const settings = [];
   module.exports.default.register({
+    addSettingsLink(group, link) { settings.push([group, link.to, link.intlLabel.defaultMessage]); },
     router: { addRoute() {} },
     addFields: (field) => fields.push(field),
     customFields: {
@@ -69,6 +71,7 @@ test('панель Content Manager включает русские действ�
       },
     },
   });
+  assert.deepEqual(settings, [['global', 'payment-mail', 'Почта']]);
   assert.equal(fields.length, 2);
   assert.equal(fields[0].type, 'relation');
   assert.equal(typeof fields[0].Component, 'function');

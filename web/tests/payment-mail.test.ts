@@ -394,3 +394,27 @@ it('при исчезновении задания и результата со�
     log.mockRestore();
   }
 });
+
+it('при настроенном SMTP редакция без почты не ставит задание до или после тестового письма', async () => {
+  await configure();
+  const body = validPayload();
+  expect((await postPayments(service.url, body)).status).toBe(201);
+  expect(await admin('test', action())).toBe('accepted');
+  const termsRevision = writeTestTerms(join(service.dataDir, 'terms'), { mailEnabled: true });
+  expect((await postPayments(service.url, { ...body, termsRevision })).status).toBe(200);
+  expect(smtp).toHaveBeenCalledTimes(2);
+  expect(smtp.mock.calls[1][1]?.attachments).toBeUndefined();
+  expect(readdirSync(service.dataDir)).not.toContain('confirmation-queue');
+  expect(service.readRecords()).toHaveLength(1);
+});
+
+it('восстанавливает незавершённый день после долгого простоя, если источник сохранился', async () => {
+  await postPayments(service.url, validPayload());
+  const state = service.dataDir;
+  const logs = join(state, 'consent-logs');
+  rmSync(logs, { recursive: true });
+  writeFileSync(join(state, '2026-12-28.incomplete'), '2026-12-28');
+  reconcileLogs(logs, service.readRecords() as PaymentRecord[], time + 30 * 86400000, undefined, state);
+  expect(readdirSync(state)).not.toContain('2026-12-28.incomplete');
+  expect(readdirSync(join(logs, 'offer_accepted'))).toEqual(['2026-12-28.jsonl']);
+});
