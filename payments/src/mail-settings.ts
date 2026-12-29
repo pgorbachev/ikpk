@@ -156,8 +156,11 @@ export class MailSettings {
           Authorization: 'Bearer ' + token,
           'x-mail-status': this.status,
           'x-connection-id': stamp.connection?.id ?? '',
-          'x-connection-version': String(stamp.connection?.version ?? 0),
+          'x-connection-version': String(Math.max(stamp.connection?.version ?? 0, stamp.connectionFloor ?? 0)),
+          // Only the applied version may acknowledge a pending change. The
+          // high-water mark is for allocating a new version after recovery.
           'x-recipient-version': String(stamp.recipient?.version ?? 0),
+          'x-recipient-floor': String(stamp.recipientFloor ?? 0),
           'x-recipient-address': stamp.recipient?.address ?? '',
         },
         redirect: 'error',

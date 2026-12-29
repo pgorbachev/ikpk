@@ -376,6 +376,12 @@ it('после подмены адреса в CMS требуется ручна�
     expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 2 } })).toBe('blocked');
     poll.mockResolvedValueOnce(Response.json({ connection, recipient: { ...recipient, version: 3 } }));
     await restarted.poll();
+    poll.mockResolvedValueOnce(Response.json({ connection, recipient: { ...recipient, version: 2 } }));
+    await restarted.poll();
+    expect(poll.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+      'x-recipient-version': '1',
+      'x-recipient-floor': '3',
+    });
     expect(await restarted.admin('recipient', { recipient: { ...recipient, version: 4 }, recover: true })).toBe(
       'applied',
     );

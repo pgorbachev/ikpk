@@ -263,7 +263,7 @@ test('После отката к прежнему адресу оператор 
   assert.equal((await request('recipient',recipient)).result,'applied');
   const same = {...recipient,version:1};
   assert.equal((await request('recipient',same)).status,409);
-  await request('config',undefined,3,{...auth,'x-mail-status':'recipient_conflict','x-recipient-version':'2'});
+  await request('config',undefined,3,{...auth,'x-mail-status':'recipient_conflict','x-recipient-version':'1','x-recipient-floor':'2'});
   assert.equal((await request()).status,'recipient_conflict');
   assert.equal((await request('recipient',same)).status,409);
   assert.equal((await request('recipient',{...same,recover:true})).result,'applied');

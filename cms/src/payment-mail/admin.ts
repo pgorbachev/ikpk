@@ -109,7 +109,9 @@ export function registerPaymentMail(strapi) {
         const status = ctx.get('x-mail-status');
         lastPoll = Date.now();
         serviceConnectionVersion = Number(ctx.get('x-connection-version') || '0');
-        serviceRecipientVersion = Number(ctx.get('x-recipient-version') || '0');
+        serviceRecipientVersion = Math.max(
+          Number(ctx.get('x-recipient-version') || '0'), Number(ctx.get('x-recipient-floor') || '0'),
+        );
         mailStatus = statusValues.has(status) ? status : 'error';
         ctx.body = { connection: state.connection, recipient: allowed(state.recipient?.address) ? state.recipient : null };
       } catch {
