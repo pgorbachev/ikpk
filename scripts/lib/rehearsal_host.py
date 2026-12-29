@@ -2558,7 +2558,7 @@ def _tree_sha256(root: Path) -> str:
 _PUBLICATION_REMOTE_MODULE = None
 
 
-def _static_main_managed_pdf_session(config: dict[str, Any]):
+def _publication_remote():
     """Load the trusted shared managed-PDF journal/parser from the installed helper set."""
     global _PUBLICATION_REMOTE_MODULE
     if _PUBLICATION_REMOTE_MODULE is None:
@@ -2571,6 +2571,11 @@ def _static_main_managed_pdf_session(config: dict[str, Any]):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _PUBLICATION_REMOTE_MODULE = module
+    return _PUBLICATION_REMOTE_MODULE
+
+
+def _static_main_managed_pdf_session(config: dict[str, Any]):
+    remote = _publication_remote()
     profile = config.get("profile", "staging194")
     destination = "prod" if profile in ("production-static", "production-paired") else "stand"
     root = Path(config["staticReleaseRoot"]).parent
@@ -2579,7 +2584,7 @@ def _static_main_managed_pdf_session(config: dict[str, Any]):
         and config.get("siteBaseUrl") == "https://194.226.99.10"
         and config.get("staticMainReleasePolicy") == "ci-only-approved")
     try:
-        return _PUBLICATION_REMOTE_MODULE.PublicationSession(
+        return remote.PublicationSession(
             str(root), destination, allow_payment_disabled_offer=allow_payment_disabled_offer,
             managed_upload_locations=True)
     except (OSError, _PUBLICATION_REMOTE_MODULE.Refusal) as error:
@@ -2627,6 +2632,7 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
                 sealed = Path(scratch) / release_id
                 session.copy_sealed_tree(str(source), str(sealed), digest)
                 _validate_managed_payment_tree(session, sealed)
+                _retain_payment_terms(sealed, inbox / (release_id + ".terms"), root / ".payment-terms", release_id)
                 meta = publisher.read_json(str(sealed / "release.json"))
                 if (not isinstance(meta, dict) or not re.fullmatch(r"[a-f0-9]{40}", str(meta.get("commit")))
                         or not re.fullmatch(r"snap:[a-f0-9]{64}", str(meta.get("snapshotId")))):
@@ -2647,6 +2653,7 @@ def _activate_cms_pdf_release(config: dict[str, Any], request: dict[str, Any]) -
         else:
             digest = publisher.tree_digest(str(target))
             _validate_managed_payment_tree(session, target)
+            _retain_payment_terms(target, root / ".payment-terms" / release_id, root / ".payment-terms", release_id)
         meta = publisher.read_json(str(target / "release.json"))
         operation = session.operation({
             "publicationId": "cms-pdf-" + uuid.uuid4().hex,
@@ -3760,6 +3767,8 @@ def _switch_pointer(pointer: Path, target: Path, allowed_root: Path,
 def _switch_static_pointer(config: dict[str, Any], pointer: Path, target: Path,
                            allowed_root: Path) -> None:
     user = pwd.getpwnam(config["cmsUser"])
+    private = allowed_root.parent / ".payment-terms"
+    _retain_payment_terms(target, private / target.name, private, target.name)
     _switch_pointer(pointer, target, allowed_root, owner=(user.pw_uid, user.pw_gid))
 
 
@@ -8134,9 +8143,24 @@ def _cms_update(config: dict[str, Any], state: RehearsalState, args: argparse.Na
             "captureDirectory": str(capture), "cmsDatabaseProof": proof, "cmsPayloadSha256": cms_payload_sha}
 
 
+def _retain_payment_terms(tree: Path, source: Path, private: Path, release_id: str) -> None:
+    """Bind immutable, non-served evidence to the current -> releases/<id> switch."""
+    remote = _publication_remote()
+    files = None
+    if source != private / release_id:
+        files = {name: _cohort_file(source / name, maximum=size)
+                 for name, size in remote.PAYMENT_FILES.items()} if source.exists() else {}
+    try:
+        remote.retain_payment_terms(str(private), str(tree), release_id, files)
+    except remote.Refusal as exc:
+        raise HostFailure("missing or inconsistent payment terms") from exc
+
+
 def _store_static(config: dict[str, Any], source_sha: str, operation_id: str, built: Path, digest: str) -> Path:
     root = Path(config["staticReleaseRoot"]).resolve(strict=True)
     destination = root / f"{source_sha}-{operation_id}"
+    _retain_payment_terms(built, built.parent / ".payment-terms" / built.name,
+                          root.parent / ".payment-terms", destination.name)
     if destination.exists():
         if destination.is_symlink() or _tree_sha256(destination) != digest:
             raise HostFailure("retained static release differs from this candidate")

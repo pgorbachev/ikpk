@@ -110,7 +110,7 @@ export function publishPaymentTerms(webRoot: string, dist: string) {
   if (offer.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid signed offer');
   const privacy = privacyText(checkedFile(join(dist, terms.privacyUrl, 'index.html')).toString());
   // Reserve space for the MIME envelope, confirmation and Base64 wrapping.
-  if ((offer.length + Buffer.byteLength(privacy)) * 1.38 + 65536 > 10 * 1024 * 1024) throw new Error('Payment attachments too large');
+  if (offer.length + Buffer.byteLength(privacy) > 7_500_000) throw new Error('Payment attachments too large');
   const manifest = JSON.stringify({ ...terms, offerSha256: digest(offer), privacySha256: digest(privacy) });
   const revision = digest(manifest);
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
