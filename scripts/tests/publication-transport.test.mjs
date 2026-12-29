@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { fork, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync, symlinkSync, unlinkSync, writeFileSync, cpSync, renameSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -945,4 +945,96 @@ test('REVIEW: prepared crash recovery refuses when current changed to another re
   assert.equal(readFileSync(f.pendingPath, 'utf8'), pendingBefore, 'refused recovery must retain the exact pending operation');
   await assert.rejects(f.transport.withLock((session) => f.stage(session, { releaseId: 'after-refusal' })), /pending|unfinished|unresolved/i);
   assert.equal(f.active(), 'third');
+});
+
+function paymentSource(f) {
+  const bundle = join(dirname(f.source), '.payment-terms', basename(f.source));
+  const remote = join(f.root, '.payment-terms');
+  mkdirSync(bundle, { recursive: true });
+  mkdirSync(remote, { mode: 0o750 });
+  const sha = (data) => createHash('sha256').update(data).digest('hex');
+  const offer = '%PDF-1.7\nprinted offer\n%%EOF';
+  const privacy = 'private consent policy text';
+  const offerUrl = '/documents/site/' + sha(offer) + '.pdf';
+  const manifest = JSON.stringify({ offerSha256: sha(offer), privacySha256: sha(privacy), offerUrl });
+  mkdirSync(dirname(join(f.source, offerUrl)), { recursive: true });
+  writeFileSync(join(f.source, offerUrl), offer);
+  mkdirSync(join(f.source, 'oplata'));
+  writeFileSync(join(f.source, 'oplata/index.html'), '<form data-terms-revision="' + sha(manifest) + '">');
+  writeFileSync(join(bundle, 'manifest.json'), manifest);
+  writeFileSync(join(bundle, 'offer.pdf'), offer);
+  writeFileSync(join(bundle, 'privacy.txt'), privacy);
+  f.operation.treeDigest = digest(f.source);
+  return { bundle, remote: join(remote, 'new'), offerUrl, offerSha256: sha(offer) };
+}
+
+test('terms: publication sends a separate private bundle bound to the form', options, async (t) => {
+  const f = setup(t);
+  const { bundle, remote } = paymentSource(f);
+  await f.transport.withLock(async session => {
+    await f.stage(session);
+    await f.activate(session);
+  });
+  assert.equal(f.active(), 'new');
+  assert.equal(digest(join(f.root, 'releases', 'new')), f.operation.treeDigest);
+  assert.equal(digest(remote), digest(bundle));
+  assert.equal(lstatSync(remote).mode & 0o777, 0o750);
+  for (const name of readdirSync(bundle)) assert.equal(lstatSync(join(remote, name)).mode & 0o777, 0o640);
+});
+
+test('terms: invalid policy is rejected before activation', options, async (t) => {
+  const f = setup(t);
+  const { bundle } = paymentSource(f);
+  writeFileSync(join(bundle, 'privacy.txt'), 'wrong');
+  await assert.rejects(f.transport.withLock(session => f.stage(session)), /payment terms/);
+  assert.equal(f.active(), 'old');
+});
+
+test('terms: substitution after preparation cannot switch the pointer', options, async (t) => {
+  const f = setup(t);
+  const { remote } = paymentSource(f);
+  await f.transport.withLock(async session => {
+    await f.stage(session);
+    await assert.rejects(f.activate(session, async () => {}, {
+      beforeActivate: () => writeFileSync(join(remote, 'offer.pdf'), 'wrong'),
+    }), /payment terms/);
+  });
+  assert.equal(f.active(), 'old');
+});
+
+test('terms: rollback verifies the retained private revision', options, async (t) => {
+  const f = setup(t);
+  const { remote } = paymentSource(f);
+  await f.transport.withLock(async session => {
+    await f.stage(session);
+    writeFileSync(join(remote, 'manifest.json'), '{}');
+    await assert.rejects(session.rollback({ releaseId: 'new', operation: f.operation,
+      expectedDigest: f.operation.treeDigest, recordIndex: async () => {} }), /payment terms/);
+  });
+  assert.equal(f.active(), 'old');
+});
+
+test('terms: managed offer and matching private copy survive sealing', options, async (t) => {
+  const f = setup(t);
+  const { offerUrl, offerSha256, remote } = paymentSource(f);
+  writeFileSync(join(f.source, '.ikpk-managed-pdfs.json'), JSON.stringify({
+    version: 1, active: [{ url: offerUrl, sha256: offerSha256, aliases: [] }], offerUrl,
+  }));
+  f.operation.treeDigest = digest(f.source);
+  await f.transport.withLock(async (session) => {
+    await f.stage(session);
+    await f.activate(session);
+  });
+  assert.equal(f.active(), 'new');
+  assert.deepEqual(readFileSync(join(remote, 'offer.pdf')), readFileSync(join(f.root, 'current', offerUrl)));
+});
+
+test('terms: a symlink cannot supply private data to the publisher', options, async (t) => {
+  const f = setup(t);
+  const { bundle } = paymentSource(f);
+  const file = join(bundle, 'privacy.txt');
+  renameSync(file, file + '.original');
+  symlinkSync(file + '.original', file);
+  await assert.rejects(f.transport.withLock((session) => f.stage(session)), /payment terms/);
+  assert.equal(f.active(), 'old');
 });
