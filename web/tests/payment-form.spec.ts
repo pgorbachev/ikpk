@@ -74,6 +74,7 @@ async function fillValid(page: Page) {
   await page.locator(`${FORM} [name="amount"]`).fill('1');
   await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
   await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+  await page.locator(`${FORM} [name="offer"]`).check();
   await page.locator(`${FORM} [name="consent"]`).check();
 }
 
@@ -337,6 +338,7 @@ test.describe('3.10a-1 тот же requestId при verification_required', () =
     await expect(amount).toHaveValue('1');
     expect(posts, 'продолжение не должно само отправлять сохранённые поля').toHaveLength(1);
     await amount.fill('2');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect.poll(() => posts.length).toBe(2);
@@ -575,6 +577,25 @@ test.describe('3.10a-2a удержание с момента отправки', 
   });
 });
 
+test('форма отправляет обе отметки и редакцию, при смене условий просит обновить страницу', async ({ page }) => {
+  const posts: Record<string, unknown>[] = [];
+  await mockApi(page, (req) => {
+    if (req.method === 'GET') return { status: 404, body: { status: 'not_found' } };
+    posts.push(JSON.parse(req.postData ?? '{}'));
+    return { status: 422, body: { status: 'rejected', errors: [{ field: 'termsRevision', message: 'terms_changed' }] } };
+  });
+  await openForm(page);
+  await fillValid(page);
+  const revision = await page.locator(FORM).getAttribute('data-terms-revision');
+  expect(revision).toMatch(/^[a-f0-9]{64}$/);
+  await page.locator(`${FORM} [type="submit"]`).click();
+  await expect(page.getByRole('button', { name: 'Обновить форму' })).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ offer: true, consent: true, termsRevision: revision });
+  await expect(page.locator('#payment-offer')).not.toBeChecked();
+  await expect(page.locator('#payment-consent')).not.toBeChecked();
+});
+
 test.describe('3.10a-3c вопрос о повторной оплате', () => {
   test('duplicate_confirmation_required различим, платёж не уходит без действия, токен из ответа', async ({ page }) => {
     const posts: unknown[] = [];
@@ -597,6 +618,12 @@ test.describe('3.10a-3c вопрос о повторной оплате', () => 
     await expect(page.locator(`[${PAYMENT_CONTINUE_ATTR}]`)).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(posts).toHaveLength(1);
+    await expect(page.locator('#payment-offer')).toBeChecked();
+    await page.locator('#payment-offer').uncheck();
+    await page.locator(`[${PAYMENT_CONFIRM_DUPLICATE_ATTR}]`).click();
+    await expect(page.locator('#payment-offer')).toBeFocused();
+    expect(posts).toHaveLength(1);
+    await page.locator('#payment-offer').check();
     await page.locator(`[${PAYMENT_CONFIRM_DUPLICATE_ATTR}]`).click();
     await expect.poll(() => posts.length).toBe(2);
     const second = posts[1] as { requestId: string; duplicateConfirmationToken?: string };
@@ -622,6 +649,11 @@ test.describe('3.10a-4a / 3.10a-4b / 3.10a-4d удержания и «друго
     await expect(page.locator(`[${PAYMENT_CONTINUE_ATTR}]`)).toBeVisible();
     await page.locator(`[${PAYMENT_CONTINUE_ATTR}]`).click();
     await expect(page.locator(`${FORM} [name="amount"]`)).toBeEditable();
+    for (const name of ['offer', 'consent']) {
+      const field = page.locator(`${FORM} [name="${name}"]`);
+      await expect(field).not.toBeChecked();
+      await field.check();
+    }
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect.poll(() => ids.length).toBe(2);
     expect(ids[0]).toBe(ids[1]);
@@ -885,6 +917,7 @@ test.describe('3.5a-1 клиент: пять GET на загрузке при п
       await page.locator(`${FORM} [name="amount"]`).fill('1');
       await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
       await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+      await page.locator(`${FORM} [name="offer"]`).check();
       await page.locator(`${FORM} [name="consent"]`).check();
       await page.locator(`${FORM} [type="submit"]`).click({ noWaitAfter: true });
       await expect.poll(() => yooKassaNavigationUrls(page).length).toBe(i + 1);
@@ -1429,12 +1462,14 @@ async function keyboardActivate(page: Page, selector: string) {
 }
 
 async function venueConsent(page: Page) {
-  const selector = `${FORM} [name="consent"]`;
-  if (!(await page.locator(selector).isChecked())) {
-    await keyboardFocus(page, selector);
-    await page.keyboard.press('Space');
+  for (const name of ['offer', 'consent']) {
+    const selector = `${FORM} [name="${name}"]`;
+    if (!(await page.locator(selector).isChecked())) {
+      await keyboardFocus(page, selector);
+      await page.keyboard.press('Space');
+    }
+    await expect(page.locator(selector)).toBeChecked();
   }
-  await expect(page.locator(selector)).toBeChecked();
 }
 
 async function fillVenueForm(page: Page) {
@@ -1565,7 +1600,8 @@ test.describe('remove-payment-venue: built form and saved attempts', () => {
     await resumeVenueForm(page);
     await submitVenueForm(page);
     await expect(page.locator(STATE('duplicate_confirmation_required'))).toBeVisible();
-    await expect(page.locator(`${FORM} input`)).toHaveCount(0);
+    await expect(page.locator(`${FORM} [name="amount"]`)).not.toBeEditable();
+    await expect(page.locator(`${FORM} [type="checkbox"]`)).toHaveCount(2);
     await expectSavedVenue(page, id, 'Казань');
     await keyboardActivate(page, `[${PAYMENT_CONFIRM_DUPLICATE_ATTR}]`);
     await expect(page.locator(STATE('verification_required'))).toBeVisible();

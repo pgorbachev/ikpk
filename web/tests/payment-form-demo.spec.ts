@@ -58,6 +58,7 @@ async function fillValid(page: Page) {
   await page.locator(`${FORM} [name="amount"]`).fill('1');
   await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
   await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+  await page.locator(`${FORM} [name="offer"]`).check();
   await page.locator(`${FORM} [name="consent"]`).check();
 }
 

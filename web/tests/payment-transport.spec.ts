@@ -300,6 +300,7 @@ test.describe('3a.3a-3 признак «места нет» снимается �
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect(page.locator('[data-payment-state="already_paid"]')).toBeVisible();
@@ -350,6 +351,7 @@ test.describe('3a.3a-3 признак «места нет» снимается �
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     // Момент «запрос в полёте» берётся у самого запроса, а не таймаутом и не признаком
     // кнопки: `aria-busy` скрипт ставит на кнопку ВХОДА, а не на submit — первая редакция
@@ -744,7 +746,16 @@ test.describe('3a.4 согласие на ПДн', () => {
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
     await page.locator(`${FORM} [type="submit"]`).click();
     expect(posts).toEqual([]);
-    await expect(page.getByText(/соглас/i)).toBeVisible();
+    await expect(page.locator('#payment-err-consent')).toBeVisible();
+    await expect(page.locator('#payment-err-offer')).toBeVisible();
+    await expect(page.locator('#payment-offer')).toBeFocused();
+    await expect(page.locator('#payment-offer')).toHaveAttribute('aria-describedby', 'payment-err-offer');
+    await page.locator('#payment-offer').press('Space');
+    await page.locator(`${FORM} [type="submit"]`).click();
+    await expect(page.locator('#payment-err-offer')).toBeHidden();
+    await expect(consent).toBeFocused();
+    await expect(consent).toHaveAttribute('aria-describedby', 'payment-err-consent');
+    expect(posts).toEqual([]);
     const consentId = await consent.getAttribute('id');
     expect(consentId, 'у отметки согласия нет id для label[for]').toBeTruthy();
     const labelled = page.locator(`${FORM} label[for="${consentId}"]`);
@@ -774,13 +785,25 @@ test.describe('3a.4 согласие на ПДн', () => {
     expect(res.ok()).toBe(true);
   });
 
-  test('оферта отмечена заранее и снять отметку нельзя', async ({ page }) => {
+  test('обе отметки независимы, обязательны и сбрасываются при открытии', async ({ page }) => {
     await openForm(page);
     const offer = page.locator(`${FORM} [name="offer"]`);
-    await expect(offer).toBeChecked();
-    await expect(offer).toBeDisabled();
-    await offer.click({ force: true });
-    await expect(offer).toBeChecked();
+    const consent = page.locator('#payment-consent');
+    for (const flag of [offer, consent]) {
+      await expect(flag).not.toBeChecked();
+      await expect(flag).toBeEnabled();
+      await flag.press('Space');
+      await expect(flag).toBeChecked();
+      await flag.press('Space');
+      await expect(flag).not.toBeChecked();
+    }
+    await offer.check();
+    await expect(consent).not.toBeChecked();
+    await consent.check();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-payment-entry]').first().click();
+    await expect(offer).not.toBeChecked();
+    await expect(consent).not.toBeChecked();
     const link = page.locator(`${FORM} a[href="/documents/publichnaya-oferta-s-pechatyu.pdf"]`);
     await expect(link).toHaveCount(1);
     const res = await page.request.get(new URL('/documents/publichnaya-oferta-s-pechatyu.pdf', page.url()).href);
@@ -805,6 +828,7 @@ test.describe('3a.5 честные состояния', () => {
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     const submit = page.locator(`${FORM} [type="submit"]`);
     await submit.focus();
@@ -869,6 +893,7 @@ test.describe('3a.7 защита от ботов', () => {
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect(page.locator('[data-payment-state="error"]')).toBeVisible();
@@ -895,6 +920,7 @@ test.describe('3a.7a повторная отправка не создаёт в�
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await page.locator(`${FORM} [type="submit"]`).click({ trial: true }).catch(() => undefined);
@@ -928,6 +954,7 @@ test.describe('3a.7a повторная отправка не создаёт в�
     await page.locator(`${FORM} [name="amount"]`).fill('1');
     await page.locator(`${FORM} [name="email"]`).fill('ivan@example.com');
     await page.locator(`${FORM} [name="phone"]`).fill('79111234567');
+    await page.locator(`${FORM} [name="offer"]`).check();
     await page.locator(`${FORM} [name="consent"]`).check();
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect(page.locator('[data-payment-state="unknown"]')).toBeVisible();
