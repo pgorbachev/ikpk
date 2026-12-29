@@ -7,6 +7,7 @@ import sitemap from '@astrojs/sitemap';
 import { DEMO193_ORIGIN } from './scripts/demo193-profile.mjs';
 import { serializeSitemapEntry, omitSitemapIndexLastmod } from './src/lib/sitemap-lastmod-serializer.mjs';
 import { teacherPageHref } from './src/lib/teacher-page-href.ts';
+import { publishPaymentTerms } from './scripts/lib/payment-terms-release.ts';
 import { publishManagedPdfRelease } from './scripts/lib/managed-pdf-release.ts';
 import { seminarBuildClock } from './scripts/lib/seminar-build-clock.mjs';
 
@@ -98,8 +99,9 @@ function preparePdfRelease(options) {
   const paymentEnabled = role !== '' && role !== 'ci';
   const dist = fileURLToPath(options.dir);
   if (!snapshotPath) throw new Error('PDF release requires a content snapshot');
-  if (publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, siteUrl: new URL(demoProfile || demoOutput ? demoSite : 'https://ikpk.su') })) return;
-  if (!paymentEnabled) rmSync(join(dist, 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
+  const managed = publishManagedPdfRelease({ snapshotPath, dist, paymentEnabled, siteUrl: new URL(demoProfile || demoOutput ? demoSite : 'https://ikpk.su') });
+  if (paymentEnabled) publishPaymentTerms(webRoot, dist);
+  else if (!managed) rmSync(join(dist, 'documents', 'publichnaya-oferta-s-pechatyu.pdf'), { force: true });
 }
 
 function preparePdfReleaseIntegration() {
