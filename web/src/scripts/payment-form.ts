@@ -324,7 +324,15 @@ function boot(formEl: HTMLFormElement) {
     setChrome({});
   }
 
-  function showNotStarted(name: 'error' | 'unknown') {
+  function showUncertainOutcome(name: 'error' | 'unknown') {
+    if (reachedCard(activeRequestId)) {
+      // Сбой продолжения не исключает списания на уже открытой странице оплаты.
+      holdStatuses.set(activeRequestId, { status: 'unknown' });
+      setState('unknown', 'Статус не удалось проверить. Свяжитесь с нами напрямую.');
+      stripFieldsDom();
+      setChrome({ warning: true, continue: true, other: true });
+      return;
+    }
     setState(name, NOT_STARTED);
     const stored = readFields()[activeRequestId];
     if (stored) applyFields(stored);
@@ -736,7 +744,7 @@ function boot(formEl: HTMLFormElement) {
       if (shouldUnlockAfter(res.status, json)) unlockSubmit();
     } catch {
       setDuplicate('');
-      showNotStarted('unknown');
+      showUncertainOutcome('unknown');
       unlockSubmit();
     }
   }
@@ -895,7 +903,7 @@ function boot(formEl: HTMLFormElement) {
       });
       return;
     }
-    showNotStarted('error');
+    showUncertainOutcome('error');
   }
 
   function startOtherSeminar() {
@@ -990,14 +998,7 @@ function boot(formEl: HTMLFormElement) {
       return;
     }
     if (status === 'unknown') {
-      if (!reachedCard(requestId)) {
-        showNotStarted('unknown');
-        openDialog();
-        return;
-      }
-      setState('unknown', 'Статус не удалось проверить. Свяжитесь с нами напрямую.');
-      stripFieldsDom();
-      setChrome({ warning: true, continue: true, other: true });
+      showUncertainOutcome('unknown');
       openDialog();
       return;
     }

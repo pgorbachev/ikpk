@@ -633,6 +633,45 @@ test('серверные ошибки обеих отметок привязан
   await expect.poll(() => checks).toEqual(['POST', 'GET']);
 });
 
+for (const failure of ['обрыв POST', 'created без адреса'] as const) {
+  test(`после перехода к карте и продолжения: ${failure} сохраняет предупреждение`, async ({ page }) => {
+    const ids: string[] = [];
+    await page.route(/\/payments(\/|$)/, async route => {
+      const req = route.request();
+      if (req.method() === 'GET') return route.fulfill({ json: { status: 'pending' } });
+      ids.push(req.postDataJSON().requestId);
+      if (ids.length === 2) {
+        if (failure === 'обрыв POST') return route.abort();
+        return route.fulfill({ status: 201, json: { status: 'created' } });
+      }
+      return route.fulfill({ status: 201, json: { status: 'created', confirmationUrl: 'https://yookassa.test/c' } });
+    });
+    await openForm(page);
+    await fillValid(page);
+    await page.locator('[data-payment-submit]').click({ noWaitAfter: true });
+    await expect.poll(() => yooKassaNavigationUrls(page)).toHaveLength(1);
+    await gotoOplata(page);
+    await expect(page.locator(STATE('pending'))).toBeVisible();
+    const resume = page.locator(`[${PAYMENT_CONTINUE_ATTR}]`);
+    await resume.click();
+    await page.locator('#payment-offer').check();
+    await page.locator('#payment-consent').check();
+    await page.locator('[data-payment-submit]').click();
+    await expect(page.locator(STATE('pending'))).toHaveCount(0);
+    await expect(page.getByText(/оплата не началась|деньги не списаны/i)).toHaveCount(0);
+    await expect(page.locator(`[${PAYMENT_HOLD_WARNING_ATTR}]`)).toBeVisible();
+    await expect(page.locator(`[${PAYMENT_OTHER_SEMINAR_ATTR}]`)).toBeVisible();
+    await resume.click();
+    for (const id of ['#payment-offer', '#payment-consent']) {
+      const flag = page.locator(id);
+      await expect(flag).not.toBeChecked();
+      await flag.check();
+    }
+    await page.locator('[data-payment-submit]').click({ noWaitAfter: true });
+    await expect.poll(() => ids).toEqual([ids[0], ids[0], ids[0]]);
+  });
+}
+
 test('повторный отказ при недоступном статусе сохраняет удержание и предупреждение', async ({ page }) => {
   const id = randomUUID();
   await seedHolds(page, [id]);
