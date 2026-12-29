@@ -74,8 +74,12 @@ function privateTarget(webRoot: string, dist: string) {
   if (!process.env.PAYMENTS_TERMS_DIR && existsSync(dirname(target)) && !lstatSync(dirname(target)).isDirectory()) {
     throw new Error('Invalid private payment output directory');
   }
-  for (const root of [dist, join(webRoot, 'public'), ...['dist', 'dist-demo', 'dist-stand', 'dist-demo193'].map(name => join(webRoot, name))]) {
-    const rel = relative(canonical(root), canonical(target));
+  // Reserve every build profile even before its public directory exists.
+  const profiles = ['demo', 'stand', 'demo193'];
+  const outputs = profiles.map(profile => join(webRoot, `dist-${profile}`));
+  const destination = canonical(target);
+  for (const root of [dist, join(webRoot, 'public'), join(webRoot, 'dist'), ...outputs]) {
+    const rel = relative(canonical(root), destination);
     if (rel !== '..' && !rel.startsWith('..' + sep)) throw new Error('Payment terms must stay outside public output');
   }
   return target;

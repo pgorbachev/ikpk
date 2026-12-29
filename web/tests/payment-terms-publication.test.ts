@@ -124,6 +124,20 @@ it('закрывает прямую публикацию и выход чере�
   }
 });
 
+it.each(['demo', 'stand', 'demo193'])('закрывает запись в ещё не собранный профиль %s и через ссылку на его вывод', profile => {
+  const { root, publish } = fixture();
+  const output = join(root, `dist-${profile}`);
+  vi.stubEnv('PAYMENTS_TERMS_DIR', join(output, 'private'));
+  expect(publish).toThrow(/outside public output/);
+  expect(existsSync(output)).toBe(false);
+  mkdirSync(output);
+  const alias = join(root, 'alias');
+  symlinkSync(output, alias);
+  vi.stubEnv('PAYMENTS_TERMS_DIR', join(alias, 'private'));
+  expect(publish).toThrow(/outside public output/);
+  expect(existsSync(join(output, 'private'))).toBe(false);
+});
+
 it('при смене текста политики привязывает другую ревизию, предыдущий выпуск не изменяется', () => {
   const first = fixture();
   first.publish();
