@@ -161,6 +161,12 @@ it('отвечает только по текущему комплекту по�
   writeFileSync(join(policy, 'index.html'), 'other');
   expect((await postPayments(service.url, validPayload())).status).toBe(503);
   writeFileSync(join(policy, 'index.html'), 'policy');
+  const offer = join(release, 'documents/publichnaya-oferta-s-pechatyu.pdf');
+  mkdirSync(join(release, 'documents'));
+  expect((await postPayments(service.url, validPayload())).status).toBe(503);
+  writeFileSync(offer, '%PDF-1.4 changed');
+  expect((await postPayments(service.url, validPayload())).status).toBe(503);
+  writeFileSync(offer, readFileSync(join(root, '.payment-terms', 'r1', 'offer.pdf')));
   expect((await postPayments(service.url, validPayload())).status).toBe(201);
   writeFileSync(page, '<form data-terms-revision="old">');
   expect((await postPayments(service.url, validPayload({ amount: 2 }))).status).toBe(503);

@@ -15,7 +15,7 @@ type Context = {
 };
 
 const firstAddress = 'info@ikpk.su';
-const statusValues = new Set(['ready', 'unconfigured', 'expired', 'paused', 'error']);
+const statusValues = new Set(['ready', 'unconfigured', 'expired', 'paused', 'error', 'recipient_conflict']);
 const list = (value?: string) => value?.split(',').map(item => item.trim()).filter(Boolean) ?? [];
 const allowed = (address: unknown): address is string =>
   typeof address === 'string' && address.length <= 254 &&
@@ -78,6 +78,7 @@ export function registerPaymentMail(strapi) {
   const drafts = new Map<number, { connection: Connection; until: number }>();
   const actions = new Map<number, { actionId: string; connectionId: string; recipientVersion: number; until: number }>();
   let lastPoll = 0;
+  let serviceRecipientVersion = 0;
   let mailStatus = 'unconfigured';
   const open = () => openMailStore(strapi.dirs.static.public);
 
@@ -106,6 +107,7 @@ export function registerPaymentMail(strapi) {
         }
         const status = ctx.get('x-mail-status');
         lastPoll = Date.now();
+        serviceRecipientVersion = Number(ctx.get('x-recipient-version') || '0');
         mailStatus = statusValues.has(status) ? status : 'error';
         ctx.body = { connection: state.connection, recipient: allowed(state.recipient?.address) ? state.recipient : null };
       } catch {
@@ -208,17 +210,23 @@ export function registerPaymentMail(strapi) {
               ctx.body = { result };
             } else if (operation === 'recipient') {
               const address = body.address;
-              if (!only(body, ['version', 'address']) || !allowed(address) ||
+              const conflict = mailStatus === 'recipient_conflict' && Date.now() - lastPoll < 60_000;
+              if (!only(body, ['version', 'address', 'recover']) || !allowed(address) ||
                   (!addressVersion && address !== firstAddress)) return reject(ctx, 400);
-              if (body.version !== addressVersion || address === state.recipient?.address ||
+              if (body.version !== addressVersion || (address === state.recipient?.address && !conflict) ||
+                  (conflict ? body.recover !== true : body.recover !== undefined) ||
                   (state.confirming && state.confirming.recipient.address !== address)) return reject(ctx, 409);
-              const recipient = { version: addressVersion + 1, address };
+              const next = conflict ? Math.max(addressVersion, serviceRecipientVersion) + 1 : addressVersion + 1;
+              if (!Number.isSafeInteger(next)) return reject(ctx, 409);
+              const recipient = { version: next, address };
               state.confirming = { recipient, actor };
               audit(state, actor, operation, 'pending', { recipientVersion: recipient.version, address });
               store.save(state);
               result = await callPayments('recipient', { recipient });
-              if (result === 'applied') setRecipient(state);
-              else {
+              if (result === 'applied') {
+                setRecipient(state);
+                if (conflict) mailStatus = 'expired';
+              } else {
                 if (result !== 'unknown') delete state.confirming;
                 audit(state, actor, operation, result, { recipientVersion: recipient.version, address });
               }

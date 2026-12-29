@@ -277,7 +277,14 @@ function boot(formEl: HTMLFormElement) {
       const raw = JSON.parse(localStorage.getItem(HOLD_KEY) ?? '[]') as Hold[];
       const now = Date.now();
       const live = raw.filter((h) => now - h.createdAt <= TTL_MS);
-      if (live.length !== raw.length && live.length <= MAX_HOLDS) writeHolds(live);
+      if (live.length !== raw.length && live.length <= MAX_HOLDS) {
+        const fields = readFields();
+        for (const hold of raw) {
+          if (!live.some(h => h.requestId === hold.requestId)) delete fields[hold.requestId];
+        }
+        try { writeFields(fields); } catch { /* sessionStorage may be disabled */ }
+        writeHolds(live);
+      }
       return live;
     } catch {
       return [];

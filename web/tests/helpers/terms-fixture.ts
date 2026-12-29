@@ -11,7 +11,7 @@ const manifest = {
   consentText: 'Согласен на обработку персональных данных для приёма и обработки платежа за обучение, включая передачу необходимых данных ЮKassa. ИКПК бессрочно хранит записи о подтверждениях в журналах сайта',
   offerLabel: 'Публичная оферта',
   privacyLabel: 'Политика конфиденциальности',
-  offerUrl: '/documents/offer.pdf',
+  offerUrl: '/documents/publichnaya-oferta-s-pechatyu.pdf',
   privacyUrl: '/politika-konfidencialnosti',
   offerSha256: hash(offer),
   privacySha256: hash(privacy),

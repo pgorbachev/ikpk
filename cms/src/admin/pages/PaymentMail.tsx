@@ -16,6 +16,7 @@ type Connection = {
 };
 
 const statuses = {
+  recipient_conflict: 'Версии получателя расходятся. Сверьте адрес и историю изменений с оператором перед подтверждением.',
   unconfigured: 'Почта не настроена', ready: 'Сервис отправки готов', paused: 'Отправка приостановлена',
   expired: 'Ожидаем подтверждения от сервиса отправки', error: 'Ошибка сервиса отправки',
 };
@@ -87,6 +88,7 @@ export default function PaymentMail() {
   const recipient = view?.recipient;
   const dirty = Boolean(connection && (password || draft || connection.host !== profile.host ||
     String(connection.port) !== profile.port || connection.login !== profile.login));
+  const recover = view?.status === 'recipient_conflict';
   const addressChanged = recipient?.address !== address;
   const disabled = busy || !view?.ready;
   const pending = connection?.pending || recipient?.pending;
@@ -178,18 +180,18 @@ export default function PaymentMail() {
                   .map(item => <SingleSelectOption key={item} value={item}>{item}</SingleSelectOption>)}
               </SingleSelect>
             </Field.Root>
-            {addressChanged && <Typography>После смены адреса ожидающие письма прежнему получателю будут отменены.</Typography>}
+            {(addressChanged || recover) && <Typography>После смены версии ожидающие письма прежнему получателю будут отменены.</Typography>}
             <Flex><Button disabled={disabled || dirty || !view.addresses?.includes(address) ||
-              (!!recipient.version && !addressChanged && !recipient.pending)}
-              onClick={() => send('recipient', { address, version: recipient.version })}>
-              {recipient.pending ? 'Повторить подтверждение' : 'Подтвердить получателя'}
+              (!!recipient.version && !addressChanged && !recipient.pending && !recover)}
+              onClick={() => send('recipient', { address, version: recipient.version, ...(recover ? { recover: true } : {}) })}>
+              {recover ? 'Подтвердить после сверки' : recipient.pending ? 'Повторить подтверждение' : 'Подтвердить получателя'}
             </Button></Flex>
           </>}
           {recipient.pending && <Typography>Ожидаем подтверждения нового адреса от сервиса отправки.</Typography>}
           {view.canConnect && <>
             <Typography tag="h2" variant="beta">Проверка отправки</Typography>
             <Typography>Одно письмо на подтверждённый адрес без данных посетителей и вложений.</Typography>
-            <Flex><Button variant="secondary" disabled={disabled || dirty || !!pending || addressChanged || !view.actionId}
+            <Flex><Button variant="secondary" disabled={disabled || dirty || !!pending || recover || addressChanged || !view.actionId}
               onClick={() => send('test', {
                 actionId: view.actionId, connectionId: connection?.id, recipientVersion: recipient.version,
               })}>Отправить тестовое письмо</Button></Flex>

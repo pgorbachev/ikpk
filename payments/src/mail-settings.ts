@@ -115,7 +115,8 @@ export class MailSettings {
     }
   }
   get status() {
-    if (this.broken || this.state.recipientConflict) return 'error';
+    if (this.broken) return 'error';
+    if (this.state.recipientConflict) return 'recipient_conflict';
     if (this.now() >= this.until) this.connection = undefined;
     if (this.state.paused) return 'paused';
     if (!this.state.recipient || !this.state.connection) return 'unconfigured';

@@ -257,3 +257,17 @@ test('Нет настройки — нет внешнего запроса. По
     ['check', 'apply', 'apply'],
   );
 });
+
+test('После отката к прежнему адресу оператор вручную подтверждает новую версию того же ящика', async t => {
+  const {request, auth, calls} = setup(t);
+  assert.equal((await request('recipient',recipient)).result,'applied');
+  const same = {...recipient,version:1};
+  assert.equal((await request('recipient',same)).status,409);
+  await request('config',undefined,3,{...auth,'x-mail-status':'recipient_conflict','x-recipient-version':'2'});
+  assert.equal((await request()).status,'recipient_conflict');
+  assert.equal((await request('recipient',same)).status,409);
+  assert.equal((await request('recipient',{...same,recover:true})).result,'applied');
+  assert.equal(calls.at(-1).recipient.version,3);
+  assert.equal((await request()).recipient.version,3);
+  assert.equal((await request('recipient',{...same,version:3,recover:true})).status,409);
+});
