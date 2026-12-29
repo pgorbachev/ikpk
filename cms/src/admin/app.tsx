@@ -39,6 +39,12 @@ export default {
   },
   register(app: StrapiApp) {
     app.router.addRoute(contentManagerHomeRoute());
+    app.addSettingsLink('global', {
+      id: 'payment-mail', to: 'payment-mail',
+      intlLabel: { id: 'payment-mail.settings', defaultMessage: 'Почта' },
+      permissions: [{ action: 'admin::roles.read', subject: null }],
+      Component: () => import('./pages/PaymentMail'),
+    });
     app.router.addRoute({
       path: 'site-contact-phones',
       loader: () => new Response(null, {
