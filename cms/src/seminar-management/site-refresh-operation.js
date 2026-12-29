@@ -1,4 +1,4 @@
-import { constants, cpSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, realpathSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { constants, chmodSync, cpSync, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, realpathSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
@@ -630,6 +630,7 @@ const CHILD_KEYS = [
   'IKPK_CAPTURE_ROOT',
   'PAYMENT_ROLE',
   'PAYMENT_ENDPOINT_PROD',
+  'WEB_PAYMENT_CONFIRMATION_MAIL',
   'DEMO_FORMS',
   'CHAT_LOADER_SRC',
   'CHAT_OFFLINE_MESSAGE',
@@ -756,6 +757,11 @@ export function switchCurrent(webRoot, releaseId, expectedPrevious = undefined) 
   const releasesInfo = lstatSync(join(webRoot, 'releases'));
   if (!releasesInfo.isDirectory() || releasesInfo.isSymbolicLink()
       || !targetInfo.isDirectory() || targetInfo.isSymbolicLink()) throw new Error('release-not-directory');
+  // The unmanaged restore path does not rebuild or restage the candidate.
+  const paymentPage = join(target, 'oplata', 'index.html');
+  if (existsSync(paymentPage) && /data-payment-role="(?:prod|stand)"/.test(readFileSync(paymentPage, 'utf8'))) {
+    readPaymentTerms(join(webRoot, '.payment-terms', releaseId), target);
+  }
   const link = join(webRoot, 'current');
   let previous = null;
   try {
@@ -834,6 +840,57 @@ export function publishTree(distDir, webRoot, releaseId, identity, managed = fal
   cpSync(distDir, releaseDir, { recursive: true });
   writeFileSync(join(releaseDir, 'release.json'), `${JSON.stringify(declared, null, 2)}\n`);
   return releaseDir;
+}
+
+function readPaymentTerms(source, releaseDir) {
+  if (![dirname(source), source].every(dir => lstatSync(dir).isDirectory())) {
+    throw new Error('unsafe payment terms directory');
+  }
+  const bytes = path => {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.nlink !== 1 || st.size > 10 * 1024 * 1024) throw new Error('unsafe payment terms file');
+    return readFileSync(path, { flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+  };
+  const manifest = bytes(join(source, 'manifest.json'));
+  const offer = bytes(join(source, 'offer.pdf'));
+  const privacy = bytes(join(source, 'privacy.txt'));
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  const metadata = JSON.parse(manifest.toString());
+  const html = bytes(join(releaseDir, 'oplata', 'index.html')).toString();
+  const revisions = [...html.matchAll(/\bdata-terms-revision="([^"]*)"/g)];
+  if (revisions.length !== 1 || revisions[0][1] !== sha(manifest) ||
+      metadata.offerSha256 !== sha(offer) || metadata.privacySha256 !== sha(privacy) ||
+      !/^\/documents\/(?:site\/[a-f0-9]{64}|publichnaya-oferta-s-pechatyu)\.pdf$/.test(metadata.offerUrl) ||
+      !offer.equals(bytes(join(releaseDir, metadata.offerUrl)))) {
+    throw new Error('private payment terms do not match the candidate release');
+  }
+  return { manifest, offer, privacy };
+}
+
+// The public release and this private sibling are selected by the same current pointer.
+// Managed releases pass the private candidate to the privileged publisher for sealing.
+export function stagePaymentTerms(web, webRoot, releaseId, releaseDir, managed) {
+  if (!/^content-\d{1,20}$/.test(releaseId)) throw new Error('invalid payment terms release ID');
+  const source = join(web, '.payment-terms', 'dist');
+  const parent = join(webRoot, managed ? '.cms-publication-candidates' : '.payment-terms');
+  const target = join(parent, managed ? releaseId + '.terms' : releaseId);
+  const base = lstatSync(parent);
+  // On unmanaged hosts the operator prepares .payment-terms as 2750 CMS:ikpk-payments.
+  if (!base.isDirectory() || base.uid !== process.geteuid() || (base.mode & 0o7777) !== (managed ? 0o700 : 0o2750)) {
+    throw new Error('private payment directory is not provisioned');
+  }
+  const { manifest, offer, privacy } = readPaymentTerms(source, releaseDir);
+  mkdirSync(target, { mode: 0o700 });
+  for (const [name, data] of [['offer.pdf', offer], ['privacy.txt', privacy], ['manifest.json', manifest]]) {
+    const file = join(target, name);
+    writeFileSync(file, data, { mode: 0o600, flag: 'wx', flush: true });
+    if (!managed) {
+      if (lstatSync(file).gid !== base.gid) throw new Error('payment terms group inheritance failed');
+      chmodSync(file, 0o640);
+    }
+  }
+  if (!managed) chmodSync(target, 0o750);
+  return target;
 }
 
 export function handoffManagedRelease(lockFd, request, spawn = spawnSync) {

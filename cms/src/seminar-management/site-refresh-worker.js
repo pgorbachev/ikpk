@@ -18,6 +18,7 @@ import {
   runRefresh,
   readStateFile,
   siteBuildEnv,
+  stagePaymentTerms,
   switchCurrent,
   withPublicationLock,
   verifyRelease,
@@ -296,6 +297,10 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
           return { ok: false, detail: 'В кандидате отсутствуют опубликованные версии PDF.' };
         }
         const releaseDir = publishTree(dist, webRoot, releaseId, identity, managed);
+        const role = buildEnv.PAYMENT_ROLE ?? process.env.PAYMENT_ROLE;
+        const terms = role === 'prod' || role === 'stand'
+          ? stagePaymentTerms(web, webRoot, releaseId, releaseDir, managed)
+          : undefined;
         if (staging194) {
           const checked = checkRegistration('check', releaseDir, snapshotSha, buildNow);
           if (!checked.ok) return checked;
@@ -306,7 +311,7 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
         if (managed) {
           const hashed = managedCandidateDigest(workspace, releaseDir, registrationConfirmation?.digest);
           if (!hashed.ok) return hashed;
-          managedCandidate = { releaseDir, treeDigest: hashed.digest };
+          managedCandidate = { releaseDir, terms, treeDigest: hashed.digest };
         }
         return { ok: true, releaseId, identity };
       },
@@ -329,6 +334,7 @@ async function executeRefreshUnderLock(workspace, webRoot, registryReader, lockF
   });
   if (result?.status === 'succeeded' && buildOutputName) {
     try {
+      if (managedCandidate?.terms) rmSync(managedCandidate.terms, { recursive: true, force: true });
       if (managedCandidate) rmSync(managedCandidate.releaseDir, { recursive: true, force: true });
       removeBuiltOutput(workspace, buildOutputName);
       removeBuiltOutput(workspace, 'dist-snapshot');
