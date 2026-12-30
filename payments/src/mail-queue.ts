@@ -30,6 +30,7 @@ type Fields = {
   patronymic: string;
 };
 type Job = {
+  period: string;
   fields: Fields;
   id: string;
   createdAt: string;
@@ -96,6 +97,7 @@ function retain(dir: string, terms: Terms) {
 export class MailQueue {
   private timer?: NodeJS.Timeout;
   private running = false;
+  private rerun = false;
   private closed = false;
   private root: string;
   constructor(
@@ -139,13 +141,15 @@ export class MailQueue {
   }
 
   enqueue(record: PaymentRecord, terms: Terms, f: Fields) {
-    if (!terms.manifest.mailEnabled) return;
+    const period = this.settings.period;
+    if (!period || !terms.manifest.mailEnabled || !terms.manifest.mailConsentText) return;
     const dest = this.settings.recipient;
     if (!dest) {
       alertOperator('skipped');
       return;
     }
     const job: Job = {
+      period,
       fields: f,
       id: record.confirmationId!,
       version: dest.version,
@@ -163,6 +167,10 @@ export class MailQueue {
       }
       try {
         mkdirSync(this.root, { recursive: true, mode: 0o700 });
+        if (job.period !== this.settings.period) {
+          this.outcome(job, 'cancelled');
+          return;
+        }
         const jobs = readdirSync(this.root).filter((n) => n.endsWith('.job'));
         const json = JSON.stringify(job);
         const fs = statfsSync(this.root);
@@ -185,7 +193,11 @@ export class MailQueue {
     // Deletion precedes best-effort outcome history. A crash with started=true
     // must never turn an ambiguous SMTP transfer into a second delivery.
     unlinkSync(path);
-    if (result !== 'accepted') alertOperator(result);
+    this.outcome(job, result);
+  }
+
+  private outcome(job: Job, result: string) {
+    if (result !== 'accepted' && result !== 'cancelled') alertOperator(result);
     writePrivateAtomic(
       join(this.root, job.id + '.result'),
       JSON.stringify({
@@ -197,7 +209,14 @@ export class MailQueue {
   }
 
   async run() {
-    if (this.running || this.closed || !existsSync(this.root)) return;
+    if (this.closed || !existsSync(this.root)) return;
+    if (this.running) {
+      // A job or a cancellation can arrive while a previous directory
+      // snapshot is waiting for SMTP. Sweep again as soon as it settles.
+      this.rerun = true;
+      return;
+    }
+    this.rerun = false;
     this.running = true;
     try {
       let current: Map<string | undefined, PaymentRecord> | undefined;
@@ -221,6 +240,10 @@ export class MailQueue {
           const record = current.get(job.id);
           if (job.started) {
             done('unknown');
+            continue;
+          }
+          if (!job.period || job.period !== this.settings.period) {
+            done('cancelled');
             continue;
           }
           if (Date.parse(job.createdAt) + expiry <= this.now()) {
@@ -258,7 +281,13 @@ export class MailQueue {
             job.started = true;
             save();
           });
-          if (result === 'waiting') continue;
+          if (result === 'waiting' || result === 'temporary' || result === 'pause') {
+            if (job.period !== this.settings.period) {
+              done('cancelled');
+              continue;
+            }
+            if (result === 'waiting') continue;
+          }
           if (Date.parse(job.createdAt) + expiry <= this.now() && result !== 'accepted') {
             done('expired');
             continue;
@@ -288,6 +317,7 @@ export class MailQueue {
       alertOperator('queue_failed');
     } finally {
       this.running = false;
+      if (this.rerun) void this.run();
     }
   }
 }

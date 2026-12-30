@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writePrivateAtomic } from './atomic-file.js';
@@ -6,6 +6,7 @@ import { HOST, SENDER, smtpTransport, type Connection, type Letter, type Outcome
 
 type Recipient = { address: string; version: number };
 type Stamp = {
+  automatic?: { version: number; period: string | null };
   connection?: { version: number; id: string; tag: string };
   recipient?: Recipient;
   paused?: boolean;
@@ -70,6 +71,11 @@ export class MailSettings {
         if (
           !this.state ||
           typeof this.state !== 'object' ||
+          Array.isArray(this.state) ||
+          (this.state.automatic !== undefined &&
+            (!validVersion(this.state.automatic.version) ||
+              (this.state.automatic.period !== null &&
+                (typeof this.state.automatic.period !== 'string' || !uuid.test(this.state.automatic.period))))) ||
           (this.state.connection && !validVersion(this.state.connection.version)) ||
           (this.state.recipient && !this.validRecipient(this.state.recipient))
         )
@@ -128,6 +134,32 @@ export class MailSettings {
   get recipient() {
     return this.status === 'ready' ? this.state.recipient : undefined;
   }
+  get period() {
+    return this.broken ? null : this.state.automatic?.period ?? null;
+  }
+
+  get mode() {
+    if (this.broken) return;
+    return { enabled: !!this.period, version: this.state.automatic?.version ?? 0 };
+  }
+
+  // This synchronous commit shares the payment admission event loop. Turning
+  // off must not wait for a busy or unavailable SMTP connection.
+  changeMode(body: Record<string, unknown>, hasMailEdition: boolean) {
+    const current = this.mode;
+    if (!current || !body || typeof body !== 'object' || Array.isArray(body) ||
+        typeof body.enabled !== 'boolean' || body.enabled === current.enabled ||
+        body.version !== current.version || !Number.isSafeInteger(current.version + 1)) return 'blocked';
+    if (body.enabled) {
+      const dest = this.recipient;
+      if (!hasMailEdition || !dest || this.busy || this.afterTransfer ||
+          !exact(body, ['enabled', 'version', 'connectionId', 'recipientVersion']) ||
+          body.connectionId !== this.connection?.id || body.recipientVersion !== dest.version) return 'blocked';
+    } else if (!exact(body, ['enabled', 'version'])) return 'blocked';
+    this.save({ automatic: { version: current.version + 1, period: body.enabled ? randomUUID() : null } });
+    return 'applied';
+  }
+
   get currentVersion() {
     return this.state.recipient?.version;
   }

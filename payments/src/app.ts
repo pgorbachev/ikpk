@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
-import { evidence, moscowTime, lockTerms, activeTerms, type Terms } from './terms.js';
+import { evidence, moscowTime, lockTerms, activeTerms, mailEdition, type Terms } from './terms.js';
 import { MailSettings } from './mail-settings.js';
 import { MailQueue } from './mail-queue.js';
 import type { Smtp } from './smtp.js';
@@ -525,7 +525,7 @@ export function createPaymentService(opts: ServiceOpts) {
     );
   }
 
-  function rateLimited(kind: 'POST' | 'GET', ip: string): boolean {
+  function rateLimited(kind: 'POST' | 'GET' | 'terms', ip: string): boolean {
     const max = Number(kind === 'POST' ? env.PAYMENT_POST_RATE_LIMIT : env.PAYMENT_GET_RATE_LIMIT);
     if (!Number.isFinite(max) || max <= 0) return false;
     const windowMs = Number(env.PAYMENT_RATE_LIMIT_WINDOW_MS ?? 60_000);
@@ -693,7 +693,7 @@ export function createPaymentService(opts: ServiceOpts) {
     let unlock;
     try {
       unlock = lockTerms(env);
-      terms = activeTerms(env, dataDir);
+      terms = selectedTerms().terms;
     } catch {
       unlock?.();
       return {
@@ -795,7 +795,7 @@ export function createPaymentService(opts: ServiceOpts) {
       const createdAt = nowFn().toISOString();
       const draft: PaymentRecord = {
         ...evidence(terms.manifest),
-        ...(terms.manifest.mailEnabled && mailSettings.recipient ? { mailExpected: true as const } : {}),
+        ...(terms.manifest.mailEnabled && mailSettings.period && mailSettings.recipient ? { mailExpected: true as const } : {}),
         requestId: body.requestId,
         yookassaPaymentId: null,
         status: 'unknown',
@@ -1033,6 +1033,20 @@ export function createPaymentService(opts: ServiceOpts) {
     return { status: 200, body: { ok: true } };
   }
 
+  function selectedTerms() {
+    const base = activeTerms(env, dataDir);
+    const terms = mailSettings.period ? mailEdition(base) ?? base : base;
+    return { baseRevision: base.revision, terms };
+  }
+
+  function hasMailEdition() {
+    try {
+      return !!mailEdition(activeTerms(env, dataDir));
+    } catch {
+      return false;
+    }
+  }
+
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -1053,6 +1067,22 @@ export function createPaymentService(opts: ServiceOpts) {
         }
         try {
           const payload = JSON.parse(await readBody(req,8192));
+          if (url.pathname === '/internal/mail/mode') {
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length) {
+              send(400, { status: 'error' });
+              return;
+            }
+            const mode = mailSettings.mode;
+            if (!mode) send(503, { status: 'error' });
+            else send(200, { ...mode, ready: !!mailSettings.recipient && hasMailEdition() });
+            return;
+          }
+          if (url.pathname === '/internal/mail/automatic') {
+            const status = mailSettings.changeMode(payload, payload?.enabled === true && hasMailEdition());
+            send(200, { status });
+            if (status === 'applied' && !payload.enabled) void mailQueue.run();
+            return;
+          }
           const status = await mailSettings.admin(url.pathname.slice('/internal/mail/'.length),payload);
           send(200,{status});
           if (status === 'applied') void mailQueue.run();
@@ -1081,6 +1111,24 @@ export function createPaymentService(opts: ServiceOpts) {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/payments' && url.search === '?terms') {
+        if (rateLimited('terms', clientIp(req))) {
+          send(429, { status: 'rejected' });
+          return;
+        }
+        try {
+          const { baseRevision, terms } = selectedTerms();
+          send(200, {
+            baseRevision,
+            termsRevision: terms.revision,
+            mailEnabled: terms.manifest.mailEnabled,
+            consentText: terms.manifest.consentText,
+          });
+        } catch {
+          send(503, { status: 'terms_unavailable' });
+        }
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/payments') {
         const result = await exclusive(() => handlePost(req));
         send(result.status, result.body);
