@@ -192,9 +192,10 @@ export function registerPaymentMail(strapi) {
               if (typeof enabled !== 'boolean' || typeof modeVersion !== 'number' ||
                   !Number.isSafeInteger(modeVersion) || modeVersion < 0) return reject(ctx, 400);
               if (enabled) {
-                if (!only(body, ['enabled', 'version', 'acknowledged', 'connectionId', 'recipientVersion']) ||
+                if (!only(body, ['enabled', 'version', 'acknowledged', 'connectionId', 'recipientVersion', 'recipientAddress']) ||
                     body.acknowledged !== true) return reject(ctx, 400);
                 if (!state.connection || !allowed(state.recipient?.address) || state.applying || state.confirming ||
+                    body.recipientAddress !== state.recipient?.address ||
                     connectionId !== state.connection.id || recipientVersion !== addressVersion) return reject(ctx, 409);
               } else if (!only(body, ['enabled', 'version'])) return reject(ctx, 400);
 
@@ -203,7 +204,7 @@ export function registerPaymentMail(strapi) {
               audit(state, actor, operation, 'pending', change);
               store.save(state);
               result = await callPayments('automatic', {
-                enabled, version: modeVersion, ...(enabled ? { connectionId, recipientVersion } : {}),
+                enabled, version: modeVersion, ...(enabled ? { connectionId, recipientVersion, recipientAddress: state.recipient.address } : {}),
               });
               audit(state, actor, operation, result, change);
               if (result === 'blocked') reject(ctx, 409);

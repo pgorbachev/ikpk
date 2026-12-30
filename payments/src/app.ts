@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
-import { evidence, moscowTime, lockTerms, activeTerms, mailEdition, type Terms } from './terms.js';
+import { evidence, moscowTime, lockTerms, activeTerms, mailEdition } from './terms.js';
 import { MailSettings } from './mail-settings.js';
 import { MailQueue } from './mail-queue.js';
 import type { Smtp } from './smtp.js';
@@ -689,11 +689,11 @@ export function createPaymentService(opts: ServiceOpts) {
     } catch {
       return { status: 400, body: { status: 'rejected', errors: [{ field: '_body', message: 'invalid json' }] } };
     }
-    let terms: Terms;
+    let edition: ReturnType<typeof selectedTerms>;
     let unlock;
     try {
       unlock = lockTerms(env);
-      terms = selectedTerms().terms;
+      edition = selectedTerms();
     } catch {
       unlock?.();
       return {
@@ -704,11 +704,12 @@ export function createPaymentService(opts: ServiceOpts) {
     try {
       // Admission is synchronous up to the first operator request. Release
       // before waiting for that request, including every early rejection.
-      return processPost(parsed, raw, terms);
+      return processPost(parsed, raw, edition);
     } finally { unlock?.(); }
   }
 
-  async function processPost(parsed:unknown, raw:string, terms:Terms):Promise<{status:number;body:unknown}> {
+  async function processPost(parsed:unknown, raw:string, edition:ReturnType<typeof selectedTerms>):Promise<{status:number;body:unknown}> {
+    const { terms, currentTerms } = edition;
     const input = (parsed ?? {}) as Record<string, unknown>;
     const errors: FieldError[] = [];
     for (const field of ['offer', 'consent']) {
@@ -720,7 +721,10 @@ export function createPaymentService(opts: ServiceOpts) {
     if (errors.length) {
       return {
         status: 422,
-        body: { status: 'rejected', errors: validated.ok ? errors : [...validated.errors, ...errors] },
+        body: {
+          status: 'rejected', errors: validated.ok ? errors : [...validated.errors, ...errors],
+          ...(terms.manifest.mailConsentText && input.termsRevision !== terms.revision ? { currentTerms } : {}),
+        },
       };
     }
     if (!validated.ok) {
@@ -1036,7 +1040,11 @@ export function createPaymentService(opts: ServiceOpts) {
   function selectedTerms() {
     const base = activeTerms(env, dataDir);
     const terms = mailSettings.period ? mailEdition(base) ?? base : base;
-    return { baseRevision: base.revision, terms };
+    const currentTerms = {
+      baseRevision: base.revision, termsRevision: terms.revision,
+      mailEnabled: terms.manifest.mailEnabled, consentText: terms.manifest.consentText,
+    };
+    return { currentTerms, terms };
   }
 
   function hasMailEdition() {
@@ -1117,13 +1125,7 @@ export function createPaymentService(opts: ServiceOpts) {
           return;
         }
         try {
-          const { baseRevision, terms } = selectedTerms();
-          send(200, {
-            baseRevision,
-            termsRevision: terms.revision,
-            mailEnabled: terms.manifest.mailEnabled,
-            consentText: terms.manifest.consentText,
-          });
+          send(200, selectedTerms().currentTerms);
         } catch {
           send(503, { status: 'terms_unavailable' });
         }

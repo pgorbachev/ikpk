@@ -367,13 +367,14 @@ test('Автоматическая отправка требует соглас�
   assert.equal(initial.connection.login, profile.login);
   assert.equal(initial.connection.hasPassword, false);
   assert.equal(initial.recipient.address, recipient.address);
-  const enable = { enabled: true, version: 0, acknowledged: true, connectionId: 'stale', recipientVersion: 1 };
+  const enable = { enabled: true, version: 0, acknowledged: true, connectionId: 'stale', recipientVersion: 1, recipientAddress: recipient.address };
   assert.equal((await request('automatic', enable)).status, 409);
   const { draftId } = await request('check', check);
   await request('apply', { draftId, version: 0 });
   await request('recipient', recipient);
   assert.equal((await request('automatic', enable)).status, 409);
   enable.connectionId = draftId;
+  assert.equal((await request('automatic', { ...enable, recipientAddress: 'other@example.invalid' })).status, 409);
   assert.equal((await request('automatic', { ...enable, recipientVersion: 2 })).status, 409);
   for (const invalid of [
     { ...enable, acknowledged: false }, { ...enable, version: '0' }, { ...enable, version: -1 },
@@ -384,7 +385,7 @@ test('Автоматическая отправка требует соглас�
   sim.mode.ready = true;
   assert.equal((await request('automatic', enable)).result, 'applied');
   assert.deepEqual(calls.at(-1), {
-    op: 'automatic', enabled: true, version: 0, connectionId: draftId, recipientVersion: 1,
+    op: 'automatic', enabled: true, version: 0, connectionId: draftId, recipientVersion: 1, recipientAddress: recipient.address,
   });
   const restored = await register()();
   assert.deepEqual(restored.automatic, { enabled: true, version: 1, ready: true });

@@ -135,7 +135,8 @@ export class MailSettings {
     return this.status === 'ready' ? this.state.recipient : undefined;
   }
   get period() {
-    return this.broken ? null : this.state.automatic?.period ?? null;
+    // Unknown is not a cancellation. Keep pending jobs until recovery or expiry.
+    return this.broken ? undefined : this.state.automatic?.period ?? null;
   }
 
   get mode() {
@@ -153,7 +154,8 @@ export class MailSettings {
     if (body.enabled) {
       const dest = this.recipient;
       if (!hasMailEdition || !dest || this.busy || this.afterTransfer ||
-          !exact(body, ['enabled', 'version', 'connectionId', 'recipientVersion']) ||
+          !exact(body, ['enabled', 'version', 'connectionId', 'recipientVersion', 'recipientAddress']) ||
+          body.recipientAddress !== dest.address ||
           body.connectionId !== this.connection?.id || body.recipientVersion !== dest.version) return 'blocked';
     } else if (!exact(body, ['enabled', 'version'])) return 'blocked';
     this.save({ automatic: { version: current.version + 1, period: body.enabled ? randomUUID() : null } });

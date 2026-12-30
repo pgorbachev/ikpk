@@ -10,7 +10,9 @@ const MAX_HOLDS = 5;
 
 type Hold = { requestId: string; createdAt: number; cardPage?: boolean };
 type FieldMap = Record<string, string | boolean>;
+type CurrentTerms = { baseRevision: string; termsRevision: string; mailEnabled: boolean; consentText: string };
 type ApiBody = {
+  currentTerms?: CurrentTerms;
   status?: string;
   confirmationUrl?: string;
   requestId?: string;
@@ -157,23 +159,33 @@ function boot(formEl: HTMLFormElement) {
     syncFooterBand();
   }
 
+  function selectEdition(data?: CurrentTerms) {
+    if (!data || !baseRevision || data.baseRevision !== baseRevision ||
+        typeof data.termsRevision !== 'string' || !/^[a-f0-9]{64}$/.test(data.termsRevision) ||
+        data.termsRevision === formEl.dataset.termsRevision) return false;
+    const valid = data.mailEnabled === true
+      ? data.consentText === terms.mailConsentText && data.termsRevision !== baseRevision
+      : data.mailEnabled === false && data.consentText === terms.consentText && data.termsRevision === baseRevision;
+    if (valid) applyTerms(data.mailEnabled, data.termsRevision);
+    return valid;
+  }
+
   async function refreshTerms() {
     if (isDemoBuild || !baseRevision || inFlight) return;
     const request = ++termsRequest;
     // При недоступности API остаётся опубликованная форма без почты. POST всё равно сверит редакцию.
     applyTerms(false, baseRevision);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       const response = await fetch(`${endpoint}/payments?terms`, {
-        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal,
       });
       if (!response.ok) return;
       const data = await response.json();
-      if (request !== termsRequest || inFlight || data?.baseRevision !== baseRevision ||
-          data.mailEnabled !== true || data.consentText !== terms.mailConsentText ||
-          typeof data.termsRevision !== 'string' || !/^[a-f0-9]{64}$/.test(data.termsRevision) ||
-          data.termsRevision === baseRevision) return;
-      applyTerms(true, data.termsRevision);
+      if (request === termsRequest && !inFlight) selectEdition(data);
     } catch { /* Пустой или недоступный ответ не даёт разрешения на передачу отчества. */ }
+    finally { clearTimeout(timeout); }
   }
 
   window.addEventListener('pageshow', event => {
@@ -808,7 +820,13 @@ function boot(formEl: HTMLFormElement) {
     if (!continuation) holdStatuses.set(id, json);
     setChrome({ warning: continuation, continue: continuation });
     if (needsRefresh) {
+      ++termsRequest;
       resetChoices();
+    }
+    if (needsRefresh && http === 422 && selectEdition(json.currentTerms)) {
+      setState('error', 'Условия изменились. Прочитайте их и снова поставьте обе отметки.');
+      formEl.querySelector<HTMLInputElement>('[name="offer"]')?.focus();
+    } else if (needsRefresh) {
       stateHost.replaceChildren();
       // В отличие от статуса выбранной попытки, смена редакции относится ко всей странице.
       const notice = document.createElement('p');

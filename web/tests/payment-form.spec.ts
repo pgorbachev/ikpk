@@ -781,6 +781,33 @@ test('повторный отказ при недоступном статусе
   expect(await page.evaluate(key => localStorage.getItem(key), HOLD_KEY)).toContain(id);
 });
 
+test('отказ GET не теряет ввод при смене режима на той же публикации', async ({ page }) => {
+  await openForm(page);
+  const form = page.locator(FORM);
+  const baseRevision = await form.getAttribute('data-terms-revision');
+  const revision = 'e'.repeat(64);
+  const posts: Record<string, unknown>[] = [];
+  await mockApi(page, req => {
+    if (req.method === 'GET') return { status: 404, body: { status: 'not_found' } };
+    posts.push(JSON.parse(req.postData ?? '{}'));
+    return { status: 422, body: {
+      status: 'rejected', errors: [{ field: 'termsRevision', message: 'terms_changed' }],
+      currentTerms: { baseRevision, termsRevision: revision, mailEnabled: true, consentText: getPaymentTerms().mailConsentText },
+    } };
+  });
+  await fillValid(page);
+  await page.locator('#payment-patronymic').fill('Иванович');
+  await page.locator('[data-payment-submit]').click();
+  await expect(form).toHaveAttribute('data-terms-revision', revision);
+  await expect(page.locator('#payment-patronymic')).toHaveValue('Иванович');
+  await expect(page.locator('#payment-offer')).not.toBeChecked();
+  await expect(page.locator('#payment-consent')).not.toBeChecked();
+  await expect(page.locator('label[for="payment-consent"]')).toContainText(getPaymentTerms().mailConsentText);
+  await expect(page.getByRole('button', { name: 'Обновить форму' })).toHaveCount(0);
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).not.toHaveProperty('patronymic');
+});
+
 test('форма отправляет обе отметки и редакцию, при смене условий просит обновить страницу', async ({ page }) => {
   const posts: Record<string, unknown>[] = [];
   await mockApi(page, (req) => {

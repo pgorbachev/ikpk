@@ -175,7 +175,7 @@ export default function PaymentMail() {
               <Flex><Button disabled={busy || !canEnable || !acknowledged}
                 onClick={() => send('automatic', {
                   enabled: true, version: mode.version, acknowledged,
-                  connectionId: connection?.id, recipientVersion: recipient?.version,
+                  connectionId: connection?.id, recipientVersion: recipient?.version, recipientAddress: recipient?.address,
                 })}>
                 Включить автоматическую отправку
               </Button></Flex>

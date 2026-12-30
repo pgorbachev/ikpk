@@ -72,6 +72,7 @@ const enable = (version: number) => ({
   version,
   connectionId: connection.id,
   recipientVersion: recipient.version,
+  recipientAddress: recipient.address,
 });
 function publish() {
   writeTestTerms(join(service.dataDir, 'terms'), { mailConsentText });
@@ -121,6 +122,8 @@ it('проверяет доступ к режиму, текущую пару и 
     { connectionId: randomUUID() },
     { recipientVersion: 2 },
     { recipientVersion: undefined },
+    { recipientAddress: 'office@example.invalid' },
+    { recipientAddress: undefined },
     { version: '0' },
     { enabled: 'true' },
     { address: 'other@example.invalid' },
@@ -150,10 +153,14 @@ it('меняет публичное согласие без перепублик
     mailEnabled: true,
     consentText: mailConsentText,
   });
-  expect((await postPayments(service.url, validPayload({ termsRevision: baseRevision }))).status).toBe(422);
+  const staleOff = await postPayments(service.url, validPayload({ termsRevision: baseRevision }));
+  expect(staleOff.status).toBe(422);
+  expect(await staleOff.json()).toMatchObject({ currentTerms: await currentTerms() });
   expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
   expect(await currentTerms()).toEqual(off);
-  expect((await postPayments(service.url, data())).status).toBe(422);
+  const staleOn = await postPayments(service.url, data());
+  expect(staleOn.status).toBe(422);
+  expect(await staleOn.json()).toMatchObject({ currentTerms: off });
   expect(service.readRecords()).toEqual([]);
   expect(service.outbound).toEqual([]);
   expect(smtp).toHaveBeenCalledTimes(1);
@@ -168,6 +175,7 @@ it('выключение отменяет отложенный повтор да
   const jobs = () =>
     readdirSync(service.dataDir, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.job'));
   expect(jobs()).toHaveLength(1);
+  writeFileSync(join(service.dataDir, 'confirmation-queue', '000.result'), 'broken');
   expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
   await vi.waitFor(() => expect(jobs()).toHaveLength(0));
   expect(await admin('automatic', enable(0))).toBe('blocked');
@@ -211,16 +219,8 @@ it('при выключении не отправляет ожидающее п�
     await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
     expect((await postPayments(service.url, { ...data(), amount: 4 })).status).toBe(201);
     await vi.waitFor(() => expect(jobs()).toHaveLength(2));
-    // Держим SMTP открытым, пока payments не получит команду выключения.
-    const authorized = vi.spyOn(MailSettings.prototype, 'authorized');
-    const disabling = admin('automatic', { enabled: false, version: 1 });
-    try {
-      await vi.waitFor(() => expect(authorized).toHaveBeenCalled());
-    } finally {
-      authorized.mockRestore();
-    }
+    expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
     first.resolve('unknown');
-    expect(await disabling).toBe('applied');
     await vi.waitFor(() => expect(jobs()).toHaveLength(0));
     expect(await admin('automatic', enable(2))).toBe('applied');
     expect(smtp).toHaveBeenCalledTimes(2);
@@ -409,6 +409,15 @@ it('восстанавливает очередь после рестарта т
   const records = () => service.readRecords() as PaymentRecord[];
   const jobDir = join(dir, 'confirmation-queue');
   await vi.waitFor(() => expect(readdirSync(jobDir).some((n) => n.endsWith('.job'))).toBe(true));
+  const path = join(dir, 'mail-control.json');
+  const control = readFileSync(path);
+  writeFileSync(path, 'broken');
+  const broken = new MailSettings(env, dir, clock, transport);
+  expect(broken.mode).toBeUndefined();
+  await new MailQueue(dir, broken, clock, records).run();
+  expect(readdirSync(jobDir).some(n => n.endsWith('.job'))).toBe(true);
+  expect(transport).not.toHaveBeenCalled();
+  writeFileSync(path, control);
   const restart = new MailSettings(env, dir, clock, transport);
   expect(restart.recipient).toBeUndefined();
   const again = new MailQueue(dir, restart, clock, records);

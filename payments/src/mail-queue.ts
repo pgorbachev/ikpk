@@ -167,7 +167,7 @@ export class MailQueue {
       }
       try {
         mkdirSync(this.root, { recursive: true, mode: 0o700 });
-        if (job.period !== this.settings.period) {
+        if (this.settings.period !== undefined && job.period !== this.settings.period) {
           this.outcome(job, 'cancelled');
           return;
         }
@@ -223,26 +223,24 @@ export class MailQueue {
       for (const file of readdirSync(this.root)) {
         if (this.closed) return;
         const path = join(this.root, file);
-        if (file.endsWith('.tmp')) {
-          unlinkSync(path);
-          continue;
-        }
-        if (file.endsWith('.result')) {
-          if (JSON.parse(readFileSync(path, 'utf8')).at + 14 * DAY <= this.now()) unlinkSync(path);
-          continue;
-        }
-        if (!/^IK-[a-f0-9]{32}\.job$/.test(file)) continue;
         try {
+          if (file.endsWith('.tmp')) {
+            unlinkSync(path);
+            continue;
+          }
+          if (file.endsWith('.result')) {
+            if (JSON.parse(readFileSync(path, 'utf8')).at + 14 * DAY <= this.now()) unlinkSync(path);
+            continue;
+          }
+          if (!/^IK-[a-f0-9]{32}\.job$/.test(file)) continue;
           const job: Job = JSON.parse(readFileSync(path, 'utf8'));
           if (job.id + '.job' !== file || !/^[a-f0-9]{64}$/.test(job.revision)) throw Error('invalid job');
           const done = (reason: string) => this.finish(path, job, reason);
-          current ??= new Map(this.records().map((r) => [r.confirmationId, r]));
-          const record = current.get(job.id);
           if (job.started) {
             done('unknown');
             continue;
           }
-          if (!job.period || job.period !== this.settings.period) {
+          if (this.settings.period !== undefined && (!job.period || job.period !== this.settings.period)) {
             done('cancelled');
             continue;
           }
@@ -250,6 +248,9 @@ export class MailQueue {
             done('expired');
             continue;
           }
+          if (this.settings.period === undefined) continue;
+          current ??= new Map(this.records().map((r) => [r.confirmationId, r]));
+          const record = current.get(job.id);
           if (!record || record.createdAt !== job.createdAt) {
             done('unconfirmed');
             continue;
@@ -282,7 +283,7 @@ export class MailQueue {
             save();
           });
           if (result === 'waiting' || result === 'temporary' || result === 'pause') {
-            if (job.period !== this.settings.period) {
+            if (this.settings.period !== undefined && job.period !== this.settings.period) {
               done('cancelled');
               continue;
             }
