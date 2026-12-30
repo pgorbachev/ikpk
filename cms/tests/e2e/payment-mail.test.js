@@ -18,9 +18,20 @@ test(
   async t => {
     const temp = mkdtempSync(join(tmpdir(), 'ikpk-mail-admin-'));
     const calls = [];
+    const mode = { enabled: false, version: 0, ready: false };
     const stub = createServer((req, res) => {
       req.resume();
       const op = req.url.split('/').at(-1);
+      if (op === 'mode') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(mode));
+        return;
+      }
+      if (op === 'recipient') mode.ready = true;
+      if (op === 'automatic') {
+        mode.enabled = !mode.enabled;
+        mode.version++;
+      }
       calls.push(op);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ status: op === 'check' ? 'checked' : op === 'test' ? 'accepted' : 'applied' }));
@@ -110,6 +121,13 @@ test(
     for (const field of ['host', 'port', 'login', 'password']) {
       assert.ok(await page.locator('input[name="' + field + '"]').isEditable(), field);
     }
+    const enable = button('Включить автоматическую отправку');
+    await page.getByText('Автоматическая отправка выключена', { exact: true }).waitFor();
+    assert.equal(await enable.isDisabled(), true);
+    assert.equal(await page.locator('input[name="host"]').inputValue(), 'smtp.yandex.ru');
+    assert.equal(await page.locator('input[name="port"]').inputValue(), '465');
+    assert.equal(await page.locator('input[name="login"]').inputValue(), 'no-reply@ikpk.su');
+    assert.equal(await page.locator('input[name="password"]').inputValue(), '');
     await page.locator('input[name="password"]').fill('temporary-app-password');
     await button('Проверить подключение').click();
     await page.getByText('Проверено.', { exact: false }).waitFor();
@@ -120,6 +138,16 @@ test(
     await button('Отправить тестовое письмо').click();
     await page.getByText('Принято SMTP.', { exact: false }).waitFor();
     assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
+    assert.equal(await enable.isDisabled(), true);
+    await page.getByRole('checkbox', { name: /Согласованы/ }).check();
+    await enable.click();
+    await page.getByText('Автоматическая отправка включена', { exact: true }).waitFor();
+    await page.getByText(/Ожидающие письма будут отменены/).waitFor();
+    mode.ready = false;
+    await button('Обновить состояние').click();
+    await button('Выключить автоматическую отправку').click();
+    await page.getByText('Автоматическая отправка выключена', { exact: true }).waitFor();
+    assert.deepEqual(calls.slice(4), ['automatic', 'automatic']);
     await page.locator('input[name="password"]').fill('second-test-password');
     assert.equal(await button('Отправить тестовое письмо').isDisabled(), true);
     const unauthorized = await page.request.get(base + '/internal/mail/config');
@@ -142,7 +170,7 @@ test(
     assert.equal((await denied).status(), 403);
     await page.getByText('Нет доступа к настройкам почты. Обновите состояние.').waitFor();
     assert.equal(await page.locator('input[name="password"]').count(), 0);
-    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
+    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test', 'automatic', 'automatic']);
     await page.goto(base + '/admin/settings/roles');
     await page.locator('a[href="/admin/settings/roles"]').waitFor();
     const mail = page.getByRole('link', { name: 'Почта', exact: true });
@@ -157,6 +185,6 @@ test(
     await page.goto(base + '/admin/settings/roles');
     await page.locator('a[href="/admin/settings/roles"]').waitFor();
     assert.equal(await mail.count(), 0);
-    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
+    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test', 'automatic', 'automatic']);
   },
 );

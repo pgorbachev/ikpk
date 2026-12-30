@@ -72,13 +72,11 @@ const terms = hasForm ? getPaymentTerms(stampedOffer!) : null;
                 <p id="payment-err-lastName" class="payment-error" hidden></p>
               </div>
             </div>
-            {terms.mailEnabled && (
-              <div class="payment-field" data-patronymic>
-                <label for="payment-patronymic">Отчество (при наличии)</label>
-                <input id="payment-patronymic" name="patronymic" type="text" maxlength="100" autocomplete="off" />
-                <p id="payment-err-patronymic" class="payment-error" hidden></p>
-              </div>
-            )}
+            <div class="payment-field" data-patronymic>
+              <label for="payment-patronymic">Отчество (при наличии)</label>
+              <input id="payment-patronymic" name="patronymic" type="text" maxlength="100" autocomplete="off" />
+              <p id="payment-err-patronymic" class="payment-error" hidden></p>
+            </div>
             <div class="payment-field">
               <label for="payment-email">Электронная почта</label>
               <input id="payment-email" name="email" type="email" required autocomplete="email" />
@@ -127,7 +125,7 @@ const terms = hasForm ? getPaymentTerms(stampedOffer!) : null;
               <label for="payment-consent">
                 <input id="payment-consent" name="consent" type="checkbox" required autocomplete="off" />
                 <span>
-                  {terms.consentText}{' '}
+                  <span data-consent-text>{terms.consentText}</span>{' '}
                   <a href={terms.privacyUrl} target="_blank" rel="noopener noreferrer">{terms.privacyLabel}</a>
                 </span>
               </label>

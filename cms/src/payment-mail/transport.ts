@@ -30,18 +30,36 @@ export function ready() {
   }
 }
 
+function post(operation: Operation | 'mode', payload: object) {
+  return fetch(serviceOrigin() + '/internal/mail/' + operation, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(operation === 'mode' ? 1500 : 10_000),
+    headers: {
+      Authorization: 'Bearer ' + process.env.PAYMENTS_MAIL_TOKEN,
+      'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function readMode() {
+  if (!ready()) return null;
+  try {
+    const response = await post('mode', {});
+    if (response.status !== 200) return null;
+    const { enabled, version, ready: available } = await response.json() as Record<string, unknown>;
+    if (typeof enabled !== 'boolean' || typeof available !== 'boolean' ||
+        typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) return null;
+    return { enabled, version, ready: available };
+  } catch {
+    return null;
+  }
+}
+
 // Never propagate SMTP data, exception messages or response text to the admin panel.
 export async function callPayments(operation: Operation, payload: object): Promise<Result> {
   if (!ready()) return 'blocked';
   try {
-    const response = await fetch(serviceOrigin() + '/internal/mail/' + operation, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
-      headers: {
-        Authorization: 'Bearer ' + process.env.PAYMENTS_MAIL_TOKEN,
-        'Content-Type': 'application/json', 'Cache-Control': 'no-store',
-      },
-      body: JSON.stringify(payload),
-    });
+    const response = await post(operation, payload);
     if (response.status !== 200) return 'unknown';
     const { status } = await response.json() as { status?: Result };
     if (status === 'limited' || status === 'error' || status === 'blocked') return status;

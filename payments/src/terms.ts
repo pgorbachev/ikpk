@@ -9,6 +9,7 @@ export function hash(bytes: string | Buffer) {
 
 export type Manifest = {
   mailEnabled: boolean;
+  mailConsentText?: string;
   offerText: string;
   consentText: string;
   offerLabel: string;
@@ -105,6 +106,16 @@ export function activeTerms(env: NodeJS.ProcessEnv, dataDir: string) {
   )
     throw Error('stale release');
   return terms;
+}
+
+// The static page pins the base manifest, including the optional second wording.
+// Changing the mode selects a text, never a document or a client-supplied value.
+export function mailEdition(base: Terms): Terms | undefined {
+  const consentText = base.manifest.mailConsentText;
+  if (base.manifest.mailEnabled || typeof consentText !== 'string' ||
+      !consentText.trim() || consentText === base.manifest.consentText) return;
+  const manifest = { ...base.manifest, mailEnabled: true, consentText };
+  return { ...base, manifest, revision: hash(JSON.stringify(manifest)) };
 }
 
 export function evidence(m: Manifest) {

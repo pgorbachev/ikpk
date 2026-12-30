@@ -40,13 +40,26 @@ function setup(t) {
     rmSync(dir, { recursive: true, force: true });
   });
   const calls = [];
-  const sim = { check: 'checked', apply: 'applied', recipient: 'applied', test: 'accepted' };
+  const sim = { mode: { enabled: false, version: 0, ready: false }, reads: 0, automatic: 'applied', check: 'checked', apply: 'applied', recipient: 'applied', test: 'accepted' };
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     assert.equal(opts.headers.Authorization, 'Bearer ' + env.PAYMENTS_MAIL_TOKEN);
     assert.equal(opts.redirect, 'error');
     const op = String(url).split('/').at(-1);
     assert.equal(String(url), env.PAYMENTS_MAIL_URL + '/internal/mail/' + op);
-    calls.push({ op, ...JSON.parse(opts.body) });
+    const body = JSON.parse(opts.body);
+    if (op === 'mode') {
+      sim.reads++;
+      assert.deepEqual(body, {});
+      if (!sim.mode) return Response.json({}, { status: 503 });
+      return Response.json({ ...sim.mode, detail: password });
+    }
+    calls.push({ op, ...body });
+    if (op === 'automatic') {
+      if (body.version !== sim.mode.version || body.enabled === sim.mode.enabled ||
+          (body.enabled && !sim.mode.ready)) return Response.json({ status: 'blocked' });
+      sim.mode.enabled = body.enabled;
+      sim.mode.version++;
+    }
     if (sim[op] === 'throw') throw new Error(password);
     return Response.json({ status: sim[op], detail: password });
   });
@@ -131,7 +144,7 @@ for (const legacy of [false, true]) {
 }
 
 test('При утрате доступа даже ID в обоих списках и ранее выданные действия не дают прав на почту', async t => {
-  const { request, calls, accounts } = setup(t);
+  const { request, calls, accounts, sim } = setup(t);
   process.env.CMS_MAIL_CONNECTION_ADMINS = process.env.CMS_MAIL_RECIPIENT_ADMINS = '3';
   const first = await request('check', check);
   assert.equal((await request('apply', { draftId: first.draftId, version: 0 })).result, 'applied');
@@ -141,6 +154,7 @@ test('При утрате доступа даже ID в обоих списка�
   const draft = await request('check', next);
   assert.equal(draft.result, 'checked');
   const before = calls.length;
+  const reads = sim.reads;
   const admin = accounts.get(3);
   for (const account of [
     { ...admin, roles: [{ code: 'strapi-editor' }] },
@@ -153,6 +167,7 @@ test('При утрате доступа даже ID в обоих списка�
     accounts.set(3, account);
     for (const [op, body] of [
       [''],
+      ['automatic', { enabled: false, version: 1 }],
       ['check', next],
       ['apply', { draftId: draft.draftId, version: 1 }],
       ['recipient', { address: 'office@example.invalid', version: 1 }],
@@ -160,6 +175,7 @@ test('При утрате доступа даже ID в обоих списка�
     ]) {
       assert.equal((await request(op, body)).status, 403, op || 'GET');
       assert.equal(calls.length, before);
+      assert.equal(sim.reads, reads);
     }
   }
 });
@@ -342,4 +358,64 @@ test('После отката настроек SMTP новая версия вы
   const current = await request('check', { ...check, version: 1, password: 'new-test-only' });
   assert.equal(calls.at(-1).connection.version, 4);
   assert.equal((await request('apply', { draftId: current.draftId, version: 1 })).result, 'applied');
+});
+
+test('Автоматическая отправка требует согласования и актуальной пары, отключение доступно при сбое SMTP', async t => {
+  const { request, register, calls, sim } = setup(t);
+  const initial = await request();
+  assert.deepEqual(initial.automatic, { enabled: false, version: 0, ready: false });
+  assert.equal(initial.connection.login, profile.login);
+  assert.equal(initial.connection.hasPassword, false);
+  assert.equal(initial.recipient.address, recipient.address);
+  const enable = { enabled: true, version: 0, acknowledged: true, connectionId: 'stale', recipientVersion: 1, recipientAddress: recipient.address };
+  assert.equal((await request('automatic', enable)).status, 409);
+  const { draftId } = await request('check', check);
+  await request('apply', { draftId, version: 0 });
+  await request('recipient', recipient);
+  assert.equal((await request('automatic', enable)).status, 409);
+  enable.connectionId = draftId;
+  assert.equal((await request('automatic', { ...enable, recipientAddress: 'other@example.invalid' })).status, 409);
+  assert.equal((await request('automatic', { ...enable, recipientVersion: 2 })).status, 409);
+  for (const invalid of [
+    { ...enable, acknowledged: false }, { ...enable, version: '0' }, { ...enable, version: -1 },
+    { ...enable, password }, { ...enable, enabled: 'true' }, { enabled: false, version: 1, recipientVersion: 1 },
+  ]) assert.equal((await request('automatic', invalid)).status, 400);
+  assert.deepEqual(calls.map(c => c.op), ['check', 'apply', 'recipient']);
+  assert.equal((await request('automatic', enable)).status, 409);
+  sim.mode.ready = true;
+  assert.equal((await request('automatic', enable)).result, 'applied');
+  assert.deepEqual(calls.at(-1), {
+    op: 'automatic', enabled: true, version: 0, connectionId: draftId, recipientVersion: 1, recipientAddress: recipient.address,
+  });
+  const restored = await register()();
+  assert.deepEqual(restored.automatic, { enabled: true, version: 1, ready: true });
+  assert.equal(restored.history[0].actor, 3);
+  assert.equal(restored.history[0].operation, 'automatic');
+  assert.equal(restored.history[0].enabled, true);
+  assert.equal(restored.history[0].result, 'applied');
+  assert.equal((await request('automatic', { enabled: false, version: 0 })).status, 409);
+  sim.mode.ready = false;
+  assert.equal((await request('automatic', { enabled: false, version: 1 })).result, 'applied');
+  assert.deepEqual(calls.at(-1), { op: 'automatic', enabled: false, version: 1 });
+  assert.deepEqual((await request()).automatic, { enabled: false, version: 2, ready: false });
+  assert.equal((await request()).history[0].enabled, false);
+  assert.equal((await request('automatic', enable)).status, 409);
+  assert.equal(calls.filter(c => c.op === 'test').length, 0);
+});
+
+test('Нет ответа о режиме — настройки доступны, потерянный ответ сверяется с payments', async t => {
+  const { request, sim } = setup(t);
+  for (const mode of [null, { enabled: 'no', version: 0, ready: true }, { enabled: false, version: -1, ready: true }]) {
+    sim.mode = mode;
+    const view = await request();
+    assert.equal(view.automatic, null);
+    assert.equal(view.connection.host, profile.host);
+    assert.equal(view.ready, true);
+  }
+  sim.mode = { enabled: true, version: 1, ready: false };
+  sim.automatic = 'throw';
+  assert.equal((await request('automatic', { enabled: false, version: 1 })).result, 'unknown');
+  const view = await request();
+  assert.deepEqual(view.automatic, { enabled: false, version: 2, ready: false });
+  assert.equal(view.history[0].result, 'unknown');
 });

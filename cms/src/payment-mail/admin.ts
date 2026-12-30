@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { openMailStore, PROFILE, type Audit, type Connection, type Operation, type Result, type Settings } from './store';
-import { acceptsService, callPayments, ready } from './transport';
+import { acceptsService, callPayments, readMode, ready } from './transport';
 
 type Context = {
   status: number;
@@ -166,7 +166,7 @@ export function registerPaymentMail(strapi) {
               actionId, connectionId: connection.id, recipientVersion: recipient.version, until: Date.now() + 600_000,
             });
             ctx.body = {
-              canConnect: true, canAddress: true, ready: ready(), actionId,
+              canConnect: true, canAddress: true, ready: ready(), actionId, automatic: await readMode(),
               status: lastPoll && Date.now() - lastPoll < 60_000 ? mailStatus : connection ? 'expired' : 'unconfigured',
               connection: {
                 ...PROFILE, auth: 'app-password', id: connection?.id, version: connection?.version ?? 0,
@@ -187,7 +187,29 @@ export function registerPaymentMail(strapi) {
             const addressVersion = state.recipient?.version ?? 0;
             const nextConnection = Math.max(version, serviceConnectionVersion) + 1;
             let result: Result;
-            if (operation === 'check') {
+            if (operation === 'automatic') {
+              const { enabled, version: modeVersion, connectionId, recipientVersion } = body;
+              if (typeof enabled !== 'boolean' || typeof modeVersion !== 'number' ||
+                  !Number.isSafeInteger(modeVersion) || modeVersion < 0) return reject(ctx, 400);
+              if (enabled) {
+                if (!only(body, ['enabled', 'version', 'acknowledged', 'connectionId', 'recipientVersion', 'recipientAddress']) ||
+                    body.acknowledged !== true) return reject(ctx, 400);
+                if (!state.connection || !allowed(state.recipient?.address) || state.applying || state.confirming ||
+                    body.recipientAddress !== state.recipient?.address ||
+                    connectionId !== state.connection.id || recipientVersion !== addressVersion) return reject(ctx, 409);
+              } else if (!only(body, ['enabled', 'version'])) return reject(ctx, 400);
+
+              // Payments owns the version and checks it atomically with the change, also during an SMTP outage.
+              const change = { enabled, previousVersion: modeVersion };
+              audit(state, actor, operation, 'pending', change);
+              store.save(state);
+              result = await callPayments('automatic', {
+                enabled, version: modeVersion, ...(enabled ? { connectionId, recipientVersion, recipientAddress: state.recipient.address } : {}),
+              });
+              audit(state, actor, operation, result, change);
+              if (result === 'blocked') reject(ctx, 409);
+              else ctx.body = { result };
+            } else if (operation === 'check') {
               if (!checkedProfile(body)) return reject(ctx, 400);
               if (body.version !== version || state.applying) return reject(ctx, 409);
               if (!Number.isSafeInteger(nextConnection) || (serviceConnectionVersion > version && !body.password)) {
@@ -281,5 +303,5 @@ export function registerPaymentMail(strapi) {
     });
   }
   route();
-  for (const op of ['check', 'apply', 'recipient', 'test'] as const) route(op);
+  for (const op of ['check', 'apply', 'recipient', 'test', 'automatic'] as const) route(op);
 }
