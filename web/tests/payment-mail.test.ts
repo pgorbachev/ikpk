@@ -417,6 +417,17 @@ it('восстанавливает очередь после рестарта т
   await new MailQueue(dir, broken, clock, records).run();
   expect(readdirSync(jobDir).some(n => n.endsWith('.job'))).toBe(true);
   expect(transport).not.toHaveBeenCalled();
+  rmSync(path);
+  const missing = new MailSettings(env, dir, clock, transport);
+  const warning = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    await new MailQueue(dir, missing, clock, records).run();
+    expect(readdirSync(jobDir).some(n => n.endsWith('.job'))).toBe(true);
+    expect(warning).toHaveBeenCalledWith('payment_mail_control_missing\n');
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    warning.mockRestore();
+  }
   writeFileSync(path, control);
   const restart = new MailSettings(env, dir, clock, transport);
   expect(restart.recipient).toBeUndefined();

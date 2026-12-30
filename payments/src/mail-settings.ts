@@ -136,7 +136,7 @@ export class MailSettings {
   }
   get period() {
     // Unknown is not a cancellation. Keep pending jobs until recovery or expiry.
-    return this.broken ? undefined : this.state.automatic?.period ?? null;
+    return this.broken ? undefined : this.state.automatic?.period;
   }
 
   get mode() {

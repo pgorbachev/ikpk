@@ -218,6 +218,7 @@ export class MailQueue {
     }
     this.rerun = false;
     this.running = true;
+    let missingControl = false;
     try {
       let current: Map<string | undefined, PaymentRecord> | undefined;
       for (const file of readdirSync(this.root)) {
@@ -248,7 +249,11 @@ export class MailQueue {
             done('expired');
             continue;
           }
-          if (this.settings.period === undefined) continue;
+          if (this.settings.period === undefined) {
+            if (!missingControl) alertOperator('control_missing');
+            missingControl = true;
+            continue;
+          }
           current ??= new Map(this.records().map((r) => [r.confirmationId, r]));
           const record = current.get(job.id);
           if (!record || record.createdAt !== job.createdAt) {
