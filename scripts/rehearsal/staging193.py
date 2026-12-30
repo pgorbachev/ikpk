@@ -1348,6 +1348,12 @@ REVIEWED_ORDINARY_PROJECTOR_PAIRS = {
         "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
         "01360a436f4e67466e406c6b81831bbd106b63f328856bcb345dbe449aca1108",
     ),
+    # The two consent wordings in web/src/lib/payment-terms.ts do not change CMS capture.
+    (
+        "b758e0e899af533820db8cf6e34ecf95804fa6d5",
+        "01360a436f4e67466e406c6b81831bbd106b63f328856bcb345dbe449aca1108",
+        "7f696ad4a69fc1d111194e5aa8366f67d0a7e7358e7bb8ab73ce352b3e54af55",
+    ),
 }
 
 # The second schema digest adds course_groups.editor_label. That column is not
