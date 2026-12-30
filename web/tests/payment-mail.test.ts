@@ -7,13 +7,13 @@ import { reconcileLogs } from '../../payments/src/consent-logs';
 import { removeExpired } from '../../payments/src/mail-expiry';
 import { classify, type Smtp } from '../../payments/src/smtp';
 import { MailSettings } from '../../payments/src/mail-settings';
-import { readTerms, hash } from '../../payments/src/terms';
+import { hash } from '../../payments/src/terms';
 import { MailQueue } from '../../payments/src/mail-queue';
 import type { PaymentRecord } from '../../payments/src/app';
 import { readFileSync, readdirSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { prodEnv, validPayload } from './helpers/payment-contract';
 import { postPayments, startPaymentService, type StartedService } from './helpers/payment-service';
-import { writeTestTerms } from './helpers/terms-fixture';
+import { manifest, writeTestTerms } from './helpers/terms-fixture';
 
 const token = 'dummy-'.repeat(7);
 const connection = {
@@ -43,26 +43,50 @@ beforeEach(async () => {
 afterEach(async () => {
   await service.stop();
 });
-async function admin(op: string, value: unknown, auth = token) {
+async function internal(op: string, value: unknown, auth = token) {
   const res = await fetch(service.url + '/internal/mail/' + op, {
     method: 'POST',
-    headers: {
-      authorization: 'Bearer ' + auth,
-      'content-type': 'application/json',
-    },
+    headers: { authorization: 'Bearer ' + auth, 'content-type': 'application/json' },
     body: JSON.stringify(value),
   });
   const result = await res.json();
   expect(JSON.stringify(result)).not.toContain(connection.password);
-  return result.status;
+  return result;
+}
+async function admin(op: string, value: unknown, auth = token) {
+  return (await internal(op, value, auth)).status;
 }
 async function configure() {
   expect(await admin('check', { connection })).toBe('checked');
   expect(await admin('apply', { connection })).toBe('applied');
   expect(await admin('recipient', { recipient })).toBe('applied');
 }
+
+const mailConsentText =
+  manifest.consentText + '. Согласен на отправку подтверждения ИКПК по электронной почте.';
+const base = { ...manifest, mailConsentText };
+const baseRevision = hash(JSON.stringify(base));
+const termsRevision = hash(JSON.stringify({ ...base, mailEnabled: true, consentText: mailConsentText }));
+const enable = (version: number) => ({
+  enabled: true,
+  version,
+  connectionId: connection.id,
+  recipientVersion: recipient.version,
+});
+function publish() {
+  writeTestTerms(join(service.dataDir, 'terms'), { mailConsentText });
+}
+async function configureAutomatic() {
+  publish();
+  await configure();
+  expect(await admin('automatic', enable(0))).toBe('applied');
+}
+async function currentTerms() {
+  const response = await fetch(service.url + '/payments?terms');
+  expect(response.status).toBe(200);
+  return response.json();
+}
 function data() {
-  const termsRevision = writeTestTerms(join(service.dataDir, 'terms'), { mailEnabled: true });
   return validPayload({
     termsRevision,
     patronymic: 'Иванович',
@@ -70,6 +94,141 @@ function data() {
     amount: 12500,
   });
 }
+
+it('не включает автоматическую отправку со старым комплектом, даже когда SMTP готов', async () => {
+  await configure();
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 0, ready: false });
+  expect(await admin('automatic', enable(0))).toBe('blocked');
+  expect((await postPayments(service.url, validPayload())).status).toBe(201);
+  expect(smtp).toHaveBeenCalledTimes(1);
+});
+
+it('не разрешает включение по старому флагу публикации без отдельного текста согласия', async () => {
+  writeTestTerms(join(service.dataDir, 'terms'), { mailEnabled: true });
+  await configure();
+  expect(await admin('automatic', enable(0))).toBe('blocked');
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 0, ready: false });
+});
+
+it('проверяет доступ к режиму, текущую пару и версию перед изменением', async () => {
+  publish();
+  expect(await internal('mode', {}, 'wrong')).toEqual({ status: 'not_found' });
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 0, ready: false });
+  expect(await admin('automatic', enable(0))).toBe('blocked');
+  await configure();
+  expect(await admin('automatic', enable(0), 'wrong')).toBe('not_found');
+  for (const patch of [
+    { connectionId: randomUUID() },
+    { recipientVersion: 2 },
+    { recipientVersion: undefined },
+    { version: '0' },
+    { enabled: 'true' },
+    { address: 'other@example.invalid' },
+  ]) {
+    expect(await admin('automatic', { ...enable(0), ...patch })).toBe('blocked');
+  }
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 0, ready: true });
+  expect(await admin('automatic', enable(0))).toBe('applied');
+  expect(await admin('automatic', { enabled: false, version: 0 })).toBe('blocked');
+  expect(await internal('mode', {})).toEqual({ enabled: true, version: 1, ready: true });
+  time += 60000;
+  expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 2, ready: false });
+  expect(await admin('automatic', enable(2))).toBe('blocked');
+  expect(smtp).toHaveBeenCalledTimes(1);
+});
+
+it('меняет публичное согласие без перепубликации и отклоняет обе устаревшие формы до создания платежа', async () => {
+  publish();
+  await configure();
+  const off = { baseRevision, termsRevision: baseRevision, mailEnabled: false, consentText: base.consentText };
+  expect(await currentTerms()).toEqual(off);
+  expect(await admin('automatic', enable(0))).toBe('applied');
+  expect(await currentTerms()).toEqual({
+    baseRevision,
+    termsRevision,
+    mailEnabled: true,
+    consentText: mailConsentText,
+  });
+  expect((await postPayments(service.url, validPayload({ termsRevision: baseRevision }))).status).toBe(422);
+  expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
+  expect(await currentTerms()).toEqual(off);
+  expect((await postPayments(service.url, data())).status).toBe(422);
+  expect(service.readRecords()).toEqual([]);
+  expect(service.outbound).toEqual([]);
+  expect(smtp).toHaveBeenCalledTimes(1);
+});
+
+it('выключение отменяет отложенный повтор даже после повторного включения и перезапуска очереди', async () => {
+  await configureAutomatic();
+  smtp.mockResolvedValueOnce('temporary');
+  const body = data();
+  expect((await postPayments(service.url, body)).status).toBe(201);
+  await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
+  const jobs = () =>
+    readdirSync(service.dataDir, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.job'));
+  expect(jobs()).toHaveLength(1);
+  expect(await admin('automatic', { enabled: false, version: 1 })).toBe('applied');
+  await vi.waitFor(() => expect(jobs()).toHaveLength(0));
+  expect(await admin('automatic', enable(0))).toBe('blocked');
+  expect(await admin('automatic', enable(2))).toBe('applied');
+  expect(await internal('mode', {})).toEqual({ enabled: true, version: 3, ready: true });
+  expect((await postPayments(service.url, body)).status).toBe(200);
+  expect((await postPayments(service.url, { ...data(), amount: 4 })).status).toBe(201);
+  await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(3));
+  expect(smtp.mock.calls[2][1]?.subject).not.toEqual(smtp.mock.calls[1][1]?.subject);
+  time += 60000;
+  const env = prodEnv({
+    PAYMENTS_MAIL_TOKEN: token,
+    CMS_MAIL_TOKEN: 'other'.repeat(10),
+    CMS_MAIL_URL: 'https://cms.invalid',
+  });
+  const control = new MailSettings(env, service.dataDir, () => time, smtp);
+  const poll = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ connection, recipient }));
+  try {
+    await control.poll();
+    expect(control.recipient).toEqual(recipient);
+    const queue = new MailQueue(
+      service.dataDir,
+      control,
+      () => time,
+      () => service.readRecords() as PaymentRecord[],
+    );
+    await queue.run();
+    expect(smtp).toHaveBeenCalledTimes(3);
+  } finally {
+    poll.mockRestore();
+  }
+});
+
+it('при выключении не отправляет ожидающее письмо и не повторяет начатую передачу с неясным исходом', async () => {
+  await configureAutomatic();
+  const first = Promise.withResolvers<'unknown'>();
+  smtp.mockImplementationOnce(() => first.promise);
+  const jobs = () => readdirSync(join(service.dataDir, 'confirmation-queue')).filter((n) => n.endsWith('.job'));
+  try {
+    expect((await postPayments(service.url, data())).status).toBe(201);
+    await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
+    expect((await postPayments(service.url, { ...data(), amount: 4 })).status).toBe(201);
+    await vi.waitFor(() => expect(jobs()).toHaveLength(2));
+    // Держим SMTP открытым, пока payments не получит команду выключения.
+    const authorized = vi.spyOn(MailSettings.prototype, 'authorized');
+    const disabling = admin('automatic', { enabled: false, version: 1 });
+    try {
+      await vi.waitFor(() => expect(authorized).toHaveBeenCalled());
+    } finally {
+      authorized.mockRestore();
+    }
+    first.resolve('unknown');
+    expect(await disabling).toBe('applied');
+    await vi.waitFor(() => expect(jobs()).toHaveLength(0));
+    expect(await admin('automatic', enable(2))).toBe('applied');
+    expect(smtp).toHaveBeenCalledTimes(2);
+  } finally {
+    first.resolve('unknown');
+  }
+});
+
 it('проверяет авторизацию без отправки, тестирует только применённую пару', async () => {
   expect(await admin('check', { connection }, 'wrong')).not.toBe('checked');
   expect(await admin('apply', { connection })).not.toBe('applied');
@@ -85,12 +244,15 @@ it('проверяет авторизацию без отправки, тест�
   expect(await admin('test', body)).toBe('accepted');
   expect(await admin('test', body)).not.toBe('accepted');
   expect(smtp).toHaveBeenCalledTimes(2);
-  expect(smtp.mock.calls[1][1]).toMatchObject({ to: recipient.address, text: 'Это тестовое письмо с сайта ИКПК' });
+  expect(smtp.mock.calls[1][1]).toMatchObject({
+    to: recipient.address,
+    text: 'Это тестовое письмо с сайта ИКПК',
+  });
   expect(service.readRecords()).toEqual([]);
   expect(service.outbound).toEqual([]);
 });
 it('связывает письмо с тремя журналами при отказе ЮKassa, не заносит отчество в платежи', async () => {
-  await configure();
+  await configureAutomatic();
   service.yookassa.setCreateHandler(() => ({ status: 503, body: {} }));
   const body = data();
   expect((await postPayments(service.url, body)).status).toBe(502);
@@ -101,6 +263,7 @@ it('связывает письмо с тремя журналами при от
   );
   expect(mail.subject).toContain(row.confirmation_id);
   for (const value of [
+    mailConsentText,
     'Петров Иван Иванович',
     body.email,
     'Название',
@@ -120,12 +283,18 @@ it('связывает письмо с тремя журналами при от
   expect(smtp).toHaveBeenCalledTimes(2);
 });
 it('без подключения и после истечения доверия не копит письма и не закрывает оплату', async () => {
-  const body = data();
+  publish();
+  const body = validPayload({ termsRevision: baseRevision });
   expect((await postPayments(service.url, body)).status).toBe(201);
   await configure();
   expect((await postPayments(service.url, body)).status).toBe(200);
+  expect(await admin('automatic', enable(0))).toBe('applied');
   time += 60000;
-  expect((await postPayments(service.url, { ...data(), amount: 2 })).status).toBe(201);
+  expect(await internal('mode', {})).toMatchObject({ ready: false });
+  const current = await currentTerms();
+  expect(
+    (await postPayments(service.url, validPayload({ amount: 2, termsRevision: current.termsRevision }))).status,
+  ).toBe(201);
   expect(smtp).toHaveBeenCalledTimes(1);
   expect(readdirSync(service.dataDir, { recursive: true }).some((p) => String(p).endsWith('.job'))).toBe(false);
 });
@@ -178,7 +347,7 @@ it('отвечает только по текущему комплекту по�
 it.each(['AUTH PLAIN', 'MAIL FROM'])(
   'приостанавливает всю очередь при %s, после замены пароля отправляет исходный снимок',
   async (command) => {
-    await configure();
+    await configureAutomatic();
     expect(classify({ command, responseCode: 535 })).toBe('pause');
     smtp.mockResolvedValueOnce('pause');
     const body = data();
@@ -186,7 +355,7 @@ it.each(['AUTH PLAIN', 'MAIL FROM'])(
     await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
     expect((await postPayments(service.url, { ...data(), amount: 4 })).status).toBe(201);
     expect(smtp).toHaveBeenCalledTimes(2);
-    writeTestTerms(join(service.dataDir, 'terms'), { offerText: 'Другая редакция' });
+    writeTestTerms(join(service.dataDir, 'terms'), { offerText: 'Другая редакция', mailConsentText });
     const replacement = { ...connection, version: 2, id: randomUUID(), password: 'replaced' };
     expect(await admin('check', { connection: replacement })).toBe('checked');
     expect(await admin('apply', { connection: replacement })).toBe('applied');
@@ -197,7 +366,7 @@ it.each(['AUTH PLAIN', 'MAIL FROM'])(
 );
 
 it('не отправляет старому или новому получателю при смене адреса', async () => {
-  await configure();
+  await configureAutomatic();
   smtp.mockResolvedValueOnce('temporary');
   expect((await postPayments(service.url, data())).status).toBe(201);
   await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
@@ -210,7 +379,7 @@ it('не отправляет старому или новому получат�
 });
 
 it('отбрасывает неопределённое письмо без автоматического повтора, платёж работает при сбое очереди', async () => {
-  await configure();
+  await configureAutomatic();
   smtp.mockResolvedValueOnce('unknown');
   const body = data();
   expect((await postPayments(service.url, body)).status).toBe(201);
@@ -233,25 +402,12 @@ it('восстанавливает очередь после рестарта т
   const dir = service.dataDir;
   const clock = () => time;
   const transport = vi.fn(async () => 'temporary' as const);
-  const control = new MailSettings(env, dir, clock, async (_c, m) => (m ? 'temporary' : 'checked'));
-  await control.admin('check', { connection });
-  await control.admin('apply', { connection });
-  await control.admin('recipient', { recipient });
-  const body = data();
-  await postPayments(service.url, body);
+  await configureAutomatic();
+  smtp.mockResolvedValueOnce('temporary');
+  expect((await postPayments(service.url, data())).status).toBe(201);
+  await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
   const records = () => service.readRecords() as PaymentRecord[];
   const jobDir = join(dir, 'confirmation-queue');
-  const queue = new MailQueue(dir, control, clock, records);
-  const { firstName, lastName, seminar, email, amount, startDate } = body;
-  queue.enqueue(records()[0], readTerms(join(dir, 'terms')), {
-    firstName,
-    lastName,
-    seminar,
-    email,
-    amount,
-    startDate,
-    patronymic: 'Иванович',
-  });
   await vi.waitFor(() => expect(readdirSync(jobDir).some((n) => n.endsWith('.job'))).toBe(true));
   const restart = new MailSettings(env, dir, clock, transport);
   expect(restart.recipient).toBeUndefined();
@@ -282,7 +438,7 @@ it('восстанавливает очередь после рестарта т
 });
 
 it('сверяет сохранённое письмо с тремя журналами через шесть лет без платёжной записи', async () => {
-  await configure();
+  await configureAutomatic();
   const body = { ...data(), patronymic: '', startDate: null, seminar: 'Пример' };
   expect((await postPayments(service.url, body)).status).toBe(201);
   await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
@@ -392,7 +548,7 @@ it('после подмены адреса в CMS требуется ручна�
 });
 
 it('при исчезновении задания и результата сообщает о пропуске и не создаёт письмо заново', async () => {
-  await configure();
+  await configureAutomatic();
   await postPayments(service.url, data());
   await vi.waitFor(() => expect(smtp).toHaveBeenCalledTimes(2));
   rmSync(join(service.dataDir, 'confirmation-queue'), { recursive: true });
@@ -415,11 +571,15 @@ it('при исчезновении задания и результата со�
 });
 
 it('при настроенном SMTP редакция без почты не ставит задание до или после тестового письма', async () => {
+  publish();
   await configure();
-  const body = validPayload();
+  const body = validPayload({ termsRevision: baseRevision, patronymic: 'Иванович\n' });
   expect((await postPayments(service.url, body)).status).toBe(201);
   expect(await admin('test', action())).toBe('accepted');
-  const termsRevision = writeTestTerms(join(service.dataDir, 'terms'), { mailEnabled: true });
+  expect(await internal('mode', {})).toEqual({ enabled: false, version: 0, ready: true });
+  expect(JSON.stringify([service.readRecords(), service.yookassa.creates])).not.toContain('Иванович');
+  expect(service.readRecords()[0]).not.toHaveProperty('mailExpected');
+  expect(await admin('automatic', enable(0))).toBe('applied');
   expect((await postPayments(service.url, { ...body, termsRevision })).status).toBe(200);
   expect(smtp).toHaveBeenCalledTimes(2);
   expect(smtp.mock.calls[1][1]?.attachments).toBeUndefined();

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const offer = '%PDF-1.4\ntest offer\n%%EOF';
 const privacy = 'Тестовая политика конфиденциальности. https://ikpk.su/';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const manifest = {
+export const manifest = {
   mailEnabled: false,
   offerText: 'Принимаю условия публичной оферты на оказание платных образовательных услуг.',
   consentText: 'Согласен на обработку персональных данных для приёма и обработки платежа за обучение, включая передачу необходимых данных ЮKassa. ИКПК бессрочно хранит записи о подтверждениях в журналах сайта',
@@ -19,7 +19,7 @@ const manifest = {
 
 export const testRevision = hash(JSON.stringify(manifest));
 
-export function writeTestTerms(dir: string, changes: Partial<typeof manifest> = {}): string {
+export function writeTestTerms(dir: string, changes: Partial<typeof manifest> & { mailConsentText?: string } = {}): string {
   const serialized = JSON.stringify({ ...manifest, ...changes });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'offer.pdf'), offer);
