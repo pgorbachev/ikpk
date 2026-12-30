@@ -144,7 +144,7 @@ test(
     assert.equal(await page.locator('input[name="password"]').count(), 0);
     assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
     await page.goto(base + '/admin/settings/roles');
-    await page.getByRole('link', { name: 'Роли', exact: true }).waitFor();
+    await page.locator('a[href="/admin/settings/roles"]').waitFor();
     const mail = page.getByRole('link', { name: 'Почта', exact: true });
     assert.equal(await mail.count(), 0);
 
@@ -152,6 +152,11 @@ test(
     await page.reload();
     await mail.click();
     assert.ok(await page.locator('input[name="password"]').isEditable());
+
+    await app.db.query('admin::user').update({ where: { id: account.id }, data: { blocked: true } });
+    await page.goto(base + '/admin/settings/roles');
+    await page.locator('a[href="/admin/settings/roles"]').waitFor();
+    assert.equal(await mail.count(), 0);
     assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
   },
 );

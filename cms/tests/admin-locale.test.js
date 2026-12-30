@@ -62,6 +62,7 @@ test('панель Content Manager включает русские действ�
   const fields = [];
   const settings = [];
   module.exports.default.register({
+    addRBACMiddleware() {},
     addSettingsLink(group, link) { settings.push([group, link.to, link.intlLabel.defaultMessage]); },
     router: { addRoute() {} },
     addFields: (field) => fields.push(field),

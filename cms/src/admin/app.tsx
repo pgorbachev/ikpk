@@ -39,10 +39,17 @@ export default {
   },
   register(app: StrapiApp) {
     app.router.addRoute(contentManagerHomeRoute());
+    const mailAction = 'admin::payment-mail.manage';
+    app.addRBACMiddleware(({ user }) => next => permissions => {
+      if (user?.isActive && !user.blocked && user.roles.some(role => role.code === 'strapi-super-admin')) {
+        return next(permissions);
+      }
+      return next(permissions.filter(permission => permission.action !== mailAction));
+    });
     app.addSettingsLink('global', {
       id: 'payment-mail', to: 'payment-mail',
       intlLabel: { id: 'payment-mail.settings', defaultMessage: 'Почта' },
-      permissions: [{ action: 'admin::payment-mail.manage', subject: null }],
+      permissions: [{ action: mailAction, subject: null }],
       Component: () => import('./pages/PaymentMail'),
     });
     app.router.addRoute({

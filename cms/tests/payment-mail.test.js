@@ -79,7 +79,10 @@ function setup(t) {
       const path = internal ? '/internal/mail/config' : '/payment-mail' + (op ? '/' + op : '');
       const route = routes.find(r => r.path === path && r.method === (body ? 'POST' : 'GET'));
       assert.ok(route, 'missing route ' + path);
-      if (!internal) assert.deepEqual(route.config.policies, ['admin::isAuthenticatedAdmin']);
+      if (!internal) {
+        assert.deepEqual(route.config.policies, ['admin::isAuthenticatedAdmin']);
+        assert.deepEqual(route.config.auth?.strategies, ['admin'], 'admin API tokens must not inherit owner access');
+      }
       const responseHeaders = {};
       const ctx = {
         status: 200,

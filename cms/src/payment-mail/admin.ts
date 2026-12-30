@@ -82,6 +82,7 @@ export async function registerPaymentMailPermission(strapi: Core.Strapi) {
     section: 'internal', pluginName: 'admin', uid, displayName: 'Почта',
   });
   const role = await strapi.service('admin::role').findOne({ code: superAdmin });
+  if (!role) return;
   const permissions = strapi.db.query('admin::permission');
   const action = 'admin::' + uid;
   if (!await permissions.findOne({ where: { action, role: { id: role.id } } })) {
@@ -141,7 +142,8 @@ export function registerPaymentMail(strapi) {
     routes.push({
       method: operation ? 'POST' : 'GET',
       path: '/payment-mail' + (operation ? '/' + operation : ''),
-      config: { policies: ['admin::isAuthenticatedAdmin'] },
+      // Only an interactive admin session may manage mail, never an API token of its owner.
+      config: { auth: { strategies: ['admin'], scope: ['admin::payment-mail.manage'] }, policies: ['admin::isAuthenticatedAdmin'] },
       handler: async (ctx: Context) => {
         ctx.set('Cache-Control', 'no-store');
         const actor = ctx.state.user?.id;
