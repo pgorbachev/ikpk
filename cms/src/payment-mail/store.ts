@@ -9,7 +9,7 @@ export const PROFILE = {
 } as const;
 export type Connection = typeof PROFILE & { id: string; version: number; password: string };
 export type Recipient = { address: string; version: number };
-export type Operation = 'check' | 'apply' | 'recipient' | 'test';
+export type Operation = 'check' | 'apply' | 'recipient' | 'test' | 'automatic';
 export type Result = 'checked' | 'applied' | 'blocked' | 'accepted' | 'limited' | 'error' | 'unknown' | 'pending';
 export type Audit = {
   actor: number;
@@ -22,6 +22,7 @@ export type Audit = {
   previousAddress?: string;
   address?: string;
   previousVersion?: number;
+  enabled?: boolean;
 };
 
 export type Settings = {
