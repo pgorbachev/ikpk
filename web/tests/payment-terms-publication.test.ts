@@ -58,7 +58,7 @@ it('связывает HTML, PDF с печатью и текст текущей 
   expect(text).toContain('/abc');
   expect(text).not.toContain('Меню');
   const manifest = readFileSync(join(target, 'manifest.json'), 'utf8');
-  expect(manifest).toBe(JSON.stringify({ mailEnabled: false, offerText, consentText, offerLabel: 'Публичная оферта',
+  expect(manifest).toBe(JSON.stringify({ mailEnabled: false, offerText, consentText, mailConsentText: getPaymentTerms().mailConsentText, offerLabel: 'Публичная оферта',
     privacyLabel: 'Политика конфиденциальности', offerUrl, privacyUrl, offerSha256: sha(pdf), privacySha256: sha(text) }));
   expect(readFileSync(html, 'utf8')).toContain(`data-terms-revision="${sha(manifest)}"`);
   expect(readFileSync(join(target, 'pages.sha256'), 'utf8'))
@@ -66,16 +66,19 @@ it('связывает HTML, PDF с печатью и текст текущей 
   for (const file of ['manifest.json', 'offer.pdf', 'privacy.txt', 'pages.sha256']) expect(existsSync(join(dist, file))).toBe(false);
 });
 
-it('в редакции с почтой использует подписанный PDF из опубликованного снимка и исключает снятую редакцию', () => {
+it('флаг сборки не включает отправку, обе редакции используют подписанный PDF из опубликованного снимка и исключают снятую редакцию', () => {
   const { dist, target, html, privacy, publish } = fixture();
   vi.stubEnv('WEB_PAYMENT_CONFIRMATION_MAIL', '1');
   const url = '/documents/site/' + 'a'.repeat(64) + '.pdf';
   const terms = getPaymentTerms(url);
-  expect(terms.consentText).toContain('адресом электронной почты');
+  expect(terms.mailEnabled).toBe(false);
+  expect(terms.consentText).toBe(consentText);
+  expect(terms.mailConsentText).toContain('адресом электронной почты');
+  expect(terms.mailConsentText).toContain('до 24 часов');
   mkdirSync(join(dist, 'documents/site'));
   writeFileSync(join(dist, url), pdf + '-new');
   writeFileSync(join(dist, '.ikpk-managed-pdfs.json'), JSON.stringify({ offerUrl: url }));
-  writeFileSync(html, readFileSync(html, 'utf8').replace(offerUrl, url).replace(consentText, terms.consentText));
+  writeFileSync(html, readFileSync(html, 'utf8').replace(offerUrl, url));
   writeFileSync(privacy, policy.replace('</article>',
     '<p class="legal-meta"><a href="/withdrawn.pdf">Старая</a></p><p hidden>Скрыто</p></article>'));
   publish();
@@ -84,7 +87,7 @@ it('в редакции с почтой использует подписанн�
   expect(readFileSync(join(target, 'offer.pdf'), 'utf8')).toBe(pdf + '-new');
   expect(readFileSync(join(target, 'privacy.txt'), 'utf8')).toBe('Политика\nУсловия передачи\n1. Сайт ИКПК (/abc)\n');
   expect(JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8'))).toMatchObject({
-    offerUrl: url, mailEnabled: true, offerSha256: sha(pdf + '-new'), consentText: terms.consentText,
+    offerUrl: url, mailEnabled: false, offerSha256: sha(pdf + '-new'), consentText, mailConsentText: terms.mailConsentText,
   });
 });
 

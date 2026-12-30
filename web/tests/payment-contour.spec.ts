@@ -74,6 +74,8 @@ test.beforeEach(async ({ page }) => {
   // `/payments` самим тестом (это и есть его предмет — недоступный API) забирает свои
   // запросы, а guard видит только то, что не забрал никто.
   guard = await installFailClosedGuard(page, 'stand');
+  await page.route(guard.allowedApiOrigin + '/api/payments?terms', route =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.fallback());
   await interceptYooKassaNavigation(page);
 });
 

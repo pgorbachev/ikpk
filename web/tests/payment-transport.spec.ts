@@ -22,6 +22,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { contrastRatio, parseRgb } from './helpers/contrast';
+import { getPaymentTerms } from '../src/lib/payment-terms';
 import { PAYMENT_FORM_ATTR } from './helpers/payment-contract';
 import { gotoOplata, interceptYooKassaNavigation } from './helpers/yookassa-navigation';
 import {
@@ -33,7 +34,6 @@ import { installThirdPartyGuard } from './helpers/third-party-guard';
 
 const FORM = `[${PAYMENT_FORM_ATTR}]`;
 const DIALOG = '[role="dialog"]';
-const withMail = process.env.WEB_PAYMENT_CONFIRMATION_MAIL === '1';
 
 async function openForm(page: Page) {
   await gotoOplata(page);
@@ -52,6 +52,8 @@ test.beforeEach(async ({ page }) => {
   // guard от мока конкретного теста — маршруты применяются в обратном порядке регистрации.
   await installThirdPartyGuard(page);
   guard = await installFailClosedGuard(page, 'stand');
+  await page.route(guard.allowedApiOrigin + '/api/payments?terms', route =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.fallback());
   await interceptYooKassaNavigation(page);
 });
 
@@ -270,7 +272,7 @@ test.describe('3a.3a-2 проводка пересчёта полосы футе
 test.describe('3a.3a-3 признак «места нет» снимается после исправления полей', () => {
   // При 390×480 в панели 448 px помещаются футер и поле без ошибок (298 + 77),
   // но не с ошибками (376 + 103). С почтой это 471 + 77 и 549 + 103 при панели 618 px.
-  test.use({ viewport: { width: 390, height: withMail ? 650 : 480 } });
+  test.use({ viewport: { width: 390, height: 480 } });
 
   test('признак снят после валидной отправки с терминальным ответом', async ({ page }) => {
     await page.route(/\/payments$/, async (route) => {
@@ -569,8 +571,9 @@ test.describe('3a.3b контраст текста ошибки', () => {
 // измерения — попадание курсора и геометрия. Первое отвечает «увидит ли посетитель»,
 // второе даёт числа для сообщения об ошибке.
 const LOW_VIEWPORTS = [
-  { label: 'места хватает — футер остаётся липким', height: withMail ? 740 : 650, cramped: false },
-  { label: 'места нет — футер перестаёт прилипать', height: 320, cramped: true },
+  { label: 'места хватает — футер остаётся липким', height: 650, cramped: false, mail: false },
+  { label: 'с почтовым подтверждением футер остаётся липким', height: 740, cramped: false, mail: true },
+  { label: 'места нет — футер перестаёт прилипать', height: 320, cramped: true, mail: false },
 ] as const;
 
 for (const vp of LOW_VIEWPORTS) {
@@ -578,7 +581,16 @@ for (const vp of LOW_VIEWPORTS) {
     test.use({ viewport: { width: 390, height: vp.height } });
 
     test('сфокусированное невалидное поле и его сообщение не закрыты футером', async ({ page }) => {
+      if (vp.mail) {
+        await page.route(guard.allowedApiOrigin + '/api/payments?terms', async route => {
+          const baseRevision = await page.locator(FORM).getAttribute('data-terms-revision');
+          await route.fulfill({ json: {
+            baseRevision, termsRevision: 'c'.repeat(64), mailEnabled: true, consentText: getPaymentTerms().mailConsentText,
+          } });
+        });
+      }
       await openForm(page);
+      if (vp.mail) await expect(page.locator(FORM)).toHaveAttribute('data-terms-revision', 'c'.repeat(64));
       await page.locator(`${FORM} [type="submit"]`).click();
 
       // Поле берётся то, которое СКРИПТ счёл первым ошибочным, а не названное по имени:
@@ -700,7 +712,7 @@ test.describe('3a.3c axe над окном оплаты', () => {
         // нарушений — «нечего проверять» прочиталось бы как «нарушений нет». Ровно так
         // гейт axe в проекте уже проверял страницу 404 вместо шаблонов.
         const fields = await page.locator(`${FORM} input:not([tabindex="-1"])`).count();
-        expect(fields, 'в окне нет полей формы — axe проверил бы пустой диалог').toBe(withMail ? 10 : 9);
+        expect(fields, 'в окне нет полей формы — axe проверил бы пустой диалог').toBe(10);
 
         const results = await analyze(page);
         // Прибор действительно работал: если ни одно правило не применилось, ноль

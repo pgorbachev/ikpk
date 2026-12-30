@@ -9,12 +9,12 @@ const withMail = 'Согласен, чтобы сайт мог отправит�
 export const revisionMarker = '__IKPK_TERMS_REVISION__';
 
 export function getPaymentTerms(offerUrl: string = PUBLIC_OFFER_STAMPED_HREF) {
-  // Меняется только при публикации согласованной редакции, независимо от состояния SMTP.
-  const mailEnabled = process.env.WEB_PAYMENT_CONFIRMATION_MAIL === '1';
+  // Статика всегда открывается без отправки. Обе редакции входят в один комплект документов.
   return {
-    mailEnabled,
+    mailEnabled: false,
     offerText: 'Принимаю условия публичной оферты на оказание платных образовательных услуг.',
-    consentText: processing + ' ' + (mailEnabled ? withMail : journalOnly),
+    consentText: processing + ' ' + journalOnly,
+    mailConsentText: processing + ' ' + withMail,
     offerLabel: 'Публичная оферта',
     privacyLabel: 'Политика конфиденциальности',
     offerUrl,

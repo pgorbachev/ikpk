@@ -26,6 +26,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { getPaymentTerms } from '../src/lib/payment-terms';
 import {
   PAYMENT_CONFIRM_DUPLICATE_ATTR,
   PAYMENT_ENDPOINT_ATTR,
@@ -103,6 +104,8 @@ test.beforeEach(async ({ page }) => {
   // моки конкретного теста, поставленные позже, забирают свои запросы, а guard видит ровно
   // то, что не забрал никто. Обратный порядок сделал бы guard'ом первый же мок.
   guard = await installFailClosedGuard(page, 'stand');
+  await page.route(guard.allowedApiOrigin + '/api/payments?terms', route =>
+    route.request().method() === 'GET' ? route.abort('failed') : route.fallback());
   await interceptYooKassaNavigation(page);
 });
 
@@ -587,43 +590,120 @@ test.describe('3.10a-2a удержание с момента отправки', 
   });
 });
 
-test('отчество доступно только с почтой и вместе с отметками не восстанавливается из сессии', async ({ page }) => {
-  const withMail = process.env.WEB_PAYMENT_CONFIRMATION_MAIL === '1';
-  const posts: Record<string, unknown>[] = [];
-  await mockApi(page, (req) => {
-    if (req.method === 'GET') return { status: 200, body: { status: 'pending' } };
-    posts.push(JSON.parse(req.postData ?? '{}'));
-    return { status: 503, body: { status: 'verification_required' } };
-  });
-  await openForm(page);
-  await fillValid(page);
-  const name = page.getByLabel('Отчество (при наличии)');
-  await expect(name).toHaveCount(withMail ? 1 : 0);
-  if (withMail) {
+for (const withMail of [false, true]) {
+  test(`отчество доступно при mailEnabled=${withMail}, отправляется только с почтой и не восстанавливается`, async ({ page }) => {
+    const revision = 'a'.repeat(64);
+    if (withMail) {
+      await page.route(STAND_BASE + '/payments?terms', async route => {
+        const baseRevision = await page.locator(FORM).getAttribute('data-terms-revision');
+        await route.fulfill({ json: {
+          baseRevision, termsRevision: revision, mailEnabled: true, consentText: getPaymentTerms().mailConsentText,
+        } });
+      });
+    }
+    const posts: Record<string, unknown>[] = [];
+    await mockApi(page, (req) => {
+      if (req.method === 'GET') return { status: 200, body: { status: 'pending' } };
+      posts.push(JSON.parse(req.postData ?? '{}'));
+      return { status: 503, body: { status: 'verification_required' } };
+    });
+    await openForm(page);
+    if (withMail) {
+      await expect(page.locator(FORM)).toHaveAttribute('data-terms-revision', revision);
+      await expect(page.locator('label[for="payment-consent"]')).toContainText('адресом электронной почты');
+    }
+    await fillValid(page);
+    const name = page.getByLabel('Отчество (при наличии)');
+    await expect(name).toBeVisible();
+    await expect(name).not.toHaveAttribute('required');
     await name.fill('Иван\u0007ович');
     await page.locator(`${FORM} [type="submit"]`).click();
     await expect(name).toBeFocused();
     await expect(name).toHaveAttribute('aria-describedby', 'payment-err-patronymic');
     expect(posts).toHaveLength(0);
     await name.fill('Иванович');
-  }
-  await page.locator(`${FORM} [type="submit"]`).click();
-  await expect(page.locator(STATE('verification_required'))).toBeVisible();
-  expect(posts[0]?.patronymic).toBe(withMail ? 'Иванович' : undefined);
-  const session = await page.evaluate(() => JSON.stringify(sessionStorage));
-  expect(session).not.toMatch(/patronymic|Иванович|offer|consent/);
-  // Старая вкладка могла сохранить положительные значения. Эти поля не источник выбора.
-  await page.evaluate(() => {
-    const key = 'ikpk-payment-fields';
-    const values = JSON.parse(sessionStorage.getItem(key)!);
-    Object.assign(Object.values(values)[0] as object, { consent: true, offer: true });
-    sessionStorage.setItem(key, JSON.stringify(values));
+    await page.locator(`${FORM} [type="submit"]`).click();
+    await expect(page.locator(STATE('verification_required'))).toBeVisible();
+    if (withMail) expect(posts[0]?.termsRevision).toBe(revision);
+    expect(posts[0]?.patronymic).toBe(withMail ? 'Иванович' : undefined);
+    const session = await page.evaluate(() => JSON.stringify(sessionStorage));
+    expect(session).not.toMatch(/patronymic|Иванович|offer|consent/);
+    // Старая вкладка могла сохранить положительные значения. Эти поля не источник выбора.
+    await page.evaluate(() => {
+      const key = 'ikpk-payment-fields';
+      const values = JSON.parse(sessionStorage.getItem(key)!);
+      Object.assign(Object.values(values)[0] as object, { consent: true, offer: true });
+      sessionStorage.setItem(key, JSON.stringify(values));
+    });
+    await gotoOplata(page);
+    await page.locator(`[${PAYMENT_CONTINUE_ATTR}]`).click();
+    await expect(name).toHaveCount(0);
+    await expect(page.locator('#payment-offer')).not.toBeChecked();
+    await expect(page.locator('#payment-consent')).not.toBeChecked();
   });
+}
+
+test('смена режима отзывает отметки и меняет редакцию формы без перезагрузки', async ({ page }) => {
   await gotoOplata(page);
-  await page.locator(`[${PAYMENT_CONTINUE_ATTR}]`).click();
-  await expect(name).toHaveCount(0);
+  const form = page.locator(FORM);
+  const baseRevision = await form.getAttribute('data-terms-revision');
+  const revision = 'b'.repeat(64);
+  const terms = getPaymentTerms();
+  let withMail = true;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route(STAND_BASE + '/payments?terms', async route => {
+    expect(route.request().method()).toBe('GET');
+    await wait;
+    await route.fulfill({ json: {
+      baseRevision, termsRevision: withMail ? revision : baseRevision, mailEnabled: withMail,
+      consentText: withMail ? terms.mailConsentText : terms.consentText,
+    } });
+  });
+  const entry = page.locator('[data-payment-entry]').first();
+  await entry.click();
+  await fillValid(page);
+  release();
+  await expect(form).toHaveAttribute('data-terms-revision', revision);
   await expect(page.locator('#payment-offer')).not.toBeChecked();
   await expect(page.locator('#payment-consent')).not.toBeChecked();
+  await expect(page.locator('label[for="payment-consent"] a')).toHaveAttribute('href', terms.privacyUrl);
+  await page.keyboard.press('Escape');
+  withMail = false;
+  await entry.click();
+  await expect(form).toHaveAttribute('data-terms-revision', baseRevision!);
+  await expect(page.locator('label[for="payment-consent"]')).toContainText(terms.consentText);
+  await expect(page.getByLabel('Отчество (при наличии)')).toBeVisible();
+});
+
+test('чужая редакция и посторонний текст не подменяют согласие', async ({ page }) => {
+  await gotoOplata(page);
+  const form = page.locator(FORM);
+  const baseRevision = await form.getAttribute('data-terms-revision');
+  const terms = getPaymentTerms();
+  const posts: Record<string, unknown>[] = [];
+  await mockApi(page, req => {
+    if (req.method === 'POST') posts.push(JSON.parse(req.postData ?? '{}'));
+    return { status: 503, body: { status: 'verification_required' } };
+  });
+  for (const invalid of [{ baseRevision: 'd'.repeat(64) }, { consentText: '<button>Подмена</button>' }]) {
+    const url = STAND_BASE + '/payments?terms';
+    await page.route(url, route => route.fulfill({ json: {
+      baseRevision, termsRevision: 'c'.repeat(64), mailEnabled: true, consentText: terms.mailConsentText, ...invalid,
+    } }), { times: 1 });
+    const read = page.waitForResponse(response => response.url() === url);
+    await page.locator('[data-payment-entry]').first().click();
+    await (await read).finished();
+    await expect(form).toHaveAttribute('data-terms-revision', baseRevision!);
+    await expect(page.locator('label[for="payment-consent"]')).toContainText(terms.consentText);
+    if ('baseRevision' in invalid) await page.keyboard.press('Escape');
+  }
+  await fillValid(page);
+  await page.getByLabel('Отчество (при наличии)').fill('Иванович');
+  await page.locator('[data-payment-submit]').click();
+  await expect(page.locator(STATE('verification_required'))).toBeVisible();
+  expect(posts[0]?.termsRevision).toBe(baseRevision);
+  expect(posts[0]).not.toHaveProperty('patronymic');
 });
 
 test('серверные ошибки обеих отметок привязаны к полям, фокус по порядку формы', async ({ page }) => {
@@ -1675,11 +1755,11 @@ async function selectVenueHold(page: Page, id: string) {
 
 test.describe('remove-payment-venue: built form and saved attempts', () => {
   for (const width of [1280, 390]) {
-    test(`rendered stand form has seven data fields and no venue control, label or error at ${width}px`, async ({ page }) => {
+    test(`rendered stand form has eight data fields and no venue control, label or error at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await openVenueForm(page);
       await expect(page.locator(`[${PAYMENT_ROLE_ATTR}="stand"]`)).toHaveCount(1);
-      for (const name of ['firstName', 'lastName', 'seminar', 'amount', 'startDate', 'email', 'phone']) {
+      for (const name of ['firstName', 'lastName', 'patronymic', 'seminar', 'amount', 'startDate', 'email', 'phone']) {
         await expect(page.locator(`${FORM} [name="${name}"]`)).toBeVisible();
       }
       await expect(page.locator(`${FORM} [name="venue"], #payment-venue, label[for="payment-venue"], #payment-err-venue`)).toHaveCount(0);

@@ -1,3 +1,5 @@
+import { getPaymentTerms } from '../lib/payment-terms';
+
 const HOLD_KEY = 'ikpk-payment-holds';
 const FIELDS_KEY = 'ikpk-payment-fields';
 const RETURN_PARAM = 'paymentRequest';
@@ -137,7 +139,48 @@ function boot(formEl: HTMLFormElement) {
     }
   }
 
-  window.addEventListener('pageshow', () => { resetChoices(); readHolds(true); });
+  const baseRevision = formEl.dataset.termsRevision;
+  const terms = getPaymentTerms();
+  let mailEnabled = false;
+  let termsRequest = 0;
+
+  function applyTerms(enabled: boolean, revision: string) {
+    if (formEl.dataset.termsRevision === revision) return;
+    resetChoices();
+    mailEnabled = enabled;
+    formEl.dataset.termsRevision = revision;
+    // После продолжения поля могут вернуться из шаблона.
+    for (const target of [formEl, fieldsTemplate]) {
+      const text = target.querySelector('[data-consent-text]');
+      if (text) text.textContent = enabled ? terms.mailConsentText : terms.consentText;
+    }
+    syncFooterBand();
+  }
+
+  async function refreshTerms() {
+    if (isDemoBuild || !baseRevision || inFlight) return;
+    const request = ++termsRequest;
+    // При недоступности API остаётся опубликованная форма без почты. POST всё равно сверит редакцию.
+    applyTerms(false, baseRevision);
+    try {
+      const response = await fetch(`${endpoint}/payments?terms`, {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (request !== termsRequest || inFlight || data?.baseRevision !== baseRevision ||
+          data.mailEnabled !== true || data.consentText !== terms.mailConsentText ||
+          typeof data.termsRevision !== 'string' || !/^[a-f0-9]{64}$/.test(data.termsRevision) ||
+          data.termsRevision === baseRevision) return;
+      applyTerms(true, data.termsRevision);
+    } catch { /* Пустой или недоступный ответ не даёт разрешения на передачу отчества. */ }
+  }
+
+  window.addEventListener('pageshow', event => {
+    resetChoices();
+    readHolds(true);
+    if (event.persisted && !dialog.hidden) void refreshTerms();
+  });
   enhanceEntry();
   void restoreOnLoad().finally(() => setEntryReady(true));
 
@@ -224,7 +267,10 @@ function boot(formEl: HTMLFormElement) {
   }
 
   function openDialog(opener?: HTMLElement) {
-    if (dialog.hidden) resetChoices();
+    if (dialog.hidden) {
+      resetChoices();
+      void refreshTerms();
+    }
     lastOpener = opener ?? lastOpener;
     root.hidden = false;
     dialog.hidden = false;
@@ -671,7 +717,7 @@ function boot(formEl: HTMLFormElement) {
       venue: venue || null,
       email: (formEl.querySelector<HTMLInputElement>('[name="email"]')?.value ?? '').trim(),
       phone: (formEl.querySelector<HTMLInputElement>('[name="phone"]')?.value ?? '').trim(),
-      ...(patronymic ? { patronymic } : {}),
+      ...(mailEnabled && patronymic ? { patronymic } : {}),
       offer: formEl.querySelector<HTMLInputElement>('[name="offer"]')?.checked === true,
       consent: formEl.querySelector<HTMLInputElement>('[name="consent"]')?.checked === true,
       termsRevision: formEl.dataset.termsRevision,
