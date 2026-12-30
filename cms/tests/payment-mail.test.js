@@ -25,15 +25,15 @@ function setup(t) {
     CMS_MAIL_KEY: randomBytes(32).toString('base64'),
     CMS_MAIL_TOKEN: 'c'.repeat(48),
     PAYMENTS_MAIL_TOKEN: 'p'.repeat(48),
-    CMS_MAIL_CONNECTION_ADMINS: '1,3',
-    CMS_MAIL_RECIPIENT_ADMINS: '2,3',
     CMS_MAIL_RECIPIENTS: 'info@ikpk.su,office@example.invalid',
     PAYMENTS_MAIL_URL: 'https://payments.invalid',
   };
   const old = { ...process.env };
+  const legacyKeys = ['CMS_MAIL_CONNECTION_ADMINS', 'CMS_MAIL_RECIPIENT_ADMINS'];
+  for (const key of legacyKeys) delete process.env[key];
   Object.assign(process.env, env);
   t.after(() => {
-    for (const key of Object.keys(env)) {
+    for (const key of [...Object.keys(env), ...legacyKeys]) {
       if (old[key] == null) delete process.env[key];
       else process.env[key] = old[key];
     }
@@ -50,6 +50,7 @@ function setup(t) {
     if (sim[op] === 'throw') throw new Error(password);
     return Response.json({ status: sim[op], detail: password });
   });
+  const accounts = new Map([1, 3].map(id => [id, { isActive: true, blocked: false, roles: [{ code: 'strapi-super-admin' }] }]));
   function register() {
     const routes = [];
     const strapi = {
@@ -62,11 +63,10 @@ function setup(t) {
       db: {
         lifecycles: { subscribe() {} },
         query: () => ({
-          findOne: async ({ where }) => ({
-            id: where.id,
-            isActive: true,
-            roles: [{ code: where.id === 4 ? 'strapi-editor' : 'strapi-super-admin' }],
-          }),
+          findOne: async ({ where }) => {
+            const account = accounts.get(where.id);
+            return account ? { id: where.id, ...account } : null;
+          },
         }),
       },
       admin: { routes: { admin: { routes } } },
@@ -98,14 +98,71 @@ function setup(t) {
       return { status: ctx.status, ...ctx.body };
     };
   }
-  return { request: register(), register, dir, calls, sim, auth: { authorization: 'Bearer ' + env.CMS_MAIL_TOKEN } };
+  return { request: register(), register, dir, calls, sim, accounts, auth: { authorization: 'Bearer ' + env.CMS_MAIL_TOKEN } };
 }
 
-test('Почта закрыта для редактора и разделяет два полномочия супер-администратора', async t => {
+for (const legacy of [false, true]) {
+  test(`Новый супер-администратор с ролью редактора управляет всей почтой ${legacy ? 'при чужих ID' : 'без списков ID'}`, async t => {
+    const { request, calls, accounts } = setup(t);
+    if (legacy) {
+      process.env.CMS_MAIL_CONNECTION_ADMINS = '1';
+      process.env.CMS_MAIL_RECIPIENT_ADMINS = '3';
+    }
+    const id = 987;
+    accounts.set(id, { isActive: true, blocked: false, roles: [{ code: 'strapi-editor' }, { code: 'strapi-super-admin' }] });
+    const view = await request('', undefined, id);
+    assert.equal(view.canConnect, true);
+    assert.equal(view.canAddress, true);
+    assert.equal(view.connection.version, 0);
+    assert.equal(view.recipient.version, 0);
+    assert.deepEqual(view.addresses, [recipient.address, 'office@example.invalid']);
+    const draft = await request('check', check, id);
+    assert.equal(draft.result, 'checked');
+    assert.equal((await request('apply', { draftId: draft.draftId, version: 0 }, id)).result, 'applied');
+    assert.equal((await request('recipient', recipient, id)).result, 'applied');
+    const { actionId, connection, recipient: address } = await request('', undefined, id);
+    const action = { actionId, connectionId: connection.id, recipientVersion: address.version };
+    assert.equal((await request('test', action, id)).result, 'accepted');
+    assert.deepEqual(calls.map(call => call.op), ['check', 'apply', 'recipient', 'test']);
+  });
+}
+
+test('При утрате доступа даже ID в обоих списках и ранее выданные действия не дают прав на почту', async t => {
+  const { request, calls, accounts } = setup(t);
+  process.env.CMS_MAIL_CONNECTION_ADMINS = process.env.CMS_MAIL_RECIPIENT_ADMINS = '3';
+  const first = await request('check', check);
+  assert.equal((await request('apply', { draftId: first.draftId, version: 0 })).result, 'applied');
+  assert.equal((await request('recipient', recipient)).result, 'applied');
+  const { actionId, connection } = await request();
+  const next = { ...check, version: 1 };
+  const draft = await request('check', next);
+  assert.equal(draft.result, 'checked');
+  const before = calls.length;
+  const admin = accounts.get(3);
+  for (const account of [
+    { ...admin, roles: [{ code: 'strapi-editor' }] },
+    { ...admin, roles: [{ code: 'content-admin' }] },
+    { ...admin, roles: [] },
+    { ...admin, blocked: true },
+    { ...admin, isActive: false },
+    null,
+  ]) {
+    accounts.set(3, account);
+    for (const [op, body] of [
+      [''],
+      ['check', next],
+      ['apply', { draftId: draft.draftId, version: 1 }],
+      ['recipient', { address: 'office@example.invalid', version: 1 }],
+      ['test', { actionId, connectionId: connection.id, recipientVersion: 1 }],
+    ]) {
+      assert.equal((await request(op, body)).status, 403, op || 'GET');
+      assert.equal(calls.length, before);
+    }
+  }
+});
+
+test('Внутренняя конфигурация закрыта без токена, некорректные данные отклоняются до вызова payments', async t => {
   const { request, calls } = setup(t);
-  for (const id of [4, 5]) assert.equal((await request('', undefined, id)).status, 403);
-  assert.equal((await request('recipient', recipient, 1)).status, 403);
-  for (const op of ['check', 'apply', 'test']) assert.equal((await request(op, check, 2)).status, 403);
   assert.equal((await request('config')).status, 403);
   assert.equal((await request('check', { ...check, host: '127.0.0.1' })).status, 400);
   assert.equal((await request('check', { ...check, secure: false })).status, 400);

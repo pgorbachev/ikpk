@@ -42,7 +42,7 @@ export default {
     app.addSettingsLink('global', {
       id: 'payment-mail', to: 'payment-mail',
       intlLabel: { id: 'payment-mail.settings', defaultMessage: 'Почта' },
-      permissions: [{ action: 'admin::roles.read', subject: null }],
+      permissions: [{ action: 'admin::payment-mail.manage', subject: null }],
       Component: () => import('./pages/PaymentMail'),
     });
     app.router.addRoute({

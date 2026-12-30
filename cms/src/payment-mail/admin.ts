@@ -1,3 +1,4 @@
+import type { Core } from '@strapi/strapi';
 import { randomUUID } from 'node:crypto';
 import { openMailStore, PROFILE, type Audit, type Connection, type Operation, type Result, type Settings } from './store';
 import { acceptsService, callPayments, ready } from './transport';
@@ -72,6 +73,22 @@ function checkedProfile(body: Record<string, unknown>) {
     body.auth === 'app-password' && typeof body.password === 'string' && /^[!-~]{0,256}$/.test(body.password);
 }
 
+const superAdmin = 'strapi-super-admin';
+
+// Strapi excludes internal actions from both its role editor and automatic grants.
+export async function registerPaymentMailPermission(strapi: Core.Strapi) {
+  const uid = 'payment-mail.manage';
+  await strapi.service('admin::permission').actionProvider.register({
+    section: 'internal', pluginName: 'admin', uid, displayName: 'Почта',
+  });
+  const role = await strapi.service('admin::role').findOne({ code: superAdmin });
+  const permissions = strapi.db.query('admin::permission');
+  const action = 'admin::' + uid;
+  if (!await permissions.findOne({ where: { action, role: { id: role.id } } })) {
+    await permissions.create({ data: { action, role: role.id, conditions: [], properties: {} } });
+  }
+}
+
 export function registerPaymentMail(strapi) {
   const routes = strapi.admin?.routes?.admin?.routes;
   if (!Array.isArray(routes) || !strapi.server?.routes) return;
@@ -130,10 +147,9 @@ export function registerPaymentMail(strapi) {
         const actor = ctx.state.user?.id;
         if (!actor || !tls(ctx)) return reject(ctx, 403);
         const account = await strapi.db.query('admin::user').findOne({ where: { id: actor }, populate: ['roles'] });
-        const canConnect = list(process.env.CMS_MAIL_CONNECTION_ADMINS).includes(String(actor));
-        const canAddress = list(process.env.CMS_MAIL_RECIPIENT_ADMINS).includes(String(actor));
-        if (!account?.isActive || account.blocked || !account.roles?.some(role => role.code === 'strapi-super-admin') ||
-            !(operation === 'recipient' ? canAddress : operation ? canConnect : canConnect || canAddress)) return reject(ctx, 403);
+        // Re-read membership even for an open session with a previously checked draft.
+        if (!account?.isActive || account.blocked ||
+            !account.roles?.some(role => role.code === superAdmin)) return reject(ctx, 403);
         if (Object.keys(ctx.query ?? {}).length) return reject(ctx, 400);
 
         try {
@@ -141,24 +157,23 @@ export function registerPaymentMail(strapi) {
           if (!operation) {
             const state = store.load();
             const { connection, recipient } = state;
-            const canTest = canConnect && !!connection && !!recipient && allowed(recipient.address) &&
+            const canTest = !!connection && !!recipient && allowed(recipient.address) &&
               !state.applying && !state.confirming && ready();
             const actionId = canTest ? randomUUID() : null;
             if (actionId) actions.set(actor, {
               actionId, connectionId: connection.id, recipientVersion: recipient.version, until: Date.now() + 600_000,
             });
             ctx.body = {
-              canConnect, canAddress, ready: ready(), actionId,
+              canConnect: true, canAddress: true, ready: ready(), actionId,
               status: lastPoll && Date.now() - lastPoll < 60_000 ? mailStatus : connection ? 'expired' : 'unconfigured',
-              connection: canConnect ? {
+              connection: {
                 ...PROFILE, auth: 'app-password', id: connection?.id, version: connection?.version ?? 0,
                 hasPassword: !!connection, pending: state.applying?.connection.id,
-              } : undefined,
+              },
               recipient: { address: recipient?.address ?? firstAddress, version: recipient?.version ?? 0,
                 pending: state.confirming?.recipient.address },
-              addresses: canAddress ? list(process.env.CMS_MAIL_RECIPIENTS).filter(allowed) : undefined,
-              history: state.audit.filter(item => item.operation === 'recipient' ? canAddress : canConnect)
-                .slice(-10).reverse(),
+              addresses: list(process.env.CMS_MAIL_RECIPIENTS).filter(allowed),
+              history: state.audit.slice(-10).reverse(),
             };
             return;
           }

@@ -60,6 +60,8 @@ test(
       PAYMENTS_MAIL_URL: 'http://127.0.0.1:' + stub.address().port,
     });
     for (const key of [
+      'CMS_MAIL_CONNECTION_ADMINS',
+      'CMS_MAIL_RECIPIENT_ADMINS',
       'CONTENT_ADMIN_EMAIL',
       'CONTENT_ADMIN_PASSWORD',
       'CMS_TOKEN',
@@ -86,8 +88,6 @@ test(
         preferedLanguage: 'ru',
         roles: [role.id],
       });
-    process.env.CMS_MAIL_CONNECTION_ADMINS = String(account.id);
-    process.env.CMS_MAIL_RECIPIENT_ADMINS = String(account.id);
     browser = await chromium.launch();
     const page = await browser.newPage({ locale: 'ru-RU', extraHTTPHeaders: { 'x-forwarded-proto': 'https' } });
     page.setDefaultTimeout(15_000);
@@ -107,6 +107,9 @@ test(
     await page.goto(base + '/admin/settings/payment-mail');
     const button = name => page.getByRole('button', { name, exact: true });
     await page.getByRole('link', { name: 'Почта', exact: true }).waitFor();
+    for (const field of ['host', 'port', 'login', 'password']) {
+      assert.ok(await page.locator('input[name="' + field + '"]').isEditable(), field);
+    }
     await page.locator('input[name="password"]').fill('temporary-app-password');
     await button('Проверить подключение').click();
     await page.getByText('Проверено.', { exact: false }).waitFor();
@@ -127,5 +130,28 @@ test(
     assert.equal(config.status(), 200);
     assert.equal(config.headers()['cache-control'], 'no-store');
     assert.equal((await config.json()).recipient.address, 'info@ikpk.su');
+
+    // Reading roles must not expose the mail menu or allow editing in an already open tab.
+    const reader = await app.service('admin::role').create({ code: 'role-reader', name: 'Role reader' });
+    await app.db.query('admin::permission').create({ data: {
+      action: 'admin::roles.read', subject: null, properties: {}, conditions: [], role: reader.id,
+    } });
+    await app.db.query('admin::user').update({ where: { id: account.id }, data: { roles: [reader.id] } });
+    const denied = page.waitForResponse(r => r.url() === base + '/admin/payment-mail/check');
+    await button('Проверить подключение').click();
+    assert.equal((await denied).status(), 403);
+    await page.getByText('Нет доступа к настройкам почты. Обновите состояние.').waitFor();
+    assert.equal(await page.locator('input[name="password"]').count(), 0);
+    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
+    await page.goto(base + '/admin/settings/roles');
+    await page.getByRole('link', { name: 'Роли', exact: true }).waitFor();
+    const mail = page.getByRole('link', { name: 'Почта', exact: true });
+    assert.equal(await mail.count(), 0);
+
+    await app.db.query('admin::user').update({ where: { id: account.id }, data: { roles: [reader.id, role.id] } });
+    await page.reload();
+    await mail.click();
+    assert.ok(await page.locator('input[name="password"]').isEditable());
+    assert.deepEqual(calls, ['check', 'apply', 'recipient', 'test']);
   },
 );

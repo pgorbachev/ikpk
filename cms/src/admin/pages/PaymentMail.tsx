@@ -105,7 +105,13 @@ export default function PaymentMail() {
       else await load();
       setMessage(results[data.result]);
     } catch (reason) {
-      const code = (reason as { response?: { status?: number } })?.response?.status;
+      const error = reason as { status?: number; response?: { status?: number } };
+      const code = error?.status ?? error?.response?.status;
+      if (code === 403 || code === 401) {
+        setView(undefined);
+        setMessage('Нет доступа к настройкам почты. Обновите состояние.');
+        return;
+      }
       setMessage(code === 429 ? results.limited :
         code === 409 ? 'Настройки устарели. Обновите состояние и повторите проверку.' :
           code === 400 ? 'Проверьте параметры. Разрешены только утверждённые настройки Яндекса.' :
