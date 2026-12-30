@@ -6,6 +6,7 @@
  * не входят: задача 2.2a не закрыта, выдумывать их нельзя.
  */
 
+import { testRevision } from './terms-fixture';
 import { createHmac, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,9 @@ export type PaymentPayload = {
   email: string;
   phone: string;
   consent: true;
+  offer: true;
+  termsRevision: string;
+  patronymic?: string;
   duplicateConfirmed?: boolean;
   duplicateConfirmationToken?: string;
 };
@@ -60,6 +64,8 @@ export function validPayload(overrides: Partial<PaymentPayload> = {}): PaymentPa
     email: 'ivan.petrov@example.com',
     phone: '79111234567',
     consent: true,
+    offer: true,
+    termsRevision: testRevision,
     ...overrides,
   };
 }

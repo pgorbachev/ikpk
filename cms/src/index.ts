@@ -1,3 +1,4 @@
+import { registerPaymentMail } from './payment-mail/admin';
 import type { Core } from '@strapi/strapi';
 import { UPLOAD_ALLOWED_EXTENSIONS, UPLOAD_ALLOWED_MIME_TYPES, UPLOAD_SIZE_LIMIT_BYTES } from '../config/plugins';
 import { registerEditorCardRestrictions, syncEditorRolePermissions, type EditorRoleStrapi } from './lib/editor-role';
@@ -32,6 +33,7 @@ export default {
     registerSeminarDocuments(strapi);
     registerUnlinkedEntryList(strapi);
     registerSiteRefresh(strapi);
+    registerPaymentMail(strapi);
     registerSitePhones(strapi);
     registerSiteBooks(strapi);
     registerSiteStudentDocumentForm(strapi);

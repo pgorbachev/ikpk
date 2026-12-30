@@ -10,6 +10,7 @@
  * на отсутствии реализации.
  */
 
+import { writeTestTerms } from './terms-fixture';
 import { createHmac } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,6 +160,7 @@ type AppModule = {
     env: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
     now?: () => Date;
+    smtp?: import('../../../payments/src/smtp').Smtp;
     syncDirectory?: (fd: number) => void;
   }) => {
     start: () => Promise<{ port: number; url: string }>;
@@ -191,12 +193,15 @@ export async function startPaymentService(opts: {
   seedCanary?: unknown;
   skipCanarySeed?: boolean;
   emptyFingerprints?: boolean;
+  smtp?: import('../../../payments/src/smtp').Smtp;
   syncDirectory?: (fd: number) => void;
 }): Promise<StartedService> {
   assertPaymentServiceExists();
   const yookassa = await startYooKassaMock();
   const dataDir = mkdtempSync(join(tmpdir(), 'ikpk-pay-'));
   const paths = dataPaths(dataDir);
+  const termsDir = join(dataDir, 'terms');
+  writeTestTerms(termsDir);
   mkdirSync(dataDir, { recursive: true });
   if (opts.seedRecords) writeFileSync(paths.storagePath, JSON.stringify({ records: opts.seedRecords }));
   else if (opts.emptyFingerprints) writeFileSync(paths.storagePath, JSON.stringify({ records: [] }));
@@ -208,6 +213,7 @@ export async function startPaymentService(opts: {
     PAYMENT_CANARY_PATH: paths.canaryPath,
     PAYMENT_VERIFICATION_JOURNAL_PATH: paths.journalPath,
     YOOKASSA_API_BASE: yookassa.url,
+    PAYMENTS_TERMS_DIR: termsDir,
     ...(opts.env ?? {}),
   };
   if (opts.now) env.PAYMENT_NOW = opts.now().toISOString();
@@ -240,6 +246,7 @@ export async function startPaymentService(opts: {
     fetch: wrappedFetch,
     now: clock,
     syncDirectory: opts.syncDirectory,
+    smtp: opts.smtp,
   });
   const started = await app.start();
   return {

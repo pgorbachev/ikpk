@@ -1,0 +1,11 @@
+[Unit]
+Description=Удаление временных данных из очереди уведомлений ИКПК (%i)
+
+[Service]
+Type=oneshot
+User=ikpk-payments
+Group=ikpk-payments
+WorkingDirectory=/opt/ikpk-payments
+UMask=0077
+Environment=PAYMENT_DATA_DIR=/var/lib/ikpk-payments/%i
+ExecStart=/usr/bin/node --import tsx src/expire-mail.ts

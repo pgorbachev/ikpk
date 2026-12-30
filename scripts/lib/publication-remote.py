@@ -4,6 +4,7 @@ Stdin: a JSON header line, followed (for stage) by exact-length raw file bodies.
 Stdout: JSON replies only. No retained release code is imported or executed.
 """
 import base64
+from contextlib import contextmanager
 import fcntl
 import fnmatch
 import hashlib
@@ -277,6 +278,111 @@ def tree_digest(root):
     return digest.hexdigest()
 
 
+PAYMENT_FILES = {"manifest.json": 65536, "offer.pdf": 7500000, "privacy.txt": 7500000, "pages.sha256": 64}
+
+
+def read_payment_file(path, limit, owner=None):
+    require(os.path.realpath(path) == path, "noncanonical payment terms path")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit,
+                "invalid payment terms file")
+        if owner:
+            require((info.st_uid, info.st_gid) == owner and stat.S_IMODE(info.st_mode) == 0o640,
+                    "unsafe payment terms file permissions")
+        data = source.read(limit + 1)
+        require(len(data) == info.st_size, "payment terms file changed")
+        return data
+
+
+def retain_payment_terms(private, tree, release_id, files=None):
+    """Stage private evidence or verify an existing copy when preparing and switching."""
+    try:
+        page = os.path.join(tree, "oplata", "index.html")
+        html = read_payment_file(page, 20 * 1024 * 1024) if os.path.lexists(page) else b""
+        marker = b'data-terms-revision='
+        folder = os.path.join(private, valid_id(release_id))
+        if marker not in html:
+            require(not files and not os.path.lexists(folder)
+                    and not re.search(rb'data-payment-role="(?:prod|stand)"', html), "missing payment terms marker")
+            return None
+        match = re.search(rb'data-terms-revision="([0-9a-f]{64})"', html)
+        require(match and html.count(marker) == 1, "invalid payment terms revision")
+        revision = match[1].decode()
+        parent = os.lstat(private)
+        require(os.path.realpath(private) == private and stat.S_ISDIR(parent.st_mode)
+                and parent.st_uid == os.geteuid() and not parent.st_mode & 0o027,
+                "unsafe payment terms root")
+        existing = os.path.lexists(folder)
+        if existing:
+            info = os.lstat(folder)
+            owner = (parent.st_uid, parent.st_gid)
+            require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o750
+                    and (info.st_uid, info.st_gid) == owner, "unsafe payment terms directory")
+            retained = {name: read_payment_file(os.path.join(folder, name), limit, owner)
+                        for name, limit in PAYMENT_FILES.items()}
+            require(files is None or files == retained, "retained payment terms mismatch")
+            files = retained
+        require(files and files.keys() == PAYMENT_FILES.keys()
+                and all(0 < len(files[name]) <= limit for name, limit in PAYMENT_FILES.items()),
+                "missing or invalid payment terms upload")
+        manifest = json.loads(files["manifest.json"], object_pairs_hook=unique_json_object)
+        fields = ("offerText", "consentText", "offerLabel", "privacyLabel", "offerUrl", "privacyUrl")
+        require(isinstance(manifest, dict) and isinstance(manifest.get("mailEnabled"), bool)
+                and all(isinstance(manifest.get(key), str) and manifest[key].strip() for key in fields)
+                and manifest["privacyUrl"] == "/politika-konfidencialnosti"
+                and json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode() == files["manifest.json"]
+                and len(files["offer.pdf"]) + len(files["privacy.txt"]) <= 7500000
+                and hashlib.sha256(files["manifest.json"]).hexdigest() == revision
+                and hashlib.sha256(files["offer.pdf"]).hexdigest() == manifest.get("offerSha256")
+                and hashlib.sha256(files["privacy.txt"]).hexdigest() == manifest.get("privacySha256")
+                and files["offer.pdf"].startswith(b"%PDF-") and files["privacy.txt"].strip(),
+                "payment terms digest or content mismatch")
+        policy = read_payment_file(os.path.join(tree, "politika-konfidencialnosti", "index.html"), 20 * 1024 * 1024)
+        hashes = hashlib.sha256(html).hexdigest() + hashlib.sha256(policy).hexdigest()
+        require(hashlib.sha256(hashes.encode()).hexdigest().encode() == files["pages.sha256"],
+                "payment terms HTML mismatch")
+        url = manifest.get("offerUrl")
+        require(isinstance(url, str) and re.fullmatch(
+                r"/documents/(?:site/[a-f0-9]{64}|publichnaya-oferta-s-pechatyu)\.pdf", url)
+                and read_payment_file(os.path.join(tree, url[1:]), PAYMENT_FILES["offer.pdf"]) == files["offer.pdf"],
+                "payment terms differ from public offer")
+        if not existing:
+            with tempfile.TemporaryDirectory(dir=private, prefix=".terms-") as staging:
+                candidate = os.path.join(staging, "bundle")
+                os.mkdir(candidate, 0o700)
+                for name, data in files.items():
+                    with open(os.path.join(candidate, name), "xb") as output:
+                        output.write(data)
+                        output.flush()
+                        os.fchown(output.fileno(), -1, parent.st_gid)
+                        os.fchmod(output.fileno(), 0o640)
+                        os.fsync(output.fileno())
+                os.chown(candidate, -1, parent.st_gid)
+                os.chmod(candidate, 0o750)
+                sync_dir(candidate)
+                os.rename(candidate, folder)
+                sync_dir(private)
+        return revision
+    except (OSError, ValueError) as error:
+        raise Refusal("missing or unreadable payment terms") from error
+
+
+@contextmanager
+def payment_switch(private):
+    """Wait for POST admissions using the old release before replacing current."""
+    if not os.path.lexists(private):
+        yield
+        return
+    descriptor = os.open(private, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
 class PublicationSession:
     def __init__(self, root, destination, *, allow_payment_disabled_offer=False, managed_upload_locations=False):
         require(os.path.isabs(root) and root != "/", "invalid destination root")
@@ -293,6 +399,7 @@ class PublicationSession:
         self.current = os.path.join(self.root, "current")
         self.managed_pdf_state = os.path.join(self.root, ".managed-pdf-state.json")
         self.managed_pdf_seals = os.path.join(self.root, ".managed-pdf-sealed")
+        self.private_terms = os.path.join(self.root, ".payment-terms")
         self.staged = {}
         self.prepared = None
         self.previous_current = None
@@ -1287,6 +1394,15 @@ class PublicationSession:
                     output.flush()
                     os.fsync(output.fileno())
             require(tree_digest(temporary) == expected, "remote upload digest mismatch")
+            terms = {}
+            if "terms" in command:
+                sizes = command["terms"]
+                require(isinstance(sizes, list) and len(sizes) == len(PAYMENT_FILES), "invalid payment terms header")
+                for (name, limit), size in zip(PAYMENT_FILES.items(), sizes):
+                    require(type(size) is int and 0 < size <= limit, "invalid payment terms size")
+                    terms[name] = sys.stdin.buffer.read(size)
+                    require(len(terms[name]) == size, "truncated payment terms")
+            retain_payment_terms(self.private_terms, temporary, command["releaseId"], terms)
             for directory in sorted(directories, key=len, reverse=True):
                 # Completed static files must be traversable by the web server.
                 os.chmod(directory, 0o755)
@@ -1313,6 +1429,7 @@ class PublicationSession:
         release = self.verify_release(operation, prefer_sealed=bool(command.get("rollback")))
         resolved_release = os.path.realpath(release)
         require(resolved_release == release, "verified release path is not canonical")
+        self.prepared_terms = retain_payment_terms(self.private_terms, resolved_release, operation["releaseId"])
         managed_pdf = self.validate_managed_pdf_admission(resolved_release)
         redirects = None
         if "redirectsPath" in command:
@@ -1383,6 +1500,10 @@ class PublicationSession:
                 os.close(directory_fd)
         state = self.managed_pdf_state_value()
         intent = state["intent"] if state else None
+        release_id = self.prepared["releaseId"]
+        candidate = self.pending_seal(release_id) if intent is not None else self.release(release_id)
+        require(retain_payment_terms(self.private_terms, candidate, release_id) == self.prepared_terms,
+                "payment terms revision changed after preparation")
         preparation["phase"] = "committing"
         # The durable intent and phase precede release replacement and the public switch.
         write_json(self.preparation, preparation)
@@ -1421,7 +1542,8 @@ class PublicationSession:
         try:
             target = "releases/" + self.prepared["releaseId"]
             os.symlink(target, temporary)
-            os.replace(temporary, self.current)
+            with payment_switch(self.private_terms):
+                os.replace(temporary, self.current)
             self.active_operation = self.prepared
             sync_dir(self.root)
             if intent is not None:

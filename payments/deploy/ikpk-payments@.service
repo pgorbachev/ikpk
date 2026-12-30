@@ -34,6 +34,7 @@ WorkingDirectory=/opt/ikpk-payments
 # бы опечатку в пути файла в тихий цикл перезапуска каждые 3 секунды вместо явного
 # «unit failed» от systemd, которое видно немедленно.
 EnvironmentFile=/etc/ikpk-payments/%i.env
+Environment=PAYMENTS_WEB_ROOT=/var/www/ikpk
 Environment=PAYMENT_DATA_DIR=/var/lib/ikpk-payments/%i
 StateDirectory=ikpk-payments/%i
 StateDirectoryMode=0700

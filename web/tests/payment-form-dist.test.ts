@@ -129,6 +129,21 @@ describe('3.12 форма в сборке скрыта, со своим приз
 });
 
 describe('3a.2 форма в собранной странице до скриптов', () => {
+  it.skipIf(role === 'ci')('обе обязательные отметки пусты до запуска скрипта сброса', () => {
+    const html = readPage('/oplata');
+    const [form] = paymentForms(html);
+    expect(form).toMatch(/\bdata-terms-revision="[a-f0-9]{64}"/);
+    const flags = html.match(/<input\b[^>]*\bname="(?:offer|consent)"[^>]*>/gi) ?? [];
+    expect(flags).toHaveLength(2);
+    expect(flags[0]).toContain('name="offer"');
+    expect(flags[1]).toContain('name="consent"');
+    for (const flag of flags) {
+      expect(flag).toContain('type="checkbox"');
+      expect(flag).toMatch(/\srequired\b/);
+      expect(flag).not.toMatch(/\s(?:checked|disabled)\b/);
+    }
+  });
+
   // У ci формы нет, у preview — не этот предмет (mock, не боевая семантика).
   it.skipIf(!hasActiveRole)('форма скрыта, со своим признаком и адресом; признак не на ArticleFilterBar и LeadMagnet', () => {
     const html = readPage('/oplata');

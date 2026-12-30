@@ -2,6 +2,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
+import { evidence, moscowTime, lockTerms, activeTerms, type Terms } from './terms.js';
+import { MailSettings } from './mail-settings.js';
+import { MailQueue } from './mail-queue.js';
+import type { Smtp } from './smtp.js';
+import { markLogDay, reconcileLogs } from './consent-logs.js';
 import { writePrivateAtomic } from './atomic-file.js';
 
 const UUID_V4 =
@@ -27,6 +32,10 @@ export type PaymentRecord = {
   fingerprint: string;
   keyVersion: string;
   createdAt: string;
+  confirmationId?: string;
+  offerRevision?: string;
+  consentRevision?: string;
+  mailExpected?: true;
   confirmedAt?: string | null;
   verificationAt?: string | null;
   verificationReason?: string | null;
@@ -38,6 +47,7 @@ type DuplicateToken = {
   token: string;
   requestId: string;
   fingerprint: string;
+  termsRevision: string;
   expiresAt: number;
   used: boolean;
 };
@@ -64,6 +74,7 @@ type ServiceOpts = {
   fetch?: typeof fetch;
   now?: () => Date;
   syncDirectory?: (fd: number) => void;
+  smtp?: Smtp;
 };
 
 function fail(message: string): never {
@@ -124,6 +135,16 @@ function parsePaymentRecord(raw: unknown, index: number): PaymentRecord {
     keyVersion: o.keyVersion,
     createdAt: o.createdAt,
   };
+  if (o.confirmationId !== undefined || o.offerRevision !== undefined || o.consentRevision !== undefined) {
+    if (typeof o.confirmationId !== 'string' || !/^IK-[a-f0-9]{32}$/.test(o.confirmationId) ||
+        !isHmacDigest(o.offerRevision) || !isHmacDigest(o.consentRevision)) {
+      fail('invalid consent evidence in payments.json');
+    }
+    record.confirmationId = o.confirmationId;
+    record.offerRevision = o.offerRevision;
+    record.consentRevision = o.consentRevision;
+    if (o.mailExpected === true) record.mailExpected = true;
+  }
   if (o.confirmedAt !== undefined) {
     if (
       o.confirmedAt !== null &&
@@ -215,10 +236,15 @@ function isHttps(req: IncomingMessage): boolean {
   return Boolean((req.socket as { encrypted?: boolean }).encrypted);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, limit = 1048576): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(c));
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size <= limit) chunks.push(c);
+      else reject(Error('body too large'));
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
@@ -363,7 +389,7 @@ function validatePayload(raw: unknown): { ok: true; body: PaymentBody } | { ok: 
   const phoneRaw = typeof o.phone === 'string' ? o.phone : '';
   const digits = phoneRaw.replace(/\D/g, '');
   if (digits.length < 10) errors.push({ field: 'phone', message: 'invalid' });
-  if (o.consent !== true) errors.push({ field: 'consent', message: 'required' });
+
 
   const amount = o.amount;
   if (typeof amount !== 'number' || !Number.isInteger(amount) || amount <= 0) {
@@ -383,8 +409,8 @@ function validatePayload(raw: unknown): { ok: true; body: PaymentBody } | { ok: 
   }
 
   if (errors.length) {
-    const status = errors.some((e) => e.field === 'amount' || e.field === 'consent') ? 422 : 400;
-    return { ok: false, status: errors.some((e) => e.field === 'amount') ? 422 : status, errors };
+    const status = errors.some((e) => e.field === 'amount') ? 422 : 400;
+    return { ok: false, status, errors };
   }
 
   return {
@@ -422,6 +448,11 @@ export function createPaymentService(opts: ServiceOpts) {
   const nowFn = opts.now ?? (() => (env.PAYMENT_NOW ? new Date(env.PAYMENT_NOW) : new Date()));
 
   const dataDir = env.PAYMENT_DATA_DIR ?? join(process.cwd(), 'data');
+  const logRoot = env.PAYMENTS_LOG_DIR ?? join(dataDir, 'consent-logs');
+  let logTimer: NodeJS.Timeout | undefined;
+  const clock = () => nowFn().getTime();
+  const mailSettings = new MailSettings(env, dataDir, clock, opts.smtp);
+  const mailQueue = new MailQueue(dataDir, mailSettings, clock, loadRecords);
   const storagePath = env.PAYMENT_STORAGE_PATH ?? join(dataDir, 'payments.json');
   const canaryPath = env.PAYMENT_CANARY_PATH ?? join(dataDir, 'hmac-canary.json');
   const journalPath = env.PAYMENT_VERIFICATION_JOURNAL_PATH ?? join(dataDir, 'verification-journal.json');
@@ -605,13 +636,14 @@ export function createPaymentService(opts: ServiceOpts) {
     return undefined;
   }
 
-  function issueToken(requestId: string, fingerprint: string): string {
+  function issueToken(requestId: string, fingerprint: string, termsRevision: string): string {
     const tokens = loadTokens().filter((t) => t.expiresAt > nowFn().getTime());
     const token = randomBytes(24).toString('hex');
     tokens.push({
       token,
       requestId,
       fingerprint,
+      termsRevision,
       expiresAt: nowFn().getTime() + TOKEN_TTL_MS,
       used: false,
     });
@@ -619,12 +651,12 @@ export function createPaymentService(opts: ServiceOpts) {
     return token;
   }
 
-  function takeToken(token: string, requestId: string, fingerprint: string): 'ok' | 'expired' | 'bad' {
+  function takeToken(token: string, requestId: string, fingerprint: string, termsRevision: string): 'ok' | 'expired' | 'bad' {
     const tokens = loadTokens();
     const found = tokens.find((t) => t.token === token);
     if (!found) return 'bad';
     if (found.used) return 'bad';
-    if (found.requestId !== requestId || found.fingerprint !== fingerprint) return 'bad';
+    if (found.requestId !== requestId || found.fingerprint !== fingerprint || found.termsRevision !== termsRevision) return 'bad';
     if (found.expiresAt <= nowFn().getTime()) return 'expired';
     found.used = true;
     saveTokens(tokens);
@@ -650,12 +682,47 @@ export function createPaymentService(opts: ServiceOpts) {
     }
 
     let parsed: unknown;
+    let raw: string;
     try {
-      parsed = JSON.parse(await readBody(req));
+      raw = await readBody(req);
+      parsed = JSON.parse(raw);
     } catch {
       return { status: 400, body: { status: 'rejected', errors: [{ field: '_body', message: 'invalid json' }] } };
     }
+    let terms: Terms;
+    let unlock;
+    try {
+      unlock = lockTerms(env);
+      terms = activeTerms(env, dataDir);
+    } catch {
+      unlock?.();
+      return {
+        status: 503,
+        body: { status: 'rejected', errors: [{ field: 'termsRevision', message: 'terms_unavailable' }] },
+      };
+    }
+    try {
+      // Admission is synchronous up to the first operator request. Release
+      // before waiting for that request, including every early rejection.
+      return processPost(parsed, raw, terms);
+    } finally { unlock?.(); }
+  }
+
+  async function processPost(parsed:unknown, raw:string, terms:Terms):Promise<{status:number;body:unknown}> {
+    const input = (parsed ?? {}) as Record<string, unknown>;
+    const errors: FieldError[] = [];
+    for (const field of ['offer', 'consent']) {
+      if (input[field] !== true) errors.push({ field, message: 'required' });
+    }
+    if (input.termsRevision !== terms.revision) errors.push({ field: 'termsRevision', message: 'terms_changed' });
+    if (input.website !== undefined && input.website !== '') errors.push({ field: '_body', message: 'invalid' });
     const validated = validatePayload(parsed);
+    if (errors.length) {
+      return {
+        status: 422,
+        body: { status: 'rejected', errors: validated.ok ? errors : [...validated.errors, ...errors] },
+      };
+    }
     if (!validated.ok) {
       return { status: validated.status, body: { status: 'rejected', errors: validated.errors } };
     }
@@ -668,7 +735,22 @@ export function createPaymentService(opts: ServiceOpts) {
     let records = loadRecords();
     const existing = records.find((r) => r.requestId === body.requestId);
 
+    if (!existing || existing.confirmationId) {
+      if (Buffer.byteLength(raw) > 16384)
+        return { status: 413, body: { status: 'rejected', errors: [{ field: '_body', message: 'too large' }] } };
+      if (
+        Buffer.byteLength(body.email) > 254 ||
+        !/^[^\s@,;<>:"()[\]\\\p{Cc}]+@[^\s@,;<>:"()[\]\\\p{Cc}]+\.[^\s@,;<>:"()[\]\\\p{Cc}]+$/u.test(body.email) ||
+        /\p{Cc}/u.test(String(input.email))
+      ) {
+        return { status: 422, body: { status: 'rejected', errors: [{ field: 'email', message: 'invalid' }] } };
+      }
+    }
     if (!existing) {
+      const patronymic = terms.manifest.mailEnabled && input.patronymic !== undefined ? input.patronymic : '';
+      if (typeof patronymic !== 'string' || patronymic.length > 100 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(patronymic)) {
+        return { status: 422, body: { status: 'rejected', errors: [{ field: 'patronymic', message: 'invalid' }] } };
+      }
       const live = records.find((r) => {
         if (!isLiveUnfinished(r, t, keys)) return false;
         const fp = fingerprintFor(body, r.keyVersion, keys);
@@ -690,17 +772,13 @@ export function createPaymentService(opts: ServiceOpts) {
       });
       if (confirmed) {
         const token = body.duplicateConfirmationToken;
-        if (!token) {
+        if (!token || takeToken(token, body.requestId, currentFp, terms.revision) !== 'ok') {
           return {
             status: 409,
-            body: { status: 'duplicate_confirmation_required', confirmationToken: issueToken(body.requestId, currentFp) },
-          };
-        }
-        const taken = takeToken(token, body.requestId, currentFp);
-        if (taken !== 'ok') {
-          return {
-            status: 409,
-            body: { status: 'duplicate_confirmation_required', confirmationToken: issueToken(body.requestId, currentFp) },
+            body: {
+              status: 'duplicate_confirmation_required',
+              confirmationToken: issueToken(body.requestId, currentFp, terms.revision),
+            },
           };
         }
         const liveAgain = loadRecords().find((r) => {
@@ -716,6 +794,8 @@ export function createPaymentService(opts: ServiceOpts) {
 
       const createdAt = nowFn().toISOString();
       const draft: PaymentRecord = {
+        ...evidence(terms.manifest),
+        ...(terms.manifest.mailEnabled && mailSettings.recipient ? { mailExpected: true as const } : {}),
         requestId: body.requestId,
         yookassaPaymentId: null,
         status: 'unknown',
@@ -724,7 +804,20 @@ export function createPaymentService(opts: ServiceOpts) {
         createdAt,
       };
       records = [...records, draft];
+      const day = moscowTime(createdAt).slice(0, 10);
+      markLogDay(dataDir, day);
       saveRecords(records);
+      reconcileLogs(logRoot, records, t, day, dataDir);
+      const { firstName, lastName, seminar, amount, startDate, email } = body;
+      mailQueue.enqueue(draft, terms, {
+        firstName,
+        lastName,
+        seminar,
+        amount,
+        startDate,
+        email,
+        patronymic: patronymic.trim(),
+      });
 
       const created = await yooCreate(body);
       records = loadRecords();
@@ -950,6 +1043,22 @@ export function createPaymentService(opts: ServiceOpts) {
     };
 
     try {
+      if (url.pathname.startsWith('/internal/mail/')) {
+        const peer = req.socket.remoteAddress;
+        if (req.method !== 'POST' || origin || url.search || req.headers['x-forwarded-for'] ||
+            (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') ||
+            !mailSettings.authorized(req.headers.authorization)) {
+          send(404,{status:'not_found'});
+          return;
+        }
+        try {
+          const payload = JSON.parse(await readBody(req,8192));
+          const status = await mailSettings.admin(url.pathname.slice('/internal/mail/'.length),payload);
+          send(200,{status});
+          if (status === 'applied') void mailQueue.run();
+        } catch { send(400,{status:'error'}); }
+        return;
+      }
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           ...jsonHeaders(origin),
@@ -1077,11 +1186,23 @@ export function createPaymentService(opts: ServiceOpts) {
     });
     const addr = server.address();
     if (!addr || typeof addr === 'string') fail('failed to bind payment service');
+    if (env.PAYMENT_MODE !== 'demo') {
+      const recover = () => {
+        try { reconcileLogs(logRoot, loadRecords(), nowFn().getTime(), undefined, dataDir); }
+        catch { process.stderr.write('consent_logs_incomplete\n'); }
+      };
+      recover();
+      logTimer = setInterval(recover, 60000);
+      logTimer.unref();
+      mailQueue.start();
+    }
     const url = `http://${host}:${addr.port}`;
     return { port: addr.port, url };
   }
 
   async function stop(): Promise<void> {
+    mailQueue.stop();
+    clearInterval(logTimer);
     const s = server;
     server = undefined;
     if (!s) return;

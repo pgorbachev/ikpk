@@ -1,8 +1,8 @@
 /** The trusted worker supplies policy; every transport effect requires its bound proof. */
 import { spawn } from 'node:child_process';
-import { closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { digestTree } from './publication-launcher.mjs';
@@ -63,6 +63,28 @@ function filesIn(sourceDir) {
   walk(root);
   if (!paths.length) throw new Error('empty upload tree');
   return { root, paths: paths.sort() };
+}
+
+// Only the marked payment form opts in. These files never enter the static tree.
+function paymentTerms(root, paths) {
+  const page = 'oplata/index.html';
+  if (!paths.includes(page) || !readFileSync(join(root, page)).includes('data-terms-revision=')) return [];
+  const folder = join(dirname(root), '.payment-terms', basename(root));
+  return [['manifest.json', 65536], ['offer.pdf', 7500000], ['privacy.txt', 7500000], ['pages.sha256', 64]].map(([name, limit]) => {
+    const localPath = join(folder, name);
+    const info = lstatSync(localPath, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.nlink !== 1 || realpathSync(localPath) !== localPath || !info.size || info.size > limit) {
+      throw new Error('invalid or missing private payment terms file');
+    }
+    const fd = openSync(localPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const current = fstatSync(fd);
+      if (current.dev !== info.dev || current.ino !== info.ino || current.size !== info.size || current.nlink !== 1) {
+        throw new Error('private payment terms file changed');
+      }
+      return { bytes: readFileSync(fd), size: info.size };
+    } finally { closeSync(fd); }
+  });
 }
 
 function validateConfig(config) {
@@ -150,9 +172,9 @@ async function connect(config) {
     try {
       await write(`${JSON.stringify(header)}\n`);
       for (const file of files) {
-        // Recheck every member immediately before reading. The remote hash detects races.
-        if (!lstatSync(file.localPath).isFile() || lstatSync(file.localPath).isSymbolicLink()) throw new Error('symlink or invalid upload member');
-        const bytes = readFileSync(file.localPath);
+        // Private terms were already read through a pinned descriptor.
+        if (!file.bytes && !lstatSync(file.localPath).isFile()) throw new Error('symlink or invalid upload member');
+        const bytes = file.bytes ?? readFileSync(file.localPath);
         if (bytes.length !== file.size) throw new Error('upload tree changed during transfer');
         await write(bytes);
       }
@@ -292,7 +314,9 @@ export function createSshTransport(config) {
         const { root, paths } = filesIn(sourceDir);
         if (await digestTree(root, paths) !== expectedDigest) throw new Error('local tree digest mismatch');
         const files = paths.map((path) => ({ path, localPath: join(root, path), size: lstatSync(join(root, path)).size }));
-        await call({ command: 'stage', releaseId: id, expectedDigest, files: files.map(({ path, size }) => ({ path, size })) }, files);
+        const terms = paymentTerms(root, paths);
+        await call({ command: 'stage', releaseId: id, expectedDigest, files: files.map(({ path, size }) => ({ path, size })),
+          terms: terms.length ? terms.map(({ size }) => size) : undefined }, [...files, ...terms]);
       },
       activate,
       rollback(args) { checksum(args.expectedDigest); return activate({ ...args, rollback: true }); },

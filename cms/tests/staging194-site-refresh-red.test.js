@@ -215,6 +215,23 @@ test('production CMS refresh передаёт доверенный реестр 
     put(state,JSON.stringify({status:'running',phase:'starting',pid:process.pid,refreshOperationToken:token,startedAt:new Date().toISOString(),switched:false}));
     put(join(web,'node_modules/astro/package.json'),'{}'); put(join(web,'node_modules/tsx/package.json'),'{}');
     put(join(web,'node_modules/tsx/dist/cli.mjs'),`import fs from 'node:fs'; if(process.env.CONTENT_HISTORICAL_EXCEPTIONS_SHA256!=='${digest}')process.exit(41); fs.mkdirSync(process.env.CONTENT_SNAPSHOT_DIR,{recursive:true}); fs.writeFileSync(process.env.CONTENT_SNAPSHOT_DIR+'/snapshot.json',JSON.stringify({snapshotId:'snap:new'}));`);
+    const sha = value => createHash('sha256').update(value).digest('hex');
+    const offer = '%PDF-sample', policy = 'Политика';
+    const manifest = JSON.stringify({
+      mailEnabled: false, offerText: 'Принимаю', consentText: 'Согласен', offerLabel: 'Оферта',
+      privacyLabel: 'Политика', privacyUrl: '/politika-konfidencialnosti',
+      offerSha256: sha(offer), privacySha256: sha(policy), offerUrl: '/documents/publichnaya-oferta-s-pechatyu.pdf' });
+    mkdirSync(join(site, '.payment-terms'));
+    chmodSync(join(site, '.payment-terms'), 0o2750);
+    put(join(web, 'dist/oplata/index.html'), `<form data-terms-revision="${sha(manifest)}"></form>`);
+    put(join(web, 'dist/documents/publichnaya-oferta-s-pechatyu.pdf'), offer);
+    put(join(web, '.payment-terms/dist/manifest.json'), manifest, 0o600);
+    put(join(web, '.payment-terms/dist/offer.pdf'), offer, 0o600);
+    put(join(web, '.payment-terms/dist/privacy.txt'), policy, 0o600);
+    const policyPage = '<article>' + policy + '</article>';
+    put(join(web, 'dist/politika-konfidencialnosti/index.html'), policyPage);
+    const pages = sha(sha(readFileSync(join(web, 'dist/oplata/index.html'))) + sha(policyPage));
+    put(join(web, '.payment-terms/dist/pages.sha256'), pages, 0o600);
     put(join(bin,'npm'),`#!/bin/sh\n[ "$1 $2" = "run build" ] || exit 42\n[ "$CONTENT_HISTORICAL_EXCEPTIONS_SHA256" = "${digest}" ] || exit 43\nmkdir -p dist\nprintf ok > dist/index.html\n`,0o755);
     const runner=`import {readFileSync} from 'node:fs'; import {join} from 'node:path'; globalThis.fetch=async()=>({status:200,json:async()=>JSON.parse(readFileSync(join(process.env.IKPK_WEB_ROOT,'current','release.json'),'utf8'))}); const {executeRefresh}=await import(${JSON.stringify(worker)}); const r=await executeRefresh({registryReader:()=>({CONTENT_HISTORICAL_EXCEPTIONS_FILE:'/fixed/registry.json',CONTENT_HISTORICAL_EXCEPTIONS_SHA256:'${digest}'})}); console.log(JSON.stringify(r));`;
     const env={...process.env,PATH:`${bin}:${process.env.PATH}`,IKPK_BUILD_WORKSPACE:ws,IKPK_WEB_ROOT:site,IKPK_REFRESH_STATE:state,IKPK_VERIFY_URL:'https://ikpk.su/release.json',IKPK_INSTALLED_COMMIT:'a'.repeat(40),IKPK_REFRESH_OWNER_PID:String(process.pid),IKPK_REFRESH_OPERATION_TOKEN:token,INITIAL_PROD_PROFILE:'1',DEPLOY_MODE:'prod',PAYMENT_ROLE:'prod',PAYMENT_ENDPOINT_PROD:'https://ikpk.su/api',CHAT_LOADER_SRC:'https://example.test/loader.js'};
@@ -223,6 +240,12 @@ test('production CMS refresh передаёт доверенный реестр 
     assert.equal(run.status,0,run.stderr); const result=JSON.parse(run.stdout.trim());
     assert.equal(result.status,'succeeded',JSON.stringify(result));
     assert.equal(JSON.parse(readFileSync(join(site,'current/release.json'),'utf8')).snapshotId,'snap:new');
+    const closed = join(site, '.payment-terms', result.releaseId);
+    assert.deepEqual(readdirSync(closed).sort(), ['manifest.json', 'offer.pdf', 'pages.sha256', 'privacy.txt']);
+    assert.equal(readFileSync(join(closed,'manifest.json'),'utf8'),manifest);
+    assert.equal(readFileSync(join(closed,'offer.pdf'),'utf8'),offer);
+    assert.equal(readFileSync(join(closed,'privacy.txt'),'utf8'),policy);
+    assert.equal(readdirSync(join(site,'current')).includes('.payment-terms'), false);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
