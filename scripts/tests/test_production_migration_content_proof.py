@@ -2267,6 +2267,31 @@ class OrdinaryProjectorEquivalenceTests(unittest.TestCase):
             operator.validate_ordinary_projector_equivalence(original, candidate_snapshot, **unreviewed)
 
 
+    def test_payment_consent_release_requires_reviewed_transition_and_unchanged_content(self):
+        candidate = "ffe858d522edcb8f1623420c562ecccd3b90a7b5"
+        schema = "f0831b395f8f1eb2fb6ebb4c1d9ffbafed7530daa766a3dbf20aad3e24036ac6"
+        binding = {
+            "old_projector_sha": "857064c0df6a5ae416cda33c17c24b9b76ac11ee",
+            "candidate_projector_sha": candidate,
+            "old_projector_contract_sha256": "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
+            "candidate_projector_contract_sha256": "01360a436f4e67466e406c6b81831bbd106b63f328856bcb345dbe449aca1108",
+            "old_schema_sha256": schema,
+            "candidate_schema_sha256": schema,
+        }
+        original, projected = self.snapshots()
+        for snapshot in (original, projected):
+            snapshot["captureProof"]["sourceSha"] = candidate
+        verify = operator.validate_ordinary_projector_equivalence
+        verify(original, projected, **binding)
+        for key in ("old_projector_sha", "old_projector_contract_sha256", "candidate_projector_contract_sha256"):
+            with self.subTest(key=key), self.assertRaisesRegex(operator.Refusal, "no reviewed equivalence binding"):
+                verify(original, projected, **{**binding, key: "f" * len(binding[key])})
+        with self.assertRaisesRegex(operator.Refusal, "schema contract changed"):
+            verify(original, projected, **{**binding, "candidate_schema_sha256": "f" * 64})
+        projected["content"]["types"]["schedule_entries"][0]["newPublicField"] = "changed"
+        with self.assertRaisesRegex(operator.Refusal, "public projection differs"):
+            verify(original, projected, **binding)
+
     def test_historical_projector_offline_install_timeout_is_a_clear_refusal(self):
         original_run = subprocess.run
 

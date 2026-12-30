@@ -1343,6 +1343,11 @@ REVIEWED_ORDINARY_PROJECTOR_PAIRS = {
         "98d798dadb230888e47eb7b38c62cc3dfc710e4a5ccaa400d8eaac2afdf47561",
         "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
     ),
+    (
+        "857064c0df6a5ae416cda33c17c24b9b76ac11ee",
+        "54da891e8b4d277e29058b6d01d428adbcbd38d77a6121df433faf5273c3a653",
+        "01360a436f4e67466e406c6b81831bbd106b63f328856bcb345dbe449aca1108",
+    ),
 }
 
 # The second schema digest adds course_groups.editor_label. That column is not
