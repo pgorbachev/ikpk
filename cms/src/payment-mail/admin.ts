@@ -1,4 +1,3 @@
-import type { Core } from '@strapi/strapi';
 import { randomUUID } from 'node:crypto';
 import { openMailStore, PROFILE, type Audit, type Connection, type Operation, type Result, type Settings } from './store';
 import { acceptsService, callPayments, ready } from './transport';
@@ -73,26 +72,28 @@ function checkedProfile(body: Record<string, unknown>) {
     body.auth === 'app-password' && typeof body.password === 'string' && /^[!-~]{0,256}$/.test(body.password);
 }
 
-const superAdmin = 'strapi-super-admin';
+const mailAction = 'admin::payment-mail.manage';
 
-// Strapi excludes internal actions from both its role editor and automatic grants.
-export async function registerPaymentMailPermission(strapi: Core.Strapi) {
-  const uid = 'payment-mail.manage';
-  await strapi.service('admin::permission').actionProvider.register({
-    section: 'internal', pluginName: 'admin', uid, displayName: 'Почта',
-  });
-  const role = await strapi.service('admin::role').findOne({ code: superAdmin });
-  if (!role) return;
-  const permissions = strapi.db.query('admin::permission');
-  const action = 'admin::' + uid;
-  if (!await permissions.findOne({ where: { action, role: { id: role.id } } })) {
-    await permissions.create({ data: { action, role: role.id, conditions: [], properties: {} } });
-  }
+function canManageMail(account?: { isActive: boolean; blocked?: boolean; roles?: { code: string }[] }) {
+  return account?.isActive && !account.blocked && account.roles?.some(role => role.code === 'strapi-super-admin');
 }
 
 export function registerPaymentMail(strapi) {
   const routes = strapi.admin?.routes?.admin?.routes;
   if (!Array.isArray(routes) || !strapi.server?.routes) return;
+  // The settings menu consumes the current session's permissions. Do not persist a
+  // separate grant or change the administrator's ability for any other route.
+  const permissions = routes.find(route => route.method === 'GET' && route.path === '/users/me/permissions');
+  if (permissions) {
+    const middlewares = permissions.config.middlewares ??= [];
+    middlewares.push(async (ctx, next) => {
+      await next();
+      if (ctx.state.auth?.strategy?.name === 'admin' && canManageMail(ctx.state.user) &&
+          Array.isArray(ctx.body?.data)) {
+        ctx.body.data.push({ action: mailAction, subject: null, conditions: [], properties: {} });
+      }
+    });
+  }
   const drafts = new Map<number, { connection: Connection; until: number }>();
   const actions = new Map<number, { actionId: string; connectionId: string; recipientVersion: number; until: number }>();
   let lastPoll = 0;
@@ -143,15 +144,14 @@ export function registerPaymentMail(strapi) {
       method: operation ? 'POST' : 'GET',
       path: '/payment-mail' + (operation ? '/' + operation : ''),
       // Only an interactive admin session may manage mail, never an API token of its owner.
-      config: { auth: { strategies: ['admin'], scope: ['admin::payment-mail.manage'] }, policies: ['admin::isAuthenticatedAdmin'] },
+      config: { auth: { strategies: ['admin'], scope: [mailAction] }, policies: ['admin::isAuthenticatedAdmin'] },
       handler: async (ctx: Context) => {
         ctx.set('Cache-Control', 'no-store');
         const actor = ctx.state.user?.id;
         if (!actor || !tls(ctx)) return reject(ctx, 403);
         const account = await strapi.db.query('admin::user').findOne({ where: { id: actor }, populate: ['roles'] });
         // Re-read membership even for an open session with a previously checked draft.
-        if (!account?.isActive || account.blocked ||
-            !account.roles?.some(role => role.code === superAdmin)) return reject(ctx, 403);
+        if (!canManageMail(account)) return reject(ctx, 403);
         if (Object.keys(ctx.query ?? {}).length) return reject(ctx, 400);
 
         try {
